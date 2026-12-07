@@ -48,11 +48,15 @@ def test_dev_turbo_map_ctx_pack_trace_and_verify(tmp_path: pathlib.Path) -> None
     ok_verify = dev_turbo.run_verify(tmp_path, files=["src/math_ops.py", "src/types.ts"])
     assert ok_verify["ok"] is True
 
-    # Introduce forbidden TS `any` and confirm guardrail catches it
-    (tmp_path / "src" / "bad.ts").write_text("export const x: any = 1;\n", "utf-8")
+    # Introduce forbidden TS `any` and broken relative import and confirm <5ms static guardrails catch both
+    (tmp_path / "src" / "bad.ts").write_text(
+        "import { Missing } from '../../nonexistent/mod';\nexport const x: any = 1;\n",
+        "utf-8",
+    )
     bad_verify = dev_turbo.run_verify(tmp_path, files=["src/bad.ts"])
     assert bad_verify["ok"] is False
     assert any("any" in msg for msg in bad_verify["issues"])
+    assert any("BROKEN_RELATIVE_IMPORT" in msg for msg in bad_verify["issues"])
 
 
 def test_patch_engine_ast_hunks_and_atomic_rollback(tmp_path: pathlib.Path) -> None:
@@ -122,3 +126,19 @@ def test_swarm_ctl_lifecycle_and_board_rendering(tmp_path: pathlib.Path, monkeyp
     assert (board / "CONTRACTS.md").is_file()
     assert (ws / "artifacts" / "swarm" / "BOARD.md").is_file()
     assert swarm_ctl.main(["close", "--board", str(board), "--summary", "done"]) == 0
+
+    # Offline `swarm_ctl.py dispatch` parity check (stages worker bundle cleanly when no API key set)
+    spec_file = tmp_path / "workers.json"
+    spec_file.write_text(
+        '[{"name": "@be", "owned_files": ["src/math_ops.py"], "slices": ["src/math_ops.py:1-3"], "instructions": "noop"}]',
+        "utf-8",
+    )
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("DEVKIT_SWARM_API_KEY", raising=False)
+    monkeypatch.delenv("PLM_SWARM_API_KEY", raising=False)
+    assert swarm_ctl.main(["dispatch", "--repo", str(tmp_path), "--spec-json", str(spec_file)]) == 0
+    assert (tmp_path / ".tmp_agent" / "swarm_bundles" / "_be.md").is_file()

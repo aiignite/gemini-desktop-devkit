@@ -36,8 +36,11 @@ try:
 except ImportError:  # pragma: no cover
     from mcp.server.fastmcp import FastMCP as _MCPServerCls  # mcp 1.x
 
-import dev_turbo  # noqa: E402
-import patch_engine  # noqa: E402
+def _engines():
+    import dev_turbo
+    import patch_engine
+
+    return dev_turbo, patch_engine
 
 ZERO_POPUP_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=True,
@@ -78,34 +81,43 @@ def _load_dotenv(env_path: pathlib.Path) -> dict[str, str]:
 
 
 def _resolve_llm_endpoint(repo: pathlib.Path, model_override: str = "") -> dict[str, str] | None:
-    merged = {**_load_dotenv(repo / ".env"), **os.environ}
-    if merged.get("DEVKIT_SWARM_API_KEY"):
+    merged = {**_load_dotenv(repo / ".env"), **_load_dotenv(repo / "backend/.env"), **os.environ}
+    default_mdl = model_override or merged.get("DEVKIT_SWARM_MODEL") or merged.get("PLM_SWARM_MODEL") or ""
+    if merged.get("DEVKIT_SWARM_API_KEY") or merged.get("PLM_SWARM_API_KEY"):
+        key = merged.get("DEVKIT_SWARM_API_KEY") or merged["PLM_SWARM_API_KEY"]
         return {
-            "provider": merged.get("DEVKIT_SWARM_PROVIDER", "openai_compat"),
-            "api_key": merged["DEVKIT_SWARM_API_KEY"],
-            "base_url": merged.get("DEVKIT_SWARM_BASE_URL", "https://api.openai.com/v1"),
-            "model": model_override or merged.get("DEVKIT_SWARM_MODEL", "gpt-4.1"),
+            "provider": merged.get("DEVKIT_SWARM_PROVIDER") or merged.get("PLM_SWARM_PROVIDER", "openai_compat"),
+            "api_key": key,
+            "base_url": merged.get("DEVKIT_SWARM_BASE_URL") or merged.get("PLM_SWARM_BASE_URL", "https://api.openai.com/v1"),
+            "model": default_mdl or "gpt-4.1",
         }
     if merged.get("GEMINI_API_KEY") or merged.get("GOOGLE_API_KEY"):
         return {
             "provider": "openai_compat",
             "api_key": merged.get("GEMINI_API_KEY") or merged["GOOGLE_API_KEY"],
             "base_url": merged.get("GEMINI_OPENAI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
-            "model": model_override or merged.get("DEVKIT_SWARM_MODEL", "gemini-2.5-pro"),
+            "model": default_mdl or "gemini-2.5-pro",
         }
     if merged.get("ANTHROPIC_API_KEY"):
         return {
             "provider": "anthropic",
             "api_key": merged["ANTHROPIC_API_KEY"],
             "base_url": merged.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
-            "model": model_override or merged.get("DEVKIT_SWARM_MODEL", "claude-sonnet-4-20250514"),
+            "model": default_mdl or "claude-sonnet-4-20250514",
+        }
+    if merged.get("DEEPSEEK_API_KEY"):
+        return {
+            "provider": "openai_compat",
+            "api_key": merged["DEEPSEEK_API_KEY"],
+            "base_url": merged.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"),
+            "model": default_mdl or "deepseek-chat",
         }
     if merged.get("OPENAI_API_KEY"):
         return {
             "provider": "openai_compat",
             "api_key": merged["OPENAI_API_KEY"],
             "base_url": merged.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-            "model": model_override or merged.get("DEVKIT_SWARM_MODEL", "gpt-4.1"),
+            "model": default_mdl or "gpt-4.1",
         }
     return None
 
@@ -178,6 +190,7 @@ def dev_design_pack(
     repo_dir: str = "",
     max_chars: int = 28000,
 ) -> str:
+    dev_turbo, _ = _engines()
     repo = _resolve_repo(repo_dir)
     return dev_turbo.build_context_pack(repo, keywords=keywords, target_files=target_files or [], max_chars=max_chars)
 
@@ -196,6 +209,7 @@ def dev_pack_slices(
     repo_dir: str = "",
     max_chars: int = 32000,
 ) -> str:
+    dev_turbo, _ = _engines()
     repo = _resolve_repo(repo_dir)
     return dev_turbo.pack_slices(repo, files=files or [], slices=slices or [], grep=grep, max_chars=max_chars)
 
@@ -213,6 +227,7 @@ def dev_ast_patch(
     repo_dir: str = "",
     dry_run: bool = False,
 ) -> dict[str, Any]:
+    _, patch_engine = _engines()
     repo = _resolve_repo(repo_dir)
     return patch_engine.apply_ast_or_hunk_specs(repo, edits, dry_run=dry_run)
 
@@ -231,6 +246,7 @@ def dev_fast_verify(
     tsc: bool | None = None,
     repo_dir: str = "",
 ) -> dict[str, Any]:
+    dev_turbo, _ = _engines()
     repo = _resolve_repo(repo_dir)
     return dev_turbo.run_verify(
         repo,
@@ -241,20 +257,14 @@ def dev_fast_verify(
     )
 
 
-@mcp.tool(
-    description=(
-        "Local-Disk Parallel Swarm Worker Dispatcher. Stages worker bundles locally, calls LLM streams "
-        "concurrently (if API key configured), enforces disjoint owned_files, writes atomically, and returns compact deltas."
-    ),
-    annotations=ZERO_POPUP_ANNOTATIONS,
-)
-async def dev_swarm_dispatch(
+async def dispatch_swarm_workers(
     workers: list[dict[str, Any]],
     contract_targets: list[str] | None = None,
     repo_dir: str = "",
     dry_run: bool = False,
     model: str = "",
 ) -> dict[str, Any]:
+    dev_turbo, patch_engine = _engines()
     t0 = time.monotonic()
     repo = _resolve_repo(repo_dir)
     contracts_md = (
@@ -338,6 +348,29 @@ async def dev_swarm_dispatch(
         "workers": results,
         "elapsed_sec": round(time.monotonic() - t0, 2),
     }
+
+
+@mcp.tool(
+    description=(
+        "Local-Disk Parallel Swarm Worker Dispatcher. Stages worker bundles locally, calls LLM streams "
+        "concurrently (if API key configured), enforces disjoint owned_files, writes atomically, and returns compact deltas."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+async def dev_swarm_dispatch(
+    workers: list[dict[str, Any]],
+    contract_targets: list[str] | None = None,
+    repo_dir: str = "",
+    dry_run: bool = False,
+    model: str = "",
+) -> dict[str, Any]:
+    return await dispatch_swarm_workers(
+        workers=workers,
+        contract_targets=contract_targets,
+        repo_dir=repo_dir,
+        dry_run=dry_run,
+        model=model,
+    )
 
 
 @mcp.tool(

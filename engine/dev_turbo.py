@@ -51,6 +51,27 @@ DEFAULT_IGNORE_DIRS = {
 
 DEFAULT_SKILL_ROOTS = [".claude/skills", ".cursor/skills", ".agents/skills"]
 CODE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".vue", ".svelte"}
+TS_REL_IMPORT_RE = re.compile(r"(?:from|import)\s*(?:\(\s*)?['\"](\.\.?(?:\/[^'\"]*)?)['\"]")
+
+
+def _check_ts_relative_imports(repo: pathlib.Path, rel: str, txt: str) -> list[str]:
+    base_dir = (repo / rel).parent
+    errs: list[str] = []
+    exts = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js")
+    for idx, ln in enumerate(txt.splitlines(), 1):
+        s = ln.strip()
+        if s.startswith(("//", "*")):
+            continue
+        for m in TS_REL_IMPORT_RE.finditer(ln):
+            raw_imp = m.group(1).split("?")[0]
+            cand_base = (base_dir / raw_imp).resolve()
+            stripped = re.sub(r"\.(js|jsx|mjs)$", "", str(cand_base))
+            found = any(pathlib.Path(str(cand_base) + ext).is_file() for ext in exts) or any(
+                pathlib.Path(stripped + ext).is_file() for ext in (".ts", ".tsx")
+            )
+            if not found:
+                errs.append(f"{rel}:{idx}: BROKEN_RELATIVE_IMPORT `{raw_imp}` does not resolve on disk")
+    return errs[:10]
 
 
 def load_devkit_config(repo: pathlib.Path) -> dict[str, Any]:
@@ -70,7 +91,9 @@ def load_devkit_config(repo: pathlib.Path) -> dict[str, Any]:
         },
         "guardrails": {
             "max_new_file_lines": 1000,
+            "monolith_baseline": "",
             "forbid_ts_any": True,
+            "check_ts_relative_imports": True,
         },
         "hooks": {
             "design_pack_cmd": "",
@@ -155,8 +178,20 @@ def outline_file(path: pathlib.Path, repo: pathlib.Path) -> str:
                     bases = [ast.unparse(b) for b in node.bases] if node.bases else []
                     base_str = f"({', '.join(bases)})" if bases else ""
                     items.append(f"- L{node.lineno}-L{node.end_lineno} `class {node.name}{base_str}`")
-                    for sub in node.body[:20]:
-                        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for sub in node.body[:28]:
+                        if isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
+                            cname = sub.target.id
+                            ann_s = ast.unparse(sub.annotation) if sub.annotation else "Any"
+                            val_s = ast.unparse(sub.value) if sub.value else ""
+                            pk_s = f" [PK!=id:{cname}]" if ("primary_key=True" in val_s and cname != "id") else ""
+                            trap_s = (
+                                " [STR-UUID-TRAP]"
+                                if (cname.endswith(("_id", "_uid")) and ("str" in ann_s or "String" in val_s) and "UUID" not in ann_s and "UUID" not in val_s)
+                                else ""
+                            )
+                            if pk_s or trap_s:
+                                items.append(f"  - L{sub.lineno} `{cname}: {ann_s}`{pk_s}{trap_s}")
+                        elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
                             args = ", ".join(a.arg for a in sub.args.args[:6])
                             items.append(f"  - L{sub.lineno}-L{sub.end_lineno} `{sub.name}({args})`")
                 elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -462,6 +497,15 @@ def run_verify(
     guard_cfg = cfg.get("guardrails", {})
     max_lines = int(guard_cfg.get("max_new_file_lines", 1000))
     forbid_any = bool(guard_cfg.get("forbid_ts_any", True))
+    check_rel_imp = bool(guard_cfg.get("check_ts_relative_imports", True))
+    baseline_caps: dict[str, int] = {}
+    base_rel = str(guard_cfg.get("monolith_baseline") or "").strip()
+    if base_rel and (repo / base_rel).is_file():
+        try:
+            b_data = json.loads((repo / base_rel).read_text("utf-8"))
+            baseline_caps = {str(k): int(v) for k, v in (b_data.get("files", b_data) or {}).items() if isinstance(v, (int, float))}
+        except Exception:
+            baseline_caps = {}
 
     py_files = [f for f in target_files if f.endswith(".py") and (repo / f).is_file()]
     ts_files = [f for f in target_files if f.endswith((".ts", ".tsx")) and (repo / f).is_file()]
@@ -477,17 +521,21 @@ def run_verify(
                 continue
             txt = p.read_text("utf-8", errors="ignore")
             n_lines = len(txt.splitlines())
-            if n_lines > max_lines:
-                local_issues.append(f"{rel}: {n_lines} lines exceeds guardrail cap {max_lines}")
+            eff_cap = baseline_caps.get(rel, max_lines)
+            if n_lines > eff_cap:
+                local_issues.append(f"{rel}: {n_lines} lines exceeds guardrail cap {eff_cap}")
             if rel.endswith(".py") and lanes_cfg.get("python_syntax", True):
                 try:
                     py_compile.compile(str(p), doraise=True)
                 except py_compile.PyCompileError as exc:
                     local_issues.append(f"{rel}: Python syntax error: {exc.msg}")
-            if rel.endswith((".ts", ".tsx")) and forbid_any:
-                for i, ln in enumerate(txt.splitlines(), 1):
-                    if re.search(r"(:\s*any\b|\bas\s+any\b)", ln):
-                        local_issues.append(f"{rel}:{i}: forbidden TypeScript 'any'")
+            if rel.endswith((".ts", ".tsx")):
+                if forbid_any:
+                    for i, ln in enumerate(txt.splitlines(), 1):
+                        if re.search(r"(:\s*any\b|\bas\s+any\b)", ln):
+                            local_issues.append(f"{rel}:{i}: forbidden TypeScript 'any'")
+                if check_rel_imp:
+                    local_issues.extend(_check_ts_relative_imports(repo, rel, txt))
         if py_files and lanes_cfg.get("ruff_undefined") and shutil.which("ruff"):
             cmd_str = str(lanes_cfg["ruff_undefined"]).format(py_files=" ".join(shlex.quote(f) for f in py_files))
             r = subprocess.run(cmd_str, shell=True, cwd=str(repo), capture_output=True, text=True, timeout=30)

@@ -14,6 +14,7 @@
     ".git",
     "node_modules",
     ".venv",
+    "venv",
     "dist",
     "build",
     "__pycache__",
@@ -25,10 +26,12 @@
   ],
   "hooks": {
     "design_pack_cmd": "python3 scripts/plm_turbo.py design-pack {keywords} {files_flag}",
-    "verify_cmd": "python3 scripts/plm_turbo.py verify {files} {pytest_flag} {vitest_flag}"
+    "verify_cmd": "python3 scripts/plm_turbo.py verify --strict-lines {files} {pytest_flag} {vitest_flag}"
   },
   "guardrails": {
     "max_new_file_lines": 1000,
-    "forbid_ts_any": true
+    "monolith_baseline": "scripts/monolith_line_baseline.json",
+    "forbid_ts_any": true,
+    "check_ts_relative_imports": true
   }
 }

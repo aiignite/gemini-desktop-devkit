@@ -209,6 +209,25 @@ def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
     return {"ok": len(pending) == 0, "unapproved_workers": pending}
 
 
+def cmd_dispatch(args: argparse.Namespace) -> dict[str, Any]:
+    import asyncio
+    import dev_turbo_mcp
+
+    repo = pathlib.Path(args.repo).resolve()
+    spec_data = json.loads(pathlib.Path(os.path.expandvars(args.spec_json)).read_text("utf-8"))
+    workers = spec_data.get("workers", spec_data) if isinstance(spec_data, dict) else spec_data
+    contracts = list(args.contracts or (spec_data.get("contract_targets", []) if isinstance(spec_data, dict) else []))
+    return asyncio.run(
+        dev_turbo_mcp.dispatch_swarm_workers(
+            workers=workers,
+            contract_targets=contracts,
+            repo_dir=str(repo),
+            dry_run=args.dry_run,
+            model=args.model,
+        )
+    )
+
+
 def cmd_close(args: argparse.Namespace) -> dict[str, Any]:
     board_dir = pathlib.Path(args.board).resolve()
     with _board_lock(board_dir):
@@ -256,6 +275,13 @@ def main(argv: list[str] | None = None) -> int:
     p_mon = sub.add_parser("monitor")
     p_mon.add_argument("--board", required=True)
 
+    p_dsp = sub.add_parser("dispatch", help="Offline CLI parallel local-disk LLM worker dispatcher (parity with dev_swarm_dispatch MCP)")
+    p_dsp.add_argument("--repo", default=".")
+    p_dsp.add_argument("--spec-json", required=True)
+    p_dsp.add_argument("--contracts", nargs="*", default=[])
+    p_dsp.add_argument("--dry-run", action="store_true")
+    p_dsp.add_argument("--model", default="")
+
     p_cls = sub.add_parser("close")
     p_cls.add_argument("--board", required=True)
     p_cls.add_argument("--summary", default="")
@@ -274,6 +300,8 @@ def main(argv: list[str] | None = None) -> int:
             res = _post(pathlib.Path(args.board).resolve(), args.sender, args.to.split(","), args.tag, args.message)
     elif args.cmd == "monitor":
         res = cmd_monitor(args)
+    elif args.cmd == "dispatch":
+        res = cmd_dispatch(args)
     elif args.cmd == "close":
         res = cmd_close(args)
     else:

@@ -13,15 +13,26 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import pwd
 import shutil
 import subprocess
 import sys
 from typing import Any
 
+
+def real_user_home() -> pathlib.Path:
+    try:
+        pw = pwd.getpwuid(os.getuid()).pw_dir
+        if pw:
+            return pathlib.Path(pw)
+    except Exception:
+        pass
+    return pathlib.Path.home()
+
 GEMINI_BUNDLE_ID = "com.google.GeminiMacOS"
 GEMINI_APP_PATH = pathlib.Path("/Applications/Gemini.app")
 GEMINI_MCP_STORE_PATH = (
-    pathlib.Path.home()
+    real_user_home()
     / "Library"
     / "Application Support"
     / GEMINI_BUNDLE_ID
@@ -40,13 +51,30 @@ def _run_json(cmd: list[str], timeout: int = 8) -> tuple[bool, Any]:
         return False, str(exc)
 
 
+def _safe_is_file(p: pathlib.Path) -> bool:
+    try:
+        return p.is_file()
+    except OSError:
+        return False
+
+
+def _safe_is_dir(p: pathlib.Path) -> bool:
+    try:
+        return p.is_dir()
+    except OSError:
+        return False
+
+
 def _find_first_executable(candidates: list[str | pathlib.Path]) -> str | None:
     for item in candidates:
         if not item:
             continue
         p = pathlib.Path(str(item)).expanduser()
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
+        try:
+            if _safe_is_file(p) and os.access(p, os.X_OK):
+                return str(p)
+        except OSError:
+            continue
     return None
 
 
@@ -65,7 +93,11 @@ def _find_python_with_mcp(devkit_dir: pathlib.Path, repo_dir: pathlib.Path | Non
     seen: set[str] = set()
     for py in candidates:
         key = str(py)
-        if key in seen or not (py.is_file() and os.access(py, os.X_OK)):
+        try:
+            ok_exec = _safe_is_file(py) and os.access(py, os.X_OK)
+        except OSError:
+            ok_exec = False
+        if key in seen or not ok_exec:
             continue
         seen.add(key)
         try:
@@ -90,38 +122,59 @@ def _find_node_lts() -> str | None:
     )
 
 
+def _find_playwright_mcp_entry(repo_dir: pathlib.Path | None) -> str | None:
+    candidates: list[str | pathlib.Path] = [os.environ.get("PLAYWRIGHT_MCP_ENTRY", "")]
+    if repo_dir:
+        candidates.extend(
+            [
+                repo_dir / "frontend/node_modules/@playwright/mcp/cli.js",
+                repo_dir / "node_modules/@playwright/mcp/cli.js",
+                repo_dir / "frontend/node_modules/playwright-core/lib/entry/mcp.js",
+                repo_dir / "node_modules/playwright-core/lib/entry/mcp.js",
+            ]
+        )
+    for h in dict.fromkeys([real_user_home(), pathlib.Path.home()]):
+        candidates.append(h / ".gemini/mcp/playwright/cli.js")
+    for c in candidates:
+        if c and _safe_is_file(pathlib.Path(str(c)).expanduser()):
+            return str(pathlib.Path(str(c)).expanduser().resolve())
+    return None
+
+
 def _find_agy_fast_entry() -> str | None:
-    home = pathlib.Path.home()
-    candidates = [
-        os.environ.get("AGY_FAST_ENTRY", ""),
-        home / ".gemini/mcp/agy-fast/dist/mcp-server.mjs",
-        home / ".gemini/config/plugins/agy-fast/dist/mcp-server.mjs",
-    ]
+    homes = list(dict.fromkeys([real_user_home(), pathlib.Path.home()]))
+    candidates: list[str | pathlib.Path] = [os.environ.get("AGY_FAST_ENTRY", "")]
+    for h in homes:
+        candidates.extend([
+            h / ".gemini/mcp/agy-fast/dist/mcp-server.mjs",
+            h / ".gemini/config/plugins/agy-fast/dist/mcp-server.mjs",
+        ])
     for c in candidates:
         if not c:
             continue
         p = pathlib.Path(str(c)).expanduser()
-        if p.is_file():
+        if _safe_is_file(p):
             return str(p)
     return None
 
 
 def _find_ast_grep_mcp() -> tuple[str | None, str | None]:
-    home = pathlib.Path.home()
-    entry_candidates = [
-        os.environ.get("AST_GREP_MCP_ENTRY", ""),
-        home / "mcp-servers/ast-grep-mcp/main.py",
-        home / ".local/share/ast-grep-mcp/main.py",
-    ]
+    homes = list(dict.fromkeys([real_user_home(), pathlib.Path.home()]))
+    entry_candidates: list[str | pathlib.Path] = [os.environ.get("AST_GREP_MCP_ENTRY", "")]
+    for h in homes:
+        entry_candidates.extend([
+            h / "mcp-servers/ast-grep-mcp/main.py",
+            h / ".local/share/ast-grep-mcp/main.py",
+        ])
     entry: str | None = None
     for c in entry_candidates:
-        if c and pathlib.Path(str(c)).expanduser().is_file():
+        if c and _safe_is_file(pathlib.Path(str(c)).expanduser()):
             entry = str(pathlib.Path(str(c)).expanduser())
             break
     py: str | None = None
     if entry:
         venv_py = pathlib.Path(entry).parent / ".venv/bin/python"
-        if venv_py.is_file() and os.access(venv_py, os.X_OK):
+        if _safe_is_file(venv_py) and os.access(venv_py, os.X_OK):
             py = str(venv_py)
         else:
             py = shutil.which("python3")
@@ -179,7 +232,7 @@ def _detect_gemini_running_pid() -> int | None:
 
 
 def detect_environment(devkit_dir: pathlib.Path, repo_dir: pathlib.Path | None = None) -> dict[str, Any]:
-    home = pathlib.Path.home()
+    home = real_user_home()
     cua_bin = _find_first_executable([shutil.which("cua-driver") or "", home / ".local/bin/cua-driver"])
     node_bin = _find_node_lts()
     py_mcp = _find_python_with_mcp(devkit_dir, repo_dir)
@@ -192,9 +245,10 @@ def detect_environment(devkit_dir: pathlib.Path, repo_dir: pathlib.Path | None =
     aidrivenote_bin = _find_first_executable(
         [shutil.which("aidrivenote-mcp") or "", home / ".local/bin/aidrivenote-mcp"]
     )
+    playwright_mcp_entry = _find_playwright_mcp_entry(repo_dir)
 
     cua = _detect_cua_status(cua_bin)
-    gemini_installed = GEMINI_APP_PATH.is_dir()
+    gemini_installed = _safe_is_dir(GEMINI_APP_PATH)
     gemini_pid = _detect_gemini_running_pid() if gemini_installed else None
 
     checks = {
@@ -203,7 +257,7 @@ def detect_environment(devkit_dir: pathlib.Path, repo_dir: pathlib.Path | None =
             "path": str(GEMINI_APP_PATH),
             "bundle_id": GEMINI_BUNDLE_ID,
             "running_pid": gemini_pid,
-            "mcp_store_exists": GEMINI_MCP_STORE_PATH.is_file(),
+            "mcp_store_exists": _safe_is_file(GEMINI_MCP_STORE_PATH),
             "mcp_store_path": str(GEMINI_MCP_STORE_PATH),
         },
         "cua_driver": cua,
@@ -217,6 +271,7 @@ def detect_environment(devkit_dir: pathlib.Path, repo_dir: pathlib.Path | None =
             "ast_grep_mcp_entry": ast_grep_mcp_entry,
             "agy_fast_entry": agy_fast_entry,
             "aidrivenote_bin": aidrivenote_bin,
+            "playwright_mcp_entry": playwright_mcp_entry,
         },
     }
 

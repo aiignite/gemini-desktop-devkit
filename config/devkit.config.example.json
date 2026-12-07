@@ -38,7 +38,9 @@
   },
   "guardrails": {
     "max_new_file_lines": 1000,
-    "forbid_ts_any": true
+    "monolith_baseline": "",
+    "forbid_ts_any": true,
+    "check_ts_relative_imports": true
   },
   "hooks": {
     "design_pack_cmd": "",

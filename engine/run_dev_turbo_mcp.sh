@@ -10,12 +10,14 @@ export PYTHONUNBUFFERED="1"
 export PYTHONDONTWRITEBYTECODE="1"
 export OBJC_DISABLE_INITIALIZE_FORK_SAFETY="YES"
 
-# Resolve Python interpreter containing the `mcp` package
+# Fast-path (<5ms, zero subprocess probe) when DEVKIT_PYTHON was pre-verified at build/install time
+if [[ -n "${DEVKIT_PYTHON:-}" && -x "${DEVKIT_PYTHON}" ]]; then
+  exec "${DEVKIT_PYTHON}" "${SCRIPT_DIR}/dev_turbo_mcp.py" "$@"
+fi
+
+# Fallback discovery when launched manually without DEVKIT_PYTHON
 pick_python() {
   local candidates=()
-  if [[ -n "${DEVKIT_PYTHON:-}" ]]; then
-    candidates+=("${DEVKIT_PYTHON}")
-  fi
   if [[ -n "${DEVKIT_REPO_DIR:-}" ]]; then
     candidates+=("${DEVKIT_REPO_DIR}/.venv/bin/python" "${DEVKIT_REPO_DIR}/backend/.venv/bin/python")
   fi
@@ -28,7 +30,6 @@ pick_python() {
       fi
     fi
   done
-  # Fallback to python3 if none matched (will surface a clear import error)
   command -v python3
 }
 

@@ -5,14 +5,15 @@
 
 ---
 
-## 1. 5 大推荐 MCP 服务器矩阵
+## 1. 6 大推荐 MCP 服务器矩阵（`<60ms` 延迟加载防冷启动超时）
 
 | MCP 名称 | 类型 | 建议文件权限 | 核心能力 | 依赖前置条件 |
 | :--- | :--- | :---: | :--- | :--- |
-| **`dev-turbo`** | 必选（内置） | 完整文件访问 | `dev_design_pack`、`dev_pack_slices`、`dev_ast_patch`、`dev_fast_verify`、`dev_swarm_dispatch`、`dev_git_safe_diff` | Python 3.10+ 且已安装 `mcp`（推荐同时安装 `httpx`） |
+| **`dev-turbo`** | 必选（内置） | 完整文件访问 | `<60ms` 延迟导入极速握手：`dev_design_pack`、`dev_pack_slices`、`dev_ast_patch`、`dev_fast_verify`、`dev_swarm_dispatch`、`dev_git_safe_diff`（自动注入 `DEVKIT_PYTHON` 跳过串行探测） | Python 3.10+ 且已安装 `mcp`（推荐同时安装 `httpx`） |
 | **`agy-fast`** | 必选 | 完整文件访问 | `batch_search`、`quick_outline`、`read_slices`、`apply_edits`、`run_checks` | Node 20/22 LTS + `agy-fast/dist/mcp-server.mjs` |
 | **`ast-grep`** | 必选 | 完整文件访问 | `find_code`、`find_code_by_rule`、`dump_syntax_tree`、`test_match_code_rule` | `ast-grep` 二进制 + `ast-grep-mcp` Python 服务 |
 | **`cua-driver`** | 必选 | 标准 | macOS 原生无障碍树观测与 GUI 自动化驱动 | `cua-driver` CLI + 辅助功能 & 录屏权限 |
+| **`playwright`** | 可选（强烈推荐前端项目开启） | 标准 | 无头浏览器验证（`--headless --isolated`，不抢焦点）：Accessibility Tree 快照、React/SVG 运行时异常与 Console/Network 错误捕获 | Node 20/22 LTS + 项目 `node_modules/playwright-core/lib/entry/mcp.js` 或 `@playwright/mcp` |
 | **`aidrivenote`** | 可选 | 标准 | 跨项目架构笔记检索、建档与知识入库 | `aidrivenote-mcp` + 环境变量 `AIDRIVENOTE_BASE_URL` & `AIDRIVENOTE_API_TOKEN` |
 
 ---

@@ -13,9 +13,20 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import pwd
 import re
 import sqlite3
 from typing import Any
+
+
+def _real_home_str() -> str:
+    try:
+        pw = pwd.getpwuid(os.getuid()).pw_dir
+        if pw:
+            return str(pathlib.Path(pw))
+    except Exception:
+        pass
+    return str(pathlib.Path.home())
 
 ENV_PLACEHOLDER_RE = re.compile(r"\$\{ENV:([A-Za-z_][A-Za-z0-9_]*)\}")
 SECRET_ASSIGN_RE = re.compile(r"([A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD)[A-Za-z0-9_]*)=([^\s]+)", re.IGNORECASE)
@@ -65,7 +76,7 @@ def _build_var_map(devkit_dir: pathlib.Path, repo_dir: pathlib.Path, env_report:
     return {
         "DEVKIT_DIR": str(devkit_dir.resolve()),
         "REPO_DIR": str(repo_dir.resolve()),
-        "HOME": str(pathlib.Path.home()),
+        "HOME": _real_home_str(),
         "NODE_LTS_BIN": str(tools.get("node_lts") or ""),
         "NODE_LTS_DIR": str(tools.get("node_lts_dir") or ""),
         "PYTHON_BIN": str(tools.get("python_with_mcp") or ""),
@@ -75,6 +86,7 @@ def _build_var_map(devkit_dir: pathlib.Path, repo_dir: pathlib.Path, env_report:
         "AST_GREP_MCP_ENTRY": str(tools.get("ast_grep_mcp_entry") or ""),
         "CUA_DRIVER_BIN": str(cua.get("binary") or ""),
         "AIDRIVENOTE_BIN": str(tools.get("aidrivenote_bin") or ""),
+        "PLAYWRIGHT_MCP_ENTRY": str(tools.get("playwright_mcp_entry") or ""),
     }
 
 

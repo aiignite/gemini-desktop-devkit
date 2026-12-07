@@ -36,6 +36,7 @@ def _mock_env_report() -> dict:
             "ast_grep_mcp_py": "/Users/demo/ast-grep-mcp/.venv/bin/python",
             "ast_grep_mcp_entry": "/Users/demo/ast-grep-mcp/main.py",
             "aidrivenote_bin": "/Users/demo/.local/bin/aidrivenote-mcp",
+            "playwright_mcp_entry": "/Users/demo/repo/frontend/node_modules/playwright-core/lib/entry/mcp.js",
         },
     }
 
@@ -56,6 +57,18 @@ def test_render_masks_secrets_and_computes_idempotent_diff(tmp_path: pathlib.Pat
     )
     names = [s["name"] for s in rendered["servers"]]
     assert names == ["dev-turbo", "agy-fast", "ast-grep", "cua-driver", "aidrivenote"]
+    dt_srv = next(s for s in rendered["servers"] if s["name"] == "dev-turbo")
+    assert "DEVKIT_PYTHON=/usr/bin/python3" in dt_srv["command"]
+
+    rendered_pw = mcp_renderer.render_mcp_catalog(
+        DEVKIT_DIR / "config" / "mcp-catalog.template.json",
+        DEVKIT_DIR,
+        repo,
+        _mock_env_report(),
+        include_optional=["playwright"],
+    )
+    pw_srv = next(s for s in rendered_pw["servers"] if s["name"] == "playwright")
+    assert "--headless --isolated" in pw_srv["command"]
     adn = next(s for s in rendered["servers"] if s["name"] == "aidrivenote")
     assert "adn_super_secret_token_999" in adn["command"]
     assert "adn_super_secret_token_999" not in adn["command_masked"]

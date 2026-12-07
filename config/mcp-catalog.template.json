@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.0",
-  "description": "Declarative local MCP server catalog for Gemini.app Desktop (macOS). Placeholders like ${DEVKIT_DIR}, ${REPO_DIR}, ${HOME}, ${NODE_LTS_BIN}, ${PYTHON_BIN}, ${AGY_FAST_ENTRY}, ${AST_GREP_BIN}, ${AST_GREP_MCP_PY}, ${AST_GREP_MCP_ENTRY}, ${CUA_DRIVER_BIN}, and ${ENV:VAR} are resolved at build/install time.",
+  "schema_version": "1.1",
+  "description": "Declarative local MCP server catalog for Gemini.app Desktop (macOS). Placeholders like ${DEVKIT_DIR}, ${REPO_DIR}, ${HOME}, ${NODE_LTS_BIN}, ${PYTHON_BIN}, ${AGY_FAST_ENTRY}, ${AST_GREP_BIN}, ${AST_GREP_MCP_PY}, ${AST_GREP_MCP_ENTRY}, ${CUA_DRIVER_BIN}, ${PLAYWRIGHT_MCP_ENTRY}, and ${ENV:VAR} are resolved at build/install time.",
   "servers": [
     {
       "id": "dev-turbo",
@@ -11,10 +11,11 @@
       "command": "${DEVKIT_DIR}/engine/run_dev_turbo_mcp.sh",
       "env": {
         "DEVKIT_REPO_DIR": "${REPO_DIR}",
+        "DEVKIT_PYTHON": "${PYTHON_BIN}",
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1"
       },
-      "description": "Universal zero-popup local dev engine: <0.5s design/contract packing, 32KB multi-file slice harvesting, <30ms AST/anchor-hunk atomic patching, concurrent verification, local swarm dispatch, and safe git diff."
+      "description": "Universal <60ms lazy-boot zero-popup local dev engine: <0.5s design/contract packing, 32KB multi-file slice harvesting, <30ms AST/anchor-hunk atomic patching, concurrent verification, local swarm dispatch, and safe git diff."
     },
     {
       "id": "agy-fast",
@@ -42,6 +43,15 @@
       "allow_full_file_access": false,
       "command": "${CUA_DRIVER_BIN} mcp",
       "description": "Native macOS GUI automation driver via Accessibility Tree and verified snapshots (cua-driver MCP)."
+    },
+    {
+      "id": "playwright",
+      "name": "playwright",
+      "required": false,
+      "optional": true,
+      "allow_full_file_access": false,
+      "command": "/usr/bin/env PATH=${NODE_LTS_DIR}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin ${NODE_LTS_BIN} ${PLAYWRIGHT_MCP_ENTRY} --headless --isolated",
+      "description": "Optional zero-focus-stealing headless Playwright browser verification MCP (Accessibility Tree snapshots, console/network error capture, React/SVG runtime checks)."
     },
     {
       "id": "aidrivenote",
