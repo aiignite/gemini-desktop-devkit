@@ -33,6 +33,7 @@ dev-turbo:dev_design_pack(keywords=["<module_or_topic>"], target_files=["<known_
 
 - Honor ORM contract flags (`[REQUIRED]`, `[PK != id]`, `[STR-UUID-TRAP]`), TypeScript full interfaces, and monolith line caps.
 - Load matched repository-local SSOT skills (`.claude/skills/`, `.cursor/skills/`, `.agents/skills/`) via `repo-skill-router` before designing or coding.
+- **Slice +1 Layer**: Expand slices to cover all sibling state transitions (`start/pause/resume/stop`), adjacent config blocks, all callers of modified shared functions/scripts, and cross-file runtime topology (Compose/Nginx/ports/IPv4+IPv6).
 
 ### 2. `/plan` Gate — Compact Contract Blueprints & Benchmark-First TDD
 
@@ -57,3 +58,4 @@ dev-turbo:dev_fast_verify(files=["<changed_files...>" ], pytest_args="tests/..."
 ```
 
 - Automatically enforces Python syntax, Ruff `F821`, `<5ms` TypeScript relative-import resolution (`BROKEN_RELATIVE_IMPORT`), zero `: any` / `as any`, monolith baseline & `<= 1000`-line caps, plus concurrent `pytest`, incremental `tsc`, and `vitest` (and optional headless `playwright` MCP UI verification).
+- Follow up with repository pre-ship ratchets on touched files: repo antipattern script + full `ruff check` (sorted `I001` imports, custom exception classes), `eslint` (no non-component exports in `.tsx` or mid-`import` helpers), and `git diff --summary` executable bit (`100755`) verification.

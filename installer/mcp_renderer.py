@@ -43,7 +43,10 @@ def mask_secrets(text: str) -> str:
 
 def read_existing_gemini_mcps(store_path: pathlib.Path) -> list[dict[str, Any]]:
     """Read custom local MCP servers from Gemini.app's store in STRICT READ-ONLY mode."""
-    if not store_path.is_file():
+    try:
+        if not store_path.is_file():
+            return []
+    except PermissionError:
         return []
     uri = f"file:{store_path.resolve()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=3.0)

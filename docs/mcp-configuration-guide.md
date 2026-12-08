@@ -1,7 +1,7 @@
 # MCP 服务器配置方法与免弹窗注解指南
 
-> 声明式模板：`config/mcp-catalog.template.json`  
-> 渲染与只读 Diff：`installer/mcp_renderer.py`
+> 声明式模板：`packages/gemini-desktop-devkit/config/mcp-catalog.template.json`  
+> 渲染与只读 Diff：`packages/gemini-desktop-devkit/installer/mcp_renderer.py`
 
 ---
 

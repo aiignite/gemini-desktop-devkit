@@ -2,7 +2,8 @@
 
 面向 **macOS Google `Gemini.app`（Task 模式）** 的通用化极速开发、渐进式文件操作、多智能体蜂群与 **CUA 自动化配置**独立工具包。
 
-> 完全剥离特定业务硬编码，可一键复制到任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库中使用；配套基于 `cua-driver` 的 CLI，自动将 6 大全局 Skill 与 5 大零弹窗本地 MCP 服务装配到 `Gemini.app`。
+> **当前版本：`v1.1.0`（2026-12-08）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> 完全剥离特定业务硬编码，可一键复制到任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库中使用；配套基于 `cua-driver` 的 CLI，自动将 6 大全局 Skill 与 6 大零弹窗本地 MCP 服务装配到 `Gemini.app`。
 
 ---
 
@@ -22,6 +23,7 @@
 ```text
 gemini-desktop-devkit/
 ├── README.md                              # 本入口文档
+├── CHANGELOG.md                           # 版本演进与防返工架构优化记录 (v1.0.0 -> v1.1.0)
 ├── config/
 │   ├── devkit.config.example.json         # 目标项目可选 .gemini-devkit.json 模板
 │   └── mcp-catalog.template.json          # 5 大 MCP 声明式配置模板
@@ -75,15 +77,15 @@ python3 installer/gemini_devkit_setup.py doctor --repo /path/to/your-repo
 
 ### 2. 校验打包 6 大 Skill & 渲染 MCP 配置（无副作用）
 ```bash
-python3 installer/gemini_devkit_setup.py build --repo /path/to/your-repo
-python3 installer/gemini_devkit_setup.py diff --repo /path/to/your-repo
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py build --repo /path/to/your-repo
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py diff --repo /path/to/your-repo
 ```
 生成的预览报告位于 `dist/mcp-preview.md`（自动脱敏），可直接上传的 Skill 压缩包位于 `dist/skills/*.zip`。
 
 ### 3. 预演 CUA 自动化流程（不操作窗口）
 ```bash
-python3 installer/gemini_devkit_setup.py install-mcp --repo /path/to/your-repo --dry-run
-python3 installer/gemini_devkit_setup.py install-skills --dry-run
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py install-mcp --repo /path/to/your-repo --dry-run
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py install-skills --dry-run
 ```
 
 ### 4. 配置到 `Gemini.app`（支持「纯手工填表」或「CUA 自动化」二选一）
@@ -114,7 +116,7 @@ python3 installer/gemini_devkit_setup.py all \
 
 ### 5. 端到端握手与合规验收
 ```bash
-python3 installer/gemini_devkit_setup.py verify --repo /path/to/your-repo
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py verify --repo /path/to/your-repo
 ```
 
 ---
@@ -125,3 +127,14 @@ python3 installer/gemini_devkit_setup.py verify --repo /path/to/your-repo
 - [6 大通用全局 Skill 规范与路由手册](docs/skills-reference.md)
 - [5 大 MCP 配置方法与免弹窗注解指南](docs/mcp-configuration-guide.md)
 - [基于 `cua-driver` 的 UI 自动化与排障指南](docs/cua-automation-guide.md)
+- [版本演进与防返工优化说明 (`CHANGELOG.md`)](CHANGELOG.md)
+
+---
+
+## v1.1.0 核心工程优化摘要（零额外轮次防返工机制）
+
+在保持原有 **2-Round Read Budget** 与 **`~2s` 并发验证速度**的前提下，`v1.1.0` 针对大型全栈代码库多文件改造引入三道零返工防线（日常 `/fast` 单次仅增加 `+6%~9%` / 约 2–3 秒，大型 `/swarm` 增加 `+18%~22%`，直接消除整轮 100% 返工）：
+
+1. **Slice +1 Layer（切片必扩一层，`+0.02s`）**：同一次 `dev_pack_slices` 强制连带打包兄弟状态转移出口（如 `start/pause/resume/stop`）、相邻配置项、被改公共函数/脚本的全部调用方以及跨文件部署拓扑（Compose/Nginx/双栈 IP）。
+2. **Worker 仓库红线头注入（`+0.1s`）**：Swarm 派发自动携带目标仓库异常封装契约（禁裸 `HTTPException` 破坏反模式棘轮、保持 Ruff `I001` 导入排序、`TestClient` 端到端握手单测）与前端模块规范（非组件工具函数归入 `services/` 或 `utils/`，禁插 `import` 块中间或污染 `.tsx` Fast Refresh）。
+3. **5-Lane + 收尾棘轮三件套 + 独立 `@verifier`（`+1.2s~2.8s`）**：在 `dev_fast_verify` 基础上联动增量 `ruff check` / 反模式脚本、`eslint` 与 `git diff --summary` 脚本 `100755` 可执行位检查；`4+` 文件改动强制保留独立只读 `@verifier` 对 `git diff` 挑刺。

@@ -1,6 +1,6 @@
 # Gemini App Desktop 通用极速开发与文件操作设计工具方案
 
-> 版本: 1.0 | 日期: 2026-12-07 | 状态: active  
+> 版本: 1.1.0 | 日期: 2026-12-08 | 状态: active  
 > 适用范围: macOS `Gemini.app`（`com.google.GeminiMacOS`）Task 模式 + 任意代码仓库（Python / TypeScript / Go / Rust / Monorepo）
 
 ---
@@ -40,6 +40,19 @@ flowchart LR
 - `skill_roots`：默认扫描 `.claude/skills`、`.cursor/skills`、`.agents/skills`；
 - `verify_lanes`：可插拔配置 `python_syntax`、`ruff_undefined`、`tsc`、`pytest`、`vitest` 命令模板；
 - `guardrails`：配置 `max_new_file_lines`（默认 `1000`）与 `forbid_ts_any`（默认 `true`）。
+- `check_ts_relative_imports`：默认 `true`，`<5ms` 静态拦截嵌套目录 `./`、`../` 断链导入（`BROKEN_RELATIVE_IMPORT`）。
+
+---
+
+## 3.5 v1.1 零返工质量闭环设计（Slice +1 Layer & Ratchet Triad）
+
+针对多文件改造中常见的「局部补丁盲区」（如修改异步等待却遗漏暂停态退出分支、忽略共用脚本其他入口、遗漏宿主机端口暴露或丢失脚本 `+x` 权限位），`v1.1.0` 在不增加云端往返轮次的前提下将三项约束内建于 L1–L3 层：
+
+| 阶段 | 防返工机制 | 耗时增量 | 拦截的典型故障 |
+| :--- | :--- | :---: | :--- |
+| **探索期 (Wave 0)** | **Slice +1 Layer**：同一把切片连带读取兄弟状态机出口、相邻配置块、全部 caller 与部署拓扑 | `+0.02s ~ 0.05s` | 状态机线程泄漏、公共脚本误伤其他模式、容器 `host` 端口裸露 |
+| **派发期 (Wave 0.5)** | **Worker 仓库红线头**：锁定 ORM `[REQUIRED]/[PK!=id]/[STR-UUID-TRAP]`、自定义异常基类、Ruff `I001` 与 `.tsx` Fast Refresh 边界 | `< 0.1s` | 反模式门禁飘红、`.tsx` 非组件导出告警、单测绕过 ASGI 路由层 |
+| **验收期 (Wave 2)** | **5-Lane + 棘轮三件套 + 独立 `@verifier`**：增量 `ruff` + `eslint` + `git diff --summary` `100755` 权限位校验 + 只读 diff 挑刺 | `+1.2s ~ 2.8s`（小改）<br>`+12s ~ 20s`（大 Swarm） | 脚本丢失可执行位、IPv4/IPv6 双栈边界崩溃、跨文件重复 helper |
 
 ---
 

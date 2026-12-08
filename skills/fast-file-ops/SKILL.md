@@ -22,7 +22,7 @@ A zero-popup, round-trip-minimizing operating guide for searching, inspecting, a
 
 ## Core 4-Step Discipline
 
-1. **Enforce 2-Round Read Budget**: Run 1 `dev_design_pack` / `quick_outline` probe first, then at most 1 `dev_pack_slices` batch to gather exact anchors.
+1. **Enforce 2-Round Read Budget + Slice +1 Layer**: Run 1 `dev_design_pack` / `quick_outline` probe first, then at most 1 `dev_pack_slices` batch expanding beyond the target line to include sibling state transitions (`start/pause/resume/stop`), adjacent config rules, and all callers of shared helpers/scripts.
 2. **Verify Nested Relative Imports & Line Budgets Up Front**: When adding files in nested subdirectories (e.g., `src/pages/a/b/c/`), prefer `@/` path aliases when configured or let `dev_fast_verify` validate `./` and `../` resolution in `<5ms`; keep all unlisted new files `<= 1000` lines.
 3. **Cross-Layer Contract Safety**: Trace all callers (`ast-grep` or `batch_search`) before changing DTO fields, ORM primary keys (`[PK!=id]`), or exported interfaces, and update producer, consumer, and tests in one wave.
-4. **Atomic Patch + One-Shot Verify**: Use AST symbol ops (`replace_py_symbol`, `replace_ts_symbol`, `add_import`) or anchor hunks (`start_anchor`/`end_anchor`, `insert_after`) and close with one `dev_fast_verify` call.
+4. **Atomic Patch + Two-Step Verify**: Use AST symbol ops (`replace_py_symbol`, `replace_ts_symbol`, `add_import`) or anchor hunks (`start_anchor`/`end_anchor`, `insert_after` — never mid-`import` blocks or adding non-component exports inside `.tsx`), run `dev_fast_verify`, and finish with repo antipattern/linter ratchets (`ruff check`, `eslint`, and `100755` executable mode check on scripts).
