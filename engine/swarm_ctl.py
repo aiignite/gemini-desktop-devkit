@@ -29,7 +29,8 @@ import patch_engine  # noqa: E402
 
 
 def _now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+    utc = getattr(dt, "UTC", dt.timezone.utc)
+    return dt.datetime.now(utc).astimezone().isoformat(timespec="seconds")
 
 
 def _norm(handle: str) -> str:
@@ -211,6 +212,7 @@ def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_dispatch(args: argparse.Namespace) -> dict[str, Any]:
     import asyncio
+
     import dev_turbo_mcp
 
     repo = pathlib.Path(args.repo).resolve()

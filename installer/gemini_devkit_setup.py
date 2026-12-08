@@ -5,7 +5,7 @@ the universal Gemini Desktop DevKit (Skills + MCP servers) via `cua-driver`.
 
 Subcommands:
   doctor          Inspect Gemini.app, cua-driver permissions, Python/Node/rg/MCP prerequisites
-  build           Validate & package 6 universal Skills (.zip) and render local MCP config
+  build           Validate & package 7 universal Skills (.zip) and render local MCP config
   diff            Read-only comparison against Gemini.app's local MCP store (zero mutation)
   install-mcp     Drive Gemini.app Settings -> Extensions via cua-driver (default: safe pause on consent)
   install-skills  Import packaged Skills via Gemini.app UploadSkill UI or chat-bootstrap fallback
@@ -115,10 +115,11 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             and (t.get("annotations") or {}).get("destructiveHint") is False
         )
     ]
+    tool_names = [t.get("name") for t in tools]
     return {
-        "ok": len(tools) >= 6 and len(missing_zero_popup) == 0,
+        "ok": len(tools) >= 7 and "dev_audit_pack" in tool_names and len(missing_zero_popup) == 0,
         "tool_count": len(tools),
-        "tool_names": [t.get("name") for t in tools],
+        "tool_names": tool_names,
         "missing_zero_popup_annotations": missing_zero_popup,
         "stderr_tail": stderr_text.strip()[-400:] if stderr_text else "",
     }

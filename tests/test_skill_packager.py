@@ -10,13 +10,14 @@ sys.path.insert(0, str(DEVKIT_DIR / "installer"))
 import skill_packager  # noqa: E402
 
 
-def test_all_six_universal_skills_validate_and_package(tmp_path: pathlib.Path) -> None:
+def test_all_seven_universal_skills_validate_and_package(tmp_path: pathlib.Path) -> None:
     manifest = skill_packager.package_skills(DEVKIT_DIR / "skills", tmp_path / "dist_skills")
     assert manifest["ok"] is True, manifest["errors"]
-    assert manifest["count"] == 6
+    assert manifest["count"] == 7
     expected = {
         "antigravity-dev-engine",
         "fast-file-ops",
+        "ponytail-audit",
         "repo-skill-router",
         "antigravity-swarm",
         "gemini-frontend-design",

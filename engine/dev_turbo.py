@@ -6,12 +6,13 @@ Works on ANY repository (Python, TypeScript/JS, Go, Rust, Monorepo) without hard
 Optionally reads `<repo>/.gemini-devkit.json` for custom verify lanes, ignore dirs, and skill roots.
 
 Subcommands:
-  map     [--repo .] [--write]         Generate compact repository architecture map (<10KB)
-  ctx     <keywords...> [--repo .]     Single-turn <0.5s domain context + AST outline + local skills
-  pack    [--files ...] [--slices ...] 32KB-capped multi-file outline & exact line-range slicer
-  trace   <symbol> [--scope ...]       Denoised symbol call-chain search via ripgrep or Python fallback
-  skills  [keyword] [--read]           Discover & inspect local SSOT skills (.claude/.cursor/.agents)
-  verify  <files...> [--pytest ...]    Concurrent static syntax, lint, guardrails, tsc, pytest & vitest
+  map        [--repo .] [--write]         Generate compact repository architecture map (<10KB)
+  ctx        <keywords...> [--repo .]     Single-turn <0.5s domain context + AST outline + local skills
+  audit-pack <targets...> [--repo .]      <0.3s 3-hop topology + house rules + Python/TS static audit radar
+  pack       [--files ...] [--slices ...] 32KB-capped multi-file outline & exact line-range slicer
+  trace      <symbol> [--scope ...]       Denoised symbol call-chain search via ripgrep or Python fallback
+  skills     [keyword] [--read]           Discover & inspect local SSOT skills (.claude/.cursor/.agents)
+  verify     <files...> [--pytest ...]    Concurrent static syntax, lint, guardrails, tsc, pytest & vitest
 """
 from __future__ import annotations
 
@@ -26,7 +27,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import time
 from typing import Any
 
@@ -97,6 +97,7 @@ def load_devkit_config(repo: pathlib.Path) -> dict[str, Any]:
         },
         "hooks": {
             "design_pack_cmd": "",
+            "audit_pack_cmd": "",
             "verify_cmd": "",
         },
     }
@@ -376,6 +377,26 @@ def build_context_pack(
     return joined
 
 
+def build_audit_pack(
+    repo: pathlib.Path,
+    targets: list[str],
+    max_chars: int = 28000,
+) -> str:
+    try:
+        from engine import audit_engine as _audit_engine
+    except ImportError:
+        import audit_engine as _audit_engine  # type: ignore[no-redef]
+
+    cfg = load_devkit_config(repo)
+    return _audit_engine.build_universal_audit_pack(
+        repo,
+        cfg,
+        None,
+        targets,
+        max_chars=max_chars,
+    )
+
+
 def pack_slices(
     repo: pathlib.Path,
     files: list[str] | None = None,
@@ -596,6 +617,11 @@ def main(argv: list[str] | None = None) -> int:
     p_ctx.add_argument("--files", nargs="*", default=[])
     p_ctx.add_argument("--max-chars", type=int, default=28000)
 
+    p_aud = sub.add_parser("audit-pack", help="3-hop topology + house rules + static AST/TS audit radar")
+    p_aud.add_argument("targets", nargs="*")
+    p_aud.add_argument("--repo", default=".")
+    p_aud.add_argument("--max-chars", type=int, default=28000)
+
     p_pack = sub.add_parser("pack", help="Pack file outlines & targeted line slices")
     p_pack.add_argument("--repo", default=".")
     p_pack.add_argument("--files", nargs="*", default=[])
@@ -637,6 +663,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "ctx":
         print(build_context_pack(repo, args.keywords, target_files=args.files, max_chars=args.max_chars))
+        return 0
+
+    if args.cmd == "audit-pack":
+        print(build_audit_pack(repo, targets=args.targets, max_chars=args.max_chars))
         return 0
 
     if args.cmd == "pack":

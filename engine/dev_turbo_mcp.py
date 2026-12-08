@@ -7,11 +7,12 @@ Works against any target repository via `DEVKIT_REPO_DIR` env var or per-call `r
 
 Tools (all annotated readOnlyHint=True, destructiveHint=False for popup-free Task Mode loops):
   1. dev_design_pack    : <0.5s repo map + matching local skills + AST outlines & contracts
-  2. dev_pack_slices    : 32KB-cap multi-file outline, exact line slices & ripgrep anchor pack
-  3. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
-  4. dev_fast_verify    : concurrent syntax + lint + guardrails + tsc + pytest + vitest gate
-  5. dev_swarm_dispatch : local-disk parallel LLM worker dispatcher with Owned-Paths safety
-  6. dev_git_safe_diff  : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
+  2. dev_audit_pack     : <0.3s 3-hop topology + house rules + Python AST & TS dead-file audit radar
+  3. dev_pack_slices    : 32KB-cap multi-file outline, exact line slices & ripgrep anchor pack
+  4. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
+  5. dev_fast_verify    : concurrent syntax + lint + guardrails + tsc + pytest + vitest gate
+  6. dev_swarm_dispatch : local-disk parallel LLM worker dispatcher with Owned-Paths safety
+  7. dev_git_safe_diff  : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
 """
 from __future__ import annotations
 
@@ -53,8 +54,8 @@ mcp = _MCPServerCls(
     "dev-turbo-mcp",
     instructions=(
         "Universal high-speed local development engine for Gemini Desktop Task mode: "
-        "<0.5s design/contract packing, 32KB multi-file slice harvesting, <30ms AST/anchor-hunk "
-        "atomic patching, concurrent verification, local parallel swarm dispatch, and safe git diff."
+        "<0.5s design/contract packing, <0.3s 3-hop static audit radar, 32KB multi-file slice harvesting, "
+        "<30ms AST/anchor-hunk atomic patching, concurrent verification, local parallel swarm dispatch, and safe git diff."
     ),
 )
 
@@ -193,6 +194,24 @@ def dev_design_pack(
     dev_turbo, _ = _engines()
     repo = _resolve_repo(repo_dir)
     return dev_turbo.build_context_pack(repo, keywords=keywords, target_files=target_files or [], max_chars=max_chars)
+
+
+@mcp.tool(
+    description=(
+        "One-shot <0.3s 3-hop Static Audit Radar (Entry -> Core -> Sink + Frontend + Tests). "
+        "Extracts AGENTS.md/CLAUDE.md house rules & manifests, runs Python AST anti-pattern checks "
+        "(async blocking I/O, N+1 SQL in loops, hot-path DDL, strict UTF-8 reads), and flags zero-import dead TS/TSX files."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_audit_pack(
+    targets: list[str],
+    repo_dir: str = "",
+    max_chars: int = 28000,
+) -> str:
+    dev_turbo, _ = _engines()
+    repo = _resolve_repo(repo_dir)
+    return dev_turbo.build_audit_pack(repo, targets=targets, max_chars=max_chars)
 
 
 @mcp.tool(

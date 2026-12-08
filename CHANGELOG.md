@@ -2,6 +2,17 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [1.2.0] - 2026-12-08
+
+### Added — Universal `<0.3s` 3-Hop Static Audit Radar & `ponytail-audit` Skill
+- **`engine/audit_engine.py`, `dev_turbo.py audit-pack` & `dev_turbo_mcp.py` (`dev_audit_pack`)**:
+  - Universal zero-popup static audit radar (`readOnlyHint=True, destructiveHint=False`) requiring zero project configuration, with optional `.gemini-devkit.json` `hooks.audit_pack_cmd` delegation (wired in `examples/aiignite-plm/.gemini-devkit.json` to `scripts/plm_turbo.py audit-pack {targets}`).
+  - Dynamically extracts repository house rules from `AGENTS.md` / `CLAUDE.md` and real installed library versions from `requirements.txt` / `package.json` / `pyproject.toml`.
+  - Automatically closes **3-Hop Topology**: Upstream Entry (`routers`/`routes`/`controllers`/`api`) ← Core (`services`/`models`/`domain`) → Downstream Sinks (`providers`/`tools`/`adapters` + `+1` hop local Python imports) + Frontend (`pages`/`components`) + Existing Automated Tests.
+  - Zero-token Python AST anti-pattern scanner (`ASYNC_BLOCKING_IO`, `SQL_IN_LOOP_N_PLUS_1`, `HOT_PATH_DDL`, `STRICT_UTF8_READ`, plus `AGENTS.md`-driven `HOUSE_RULE` / `TIMEZONE_UTC` / `HARD_DELETE` checks) and single-pass `ripgrep`/Python Frontend dead-file (`DEAD_FRONTEND_FILE`), SPA `<a target="_blank">` (`SPA_LINK_BLANK_TAB`), and sparse `CustomEvent` listener (`SPARSE_CUSTOM_EVENT`) scanner.
+- **7th Built-in Universal Skill (`skills/ponytail-audit/SKILL.md`)**:
+  - One-shot read-only senior-dev quality audit skill integrating `dev-turbo:dev_audit_pack` / `dev_turbo.py audit-pack`, `AGENTS.md` house-rule alignment, 3-hop boundary verification, dual-track splitting (`>= 5,000` LOC), and plain-English ranked `Must fix` / `Fix soon` / `Leave alone` reporting.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added — Zero-Rework Context & Verification Guardrails (Skill & Engine Protocol v1.1)

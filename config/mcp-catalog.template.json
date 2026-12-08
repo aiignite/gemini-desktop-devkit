@@ -15,7 +15,7 @@
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1"
       },
-      "description": "Universal <60ms lazy-boot zero-popup local dev engine: <0.5s design/contract packing, 32KB multi-file slice harvesting, <30ms AST/anchor-hunk atomic patching, concurrent verification, local swarm dispatch, and safe git diff."
+      "description": "Universal <60ms lazy-boot zero-popup local dev engine: <0.5s design/contract packing, <0.3s 3-hop static audit radar (dev_audit_pack), 32KB multi-file slice harvesting, <30ms AST/anchor-hunk atomic patching, concurrent verification, local swarm dispatch, and safe git diff."
     },
     {
       "id": "agy-fast",

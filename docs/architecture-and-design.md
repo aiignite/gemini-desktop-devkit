@@ -1,6 +1,6 @@
 # Gemini App Desktop 通用极速开发与文件操作设计工具方案
 
-> 版本: 1.1.0 | 日期: 2026-12-08 | 状态: active  
+> 版本: 1.2.0 | 日期: 2026-12-08 | 状态: active  
 > 适用范围: macOS `Gemini.app`（`com.google.GeminiMacOS`）Task 模式 + 任意代码仓库（Python / TypeScript / Go / Rust / Monorepo）
 
 ---
@@ -19,16 +19,16 @@
 
 ```mermaid
 flowchart LR
-    L1["L1 本地极速引擎<br/>dev_turbo / patch_engine / swarm_ctl"] --> L2["L2 零弹窗 MCP 执行层<br/>dev-turbo / agy-fast / ast-grep / cua-driver"]
-    L2 --> L3["L3 6大通用全局 Skill<br/>dev-engine / file-ops / skill-router / swarm / ui / research"]
-    L3 --> L4["L4 仓库本地 SSOT 适配层<br/>.gemini-devkit.json + .claude/.cursor/.agents/skills"]
+    L1["L1 本地极速引擎<br/>dev_turbo / audit_engine / patch_engine / swarm_ctl"] --> L2["L2 零弹窗 MCP 执行层<br/>dev-turbo / agy-fast / ast-grep / cua-driver"]
+    L2 --> L3["L3 7大通用全局 Skill<br/>dev-engine / file-ops / ponytail-audit / skill-router / swarm / ui / research"]
+    L3 --> L4["L4 仓库本地 SSOT 适配层<br/>.gemini-devkit.json + AGENTS.md + .claude/.cursor/.agents/skills"]
 ```
 
 | 层级 | 核心资产 | 职责边界 |
 | :--- | :--- | :--- |
-| **L1 本地极速引擎** | `engine/dev_turbo.py`、`patch_engine.py`、`swarm_ctl.py` | 单轮 `<0.5s` 聚合项目地图与符号大纲、32KB 预算精确切片、`<30ms` 零行号锚点/AST 补丁、多路并发验证与蜂群看板镜像 |
-| **L2 零弹窗 MCP 层** | `dev-turbo`、`agy-fast`、`ast-grep`、`cua-driver`（可选 `aidrivenote`） | 统一只读免弹窗注解，将高频检索、语法树查询、批量原子改码与 GUI 驱动下沉为确定性本机工具 |
-| **L3 通用全局 Skill 层** | `skills/*/SKILL.md`（6 项） | 编排 `/plan → /fast → /swarm` 生命周期、右侧栏 `task.md` 分层实时打勾协议、大文件防 OOM 纪律与多轨深度调研 |
+| **L1 本地极速引擎** | `engine/dev_turbo.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py` | 单轮 `<0.5s` 聚合项目地图与符号大纲、`<0.3s` 3 跳拓扑与 AST 静态审计雷达、32KB 预算精确切片、`<30ms` 零行号锚点/AST 补丁、多路并发验证 |
+| **L2 零弹窗 MCP 层** | `dev-turbo`、`agy-fast`、`ast-grep`、`cua-driver`（可选 `playwright`、`aidrivenote`） | 统一只读免弹窗注解，将高频检索、3 跳静态审计、语法树查询、批量原子改码与 GUI 驱动下沉为确定性本机工具 |
+| **L3 通用全局 Skill 层** | `skills/*/SKILL.md`（7 项） | 编排 `/plan → /fast → /swarm` 与 `/ponytail-audit` 生命周期、右侧栏 `task.md` 分层实时打勾协议、大文件防 OOM 纪律与多轨深度调研 |
 | **L4 仓库本地 SSOT 层** | 目标仓库 `.gemini-devkit.json`、`AGENTS.md`、`.claude/skills/` 等 | 各项目独有的架构规范、测试命令与领域技能仍留在目标仓库内，由 `repo-skill-router` 按需实时直读，实现零上下文膨胀 |
 
 ---

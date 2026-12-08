@@ -12,6 +12,7 @@ A zero-popup, round-trip-minimizing operating guide for searching, inspecting, a
 | Operation | First Choice (Fastest / Zero-Popup) | Offline CLI Parity (When MCP Cold) | Anti-Pattern to Avoid |
 | :--- | :--- | :--- | :--- |
 | **First-turn module & contract discovery** | `dev-turbo:dev_design_pack` | `dev_turbo.py ctx` or `.gemini-devkit.json` `design_pack_cmd` | Serial `list_dir` walks or cold-reading 50KB+ docs |
+| **Module / repo quality & security audit** | `dev-turbo:dev_audit_pack` | `dev_turbo.py audit-pack` or `.gemini-devkit.json` `audit_pack_cmd` | Auditing core services alone without upstream entry & downstream provider sinks |
 | **Multi-pattern text/regex search** | `agy-fast:batch_search` (2–20 queries in 1 call) | Parallel `client:grep_search` scoped to target subtree | Unscoped repo-root searches hitting `node_modules` / logs |
 | **Structural AST code search** | `ast-grep:find_code` / `find_code_by_rule` | `dev_turbo.py trace` | Fragile multi-line regexes for decorators/JSX/generics |
 | **Reading large files (>300 lines)** | `dev-turbo:dev_pack_slices` or `agy-fast:quick_outline` | `dev_turbo.py pack --slices` or `client:view_file(StartLine, EndLine)` | Reading entire `>1000`-line files or multi-MB JSON/logs |

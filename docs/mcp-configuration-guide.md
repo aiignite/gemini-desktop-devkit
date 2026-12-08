@@ -1,7 +1,7 @@
 # MCP 服务器配置方法与免弹窗注解指南
 
-> 声明式模板：`packages/gemini-desktop-devkit/config/mcp-catalog.template.json`  
-> 渲染与只读 Diff：`packages/gemini-desktop-devkit/installer/mcp_renderer.py`
+> 声明式模板：`config/mcp-catalog.template.json`  
+> 渲染与只读 Diff：`installer/mcp_renderer.py`
 
 ---
 
@@ -9,7 +9,7 @@
 
 | MCP 名称 | 类型 | 建议文件权限 | 核心能力 | 依赖前置条件 |
 | :--- | :--- | :---: | :--- | :--- |
-| **`dev-turbo`** | 必选（内置） | 完整文件访问 | `<60ms` 延迟导入极速握手：`dev_design_pack`、`dev_pack_slices`、`dev_ast_patch`、`dev_fast_verify`、`dev_swarm_dispatch`、`dev_git_safe_diff`（自动注入 `DEVKIT_PYTHON` 跳过串行探测） | Python 3.10+ 且已安装 `mcp`（推荐同时安装 `httpx`） |
+| **`dev-turbo`** | 必选（内置） | 完整文件访问 | `<60ms` 延迟导入极速握手：`dev_design_pack`、`dev_audit_pack`（`<0.3s` 3 跳静态审计雷达）、`dev_pack_slices`、`dev_ast_patch`、`dev_fast_verify`、`dev_swarm_dispatch`、`dev_git_safe_diff`（自动注入 `DEVKIT_PYTHON` 跳过串行探测） | Python 3.10+ 且已安装 `mcp`（推荐同时安装 `httpx`） |
 | **`agy-fast`** | 必选 | 完整文件访问 | `batch_search`、`quick_outline`、`read_slices`、`apply_edits`、`run_checks` | Node 20/22 LTS + `agy-fast/dist/mcp-server.mjs` |
 | **`ast-grep`** | 必选 | 完整文件访问 | `find_code`、`find_code_by_rule`、`dump_syntax_tree`、`test_match_code_rule` | `ast-grep` 二进制 + `ast-grep-mcp` Python 服务 |
 | **`cua-driver`** | 必选 | 标准 | macOS 原生无障碍树观测与 GUI 自动化驱动 | `cua-driver` CLI + 辅助功能 & 录屏权限 |
@@ -37,7 +37,7 @@ def my_local_tool(...):
     ...
 ```
 
-可通过 `gemini_devkit_setup.py verify` 自动对 `dev_turbo_mcp.py` 发起真实 stdio JSON-RPC `initialize` + `tools/list` 握手，校验全部 6 个工具是否均具备 `readOnlyHint=True` 与 `destructiveHint=False`。
+可通过 `gemini_devkit_setup.py verify` 自动对 `dev_turbo_mcp.py` 发起真实 stdio JSON-RPC `initialize` + `tools/list` 握手，校验全部 7 个工具（含 `dev_audit_pack`）是否均具备 `readOnlyHint=True` 与 `destructiveHint=False`。
 
 ---
 
@@ -92,4 +92,5 @@ python3 installer/gemini_devkit_setup.py manual-guide --repo /path/to/repo --int
 
 - **启动报 `command not found` / `node: not found`**：macOS GUI 应用不继承 Shell 的 `~/.zshrc` PATH，因此模板一律显式通过 `/usr/bin/env PATH=/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:...` 或绝对路径调用。
 - **Python 找不到 `mcp` 模块**：`run_dev_turbo_mcp.sh` 按顺序探测 `DEVKIT_PYTHON` → `<repo>/.venv` → `<repo>/backend/.venv` → `<devkit>/.venv` → 系统 `python3`。可在目标项目或工具包内执行 `pip install mcp httpx`。
+- **会话启动报 `Tool execution timed out on client after 25s` (`CLIENT_TIMEOUT`)**：`Gemini.app` 在会话初始化阶段并发拉起所有已勾选的 MCP；`dev-turbo` 与 `agy-fast` 本地冷启动均小于 `400ms`，但若同时勾选了需联网认证或首次 `npx` 下载的外置慢速 MCP（如远端笔记服务或未预装二进制的服务），单个慢节点拖满 25 秒会导致整批 MCP 列表超时降级。建议日常仅常驻开启本机极速核心栈（`dev-turbo`、`agy-fast`、`ast-grep`），远端/重型可选 MCP 按需启用，且离线时自动无缝退化至 `dev_turbo.py` / `plm_turbo.py` 本地 CLI。
 - **查看 `Gemini.app` 侧 MCP 启动日志**：在扩展程序卡片点击错误行内的查看日志入口（`gemini://view-logs`）或本地直接运行 `gemini_devkit_setup.py verify` 复现。

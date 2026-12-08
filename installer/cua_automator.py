@@ -19,8 +19,9 @@ import pathlib
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 GEMINI_BUNDLE_ID = "com.google.GeminiMacOS"
 
@@ -134,7 +135,7 @@ class GeminiCuaAutomator:
         self.poll_interval = poll_interval
         self._session_started = False
 
-    def __enter__(self) -> "GeminiCuaAutomator":
+    def __enter__(self) -> GeminiCuaAutomator:
         if not self.dry_run:
             self.transport.call("start_session", {"session": self.session})
             self._session_started = True

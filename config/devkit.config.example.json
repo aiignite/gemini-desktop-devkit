@@ -44,6 +44,7 @@
   },
   "hooks": {
     "design_pack_cmd": "",
+    "audit_pack_cmd": "",
     "verify_cmd": ""
   }
 }

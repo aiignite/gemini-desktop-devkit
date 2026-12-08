@@ -1,17 +1,18 @@
-# 6 大通用全局 Skill 文档与打包规范手册
+# 7 大通用全局 Skill 文档与打包规范手册
 
-> 版本: 1.1.0 | 更新日期: 2026-12-08  
-> 对应源码目录：`packages/gemini-desktop-devkit/skills/`  
-> 打包校验器：`packages/gemini-desktop-devkit/installer/skill_packager.py`
+> 版本: 1.2.0 | 更新日期: 2026-12-08  
+> 对应源码目录：`skills/`  
+> 打包校验器：`installer/skill_packager.py`
 
 ---
 
-## 1. 6 大全局 Skill 全景矩阵
+## 1. 7 大全局 Skill 全景矩阵
 
 | Skill 名称（kebab-case） | 定位与职责 | 协作工具 / MCP | 典型触发场景 |
 | :--- | :--- | :--- | :--- |
 | **`antigravity-dev-engine`** | 极速分析（含 Slice +1 Layer）、`/plan` 契约蓝图、`/fast` 并行改码与 5-Lane+棘轮验收总控 | `dev-turbo`、`ask_question`、`artifacts/planner/task.md` | 功能设计、架构评审、跨栈新功能开发、复杂排障 |
 | **`fast-file-ops`** | 大型代码库渐进式读写、兄弟分支扩切、模块结构保护与双步校验规范 | `dev-turbo`、`agy-fast`、`ast-grep`、内置 `git` MCP | 模块寻址、调用链追踪、`>300` 行大文件切片与多文件联动编辑 |
+| **`ponytail-audit`** | 单轮只读高级工程师质量审计：`<0.3s` 3 跳拓扑闭合 + `AGENTS.md` 家规对齐 + Python/TS 静态反模式与死组件扫描 | `dev-turbo:dev_audit_pack`、`dev_pack_slices`、`dev_turbo.py audit-pack` | 模块/全仓质量体检、性能与并发瓶颈排查、安全漏洞与冗余代码清理（`/ponytail-audit`） |
 | **`repo-skill-router`** | 仓库本地 SSOT 技能零膨胀路由器 | `dev-turbo:dev_design_pack`、`client:view_file` | 任意含 `.claude/skills` / `.cursor/skills` / `.agents/skills` / `AGENTS.md` 的项目 |
 | **`antigravity-swarm`** | 多智能体并行开发、Worker 仓库红线注入与独立 `@verifier` 对抗验收蜂群 | `swarm_ctl.py`、`dev_swarm_dispatch`、`invoke_subagent`、`BOARD.md` | `7+` 文件跨模块开发、多包测试并行修复、多角度代码审计 |
 | **`gemini-frontend-design`** | 高完成度 Web 前端视觉、明暗主题、等宽指标与克制动效规范 | 结合目标仓库本地设计系统 | 新建工作台/门户/驾驶舱或升级存量界面视觉品质 |
@@ -36,9 +37,9 @@
 
 ### 一键校验并生成 `.zip` 归档与兜底提示词
 ```bash
-python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py build --repo /path/to/repo
+python3 installer/gemini_devkit_setup.py build --repo /path/to/repo
 ```
-输出产物位于 `packages/gemini-desktop-devkit/dist/skills/`：
+输出产物位于 `dist/skills/`：
 - `<skill-name>.zip`：顶层包含 `<skill-name>/SKILL.md`，可直接通过 `Gemini.app` 的上传弹窗导入；
 - `manifest.json`：含全部校验结果与 SHA-256 摘要；
 - `bootstrap_prompt.md`：当 UI 入口变化时，用于 `--skill-mode chat-bootstrap` 触发 `skills:save_skill` 的一键批量注册提示词。
@@ -46,8 +47,8 @@ python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py build --
 ### 自动导入到 `Gemini.app`
 ```bash
 # 主通道：通过 cua-driver 驱动 Gemini.app 原生 UploadSkill 弹窗 + macOS 文件选择器
-python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py install-skills --skill-mode ui
+python3 installer/gemini_devkit_setup.py install-skills --skill-mode ui
 
 # 兜底通道：由 cua-driver 将批量注册提示词注入 Gemini.app Task 对话执行 skills:save_skill
-python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py install-skills --skill-mode chat-bootstrap
+python3 installer/gemini_devkit_setup.py install-skills --skill-mode chat-bootstrap
 ```

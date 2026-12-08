@@ -26,6 +26,7 @@
   ],
   "hooks": {
     "design_pack_cmd": "python3 scripts/plm_turbo.py design-pack {keywords} {files_flag}",
+    "audit_pack_cmd": "python3 scripts/plm_turbo.py audit-pack {targets}",
     "verify_cmd": "python3 scripts/plm_turbo.py verify --strict-lines {files} {pytest_flag} {vitest_flag}"
   },
   "guardrails": {

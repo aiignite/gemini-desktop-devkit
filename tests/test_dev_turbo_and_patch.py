@@ -99,19 +99,93 @@ def test_patch_engine_ast_hunks_and_atomic_rollback(tmp_path: pathlib.Path) -> N
     assert (tmp_path / "src" / "types.ts").read_text("utf-8") == before_ts
 
 
-def test_project_hooks_override_design_pack_and_verify(tmp_path: pathlib.Path) -> None:
+def test_project_hooks_override_design_pack_audit_pack_and_verify(tmp_path: pathlib.Path) -> None:
     _seed_sample_repo(tmp_path)
     (tmp_path / ".gemini-devkit.json").write_text(
-        '{"hooks": {"design_pack_cmd": "echo HOOK_DESIGN_PACK:{keywords}", "verify_cmd": "echo HOOK_VERIFY_OK:{files}"}}',
+        '{"hooks": {'
+        '"design_pack_cmd": "echo HOOK_DESIGN_PACK:{keywords}", '
+        '"audit_pack_cmd": "echo HOOK_AUDIT_PACK:{targets}", '
+        '"verify_cmd": "echo HOOK_VERIFY_OK:{files}"'
+        "}}",
         "utf-8",
     )
     pack = dev_turbo.build_context_pack(tmp_path, keywords=["orders"])
     assert "HOOK_DESIGN_PACK:orders" in pack
 
+    aud_hook = dev_turbo.build_audit_pack(tmp_path, targets=["ai"])
+    assert "HOOK_AUDIT_PACK:ai" in aud_hook
+
     ver = dev_turbo.run_verify(tmp_path, files=["src/math_ops.py"])
     assert ver["ok"] is True
     assert ver["mode"] == "project_hook"
     assert "HOOK_VERIFY_OK:src/math_ops.py" in ver["output"]
+
+
+def test_universal_audit_pack_3hop_topology_ast_and_dead_fe_radar(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(
+        "- **Timezone**: Use local `Asia/Shanghai`; never `utcnow()`.\n"
+        "- **Exceptions**: Never raise raw `HTTPException`; use `app.shared.exceptions`.\n"
+        "- **Soft Delete**: Always set `is_deleted = True`; never call `db.delete()`.\n",
+        "utf-8",
+    )
+    (tmp_path / "requirements.txt").write_text("openpyxl==3.1.5\nanthropic==0.49.0\n", "utf-8")
+    for sub in ("backend/routers", "backend/services/billing", "backend/providers", "frontend/components/billing", "tests"):
+        (tmp_path / sub).mkdir(parents=True)
+
+    (tmp_path / "backend/routers/billing_router.py").write_text(
+        "from fastapi import HTTPException\n"
+        "async def get_bill(db):\n"
+        "    await ensure_tables(db)\n"
+        "    raise HTTPException(status_code=400, detail='bad')\n",
+        "utf-8",
+    )
+    (tmp_path / "backend/services/billing/billing_service.py").write_text(
+        "from datetime import datetime\n"
+        "from providers.stripe_provider import send_invoice\n\n"
+        "async def run_billing(db, ids: list[str]) -> None:\n"
+        "    with open('cfg.csv', encoding='utf-8') as f:\n"
+        "        _ = f.read()\n"
+        "    ts = datetime.utcnow()\n"
+        "    for item_id in ids:\n"
+        "        await db.execute(f'SELECT {item_id}')\n"
+        "    await db.delete(ts)\n",
+        "utf-8",
+    )
+    (tmp_path / "backend/providers/stripe_provider.py").write_text(
+        "def send_invoice(payload: dict) -> bool:\n    return bool(payload)\n",
+        "utf-8",
+    )
+    (tmp_path / "frontend/components/billing/BillingPanel.tsx").write_text(
+        "export function BillingPanel() {\n"
+        "  window.dispatchEvent(new CustomEvent('billing-orphan-ev'));\n"
+        "  return <a href=\"/orders/1\" target=\"_blank\">Order</a>;\n"
+        "}\n",
+        "utf-8",
+    )
+    (tmp_path / "frontend/components/billing/BillingMainPage.tsx").write_text(
+        "import { BillingPanel } from './BillingPanel';\n"
+        "export function App() { return <BillingPanel />; }\n",
+        "utf-8",
+    )
+    (tmp_path / "frontend/components/billing/UnusedLegacyModal.tsx").write_text(
+        "export function UnusedLegacyModal() { return null; }\n",
+        "utf-8",
+    )
+    (tmp_path / "tests/test_billing_service.py").write_text("def test_smoke():\n    assert True\n", "utf-8")
+
+    report = dev_turbo.build_audit_pack(tmp_path, targets=["billing"])
+    assert "=== DEV-TURBO AUDIT-PACK" in report
+    assert "openpyxl==3.1.5" in report
+    assert "billing_router.py" in report
+    assert "billing_service.py" in report
+    assert "stripe_provider.py" in report
+    assert "test_billing_service.py" in report
+    for sig in ("HOT_PATH_DDL", "HOUSE_RULE", "ASYNC_BLOCKING_IO", "STRICT_UTF8_READ", "TIMEZONE_UTC", "SQL_IN_LOOP_N_PLUS_1", "HARD_DELETE"):
+        assert sig in report, f"Missing expected AST signal {sig}"
+    assert "DEAD_FRONTEND_FILE" in report
+    assert "UnusedLegacyModal.tsx" in report
+    assert "SPA_LINK_BLANK_TAB" in report
+    assert "SPARSE_CUSTOM_EVENT" in report
 
 
 def test_swarm_ctl_lifecycle_and_board_rendering(tmp_path: pathlib.Path, monkeypatch) -> None:
