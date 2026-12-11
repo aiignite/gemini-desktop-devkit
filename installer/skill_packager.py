@@ -52,15 +52,38 @@ def _parse_frontmatter(raw: str) -> tuple[dict[str, str], str, list[str]]:
         return {}, "", ["SKILL.md frontmatter does not have a closing delimiter '---'"]
 
     meta: dict[str, str] = {}
+    current_key = ""
+    block_mode = ""  # "", ">", "|"
     for ln in lines[1:close_idx]:
         stripped = ln.strip()
         if not stripped or stripped.startswith("#"):
             continue
+        is_indented = ln[:1] in (" ", "\t")
+        if is_indented and current_key:
+            if stripped.startswith("- "):
+                item_val = stripped[2:].strip().strip("'\"")
+                prev = meta.get(current_key, "")
+                meta[current_key] = f"{prev}, {item_val}".strip(", ") if prev else item_val
+            else:
+                sep = "\n" if block_mode == "|" else " "
+                prev = meta.get(current_key, "")
+                meta[current_key] = f"{prev}{sep}{stripped}".strip() if prev else stripped
+            continue
+
         if ":" not in stripped:
             errors.append(f"Malformed frontmatter line: {ln!r}")
+            current_key = ""
+            block_mode = ""
             continue
         k, v = stripped.split(":", 1)
-        meta[k.strip()] = v.strip().strip("'\"")
+        current_key = k.strip()
+        val_clean = v.strip()
+        if val_clean in (">", "|", ">-", "|-"):
+            block_mode = "|" if val_clean.startswith("|") else ">"
+            meta[current_key] = ""
+        else:
+            block_mode = ""
+            meta[current_key] = val_clean.strip("'\"")
 
     body = "\n".join(lines[close_idx + 1 :]).strip()
     return meta, body, errors
@@ -126,6 +149,7 @@ def package_skills(
     errors: list[dict[str, Any]] = []
 
     skill_dirs = sorted(d for d in skills_root.iterdir() if d.is_dir() and not d.name.startswith("."))
+    valid_names: set[str] = set()
     for sdir in skill_dirs:
         if only_set and sdir.name not in only_set:
             continue
@@ -134,6 +158,7 @@ def package_skills(
             errors.append({"folder": res.folder_name, "errors": res.errors})
             continue
 
+        valid_names.add(res.name)
         zip_path = output_dir / f"{res.name}.zip"
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for item in sorted(sdir.rglob("*")):
@@ -154,10 +179,14 @@ def package_skills(
             }
         )
 
+    if not only_set and not errors:
+        for old_zip in output_dir.glob("*.zip"):
+            if old_zip.stem not in valid_names:
+                old_zip.unlink()
+
     manifest = {"ok": len(errors) == 0, "count": len(entries), "skills": entries, "errors": errors}
     (output_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8")
 
-    # Generate fallback chat-bootstrap prompt for `skills:save_skill`
     if entries:
         prompt_lines = [
             "# Gemini Desktop Skill Batch Registration Prompt (Fallback Channel)",

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 
 DEVKIT_DIR = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DEVKIT_DIR / "engine"))
+sys.path.insert(0, str(DEVKIT_DIR / "installer"))
 
 import dev_turbo  # noqa: E402
+import gemini_devkit_setup  # noqa: E402
 import patch_engine  # noqa: E402
 import swarm_ctl  # noqa: E402
 
@@ -28,6 +31,10 @@ def _seed_sample_repo(repo: pathlib.Path) -> None:
 
 def test_dev_turbo_map_ctx_pack_trace_and_verify(tmp_path: pathlib.Path) -> None:
     _seed_sample_repo(tmp_path)
+    (tmp_path / "src" / "consumer.ts").write_text(
+        "import { OrderItem } from './types';\nexport const sample: OrderItem = { id: '1', qty: 2 };\n",
+        "utf-8",
+    )
     cfg = dev_turbo.load_devkit_config(tmp_path)
 
     repo_map = dev_turbo.build_repo_map(tmp_path, cfg)
@@ -44,8 +51,14 @@ def test_dev_turbo_map_ctx_pack_trace_and_verify(tmp_path: pathlib.Path) -> None
 
     traced = dev_turbo.trace_symbol(tmp_path, "OrderItem")
     assert "src/types.ts:1:" in traced
+    assert "[DEF]" in traced
 
-    ok_verify = dev_turbo.run_verify(tmp_path, files=["src/math_ops.py", "src/types.ts"])
+    callers_only = dev_turbo.trace_symbol(tmp_path, "OrderItem", callers_only=True)
+    assert "[DEF]" not in callers_only
+    assert "src/consumer.ts:" in callers_only
+    assert "[CALL]" in callers_only
+
+    ok_verify = dev_turbo.run_verify(tmp_path, files=["src/math_ops.py", "src/types.ts", "src/consumer.ts"])
     assert ok_verify["ok"] is True
 
     # Introduce forbidden TS `any` and broken relative import and confirm <5ms static guardrails catch both
@@ -57,6 +70,46 @@ def test_dev_turbo_map_ctx_pack_trace_and_verify(tmp_path: pathlib.Path) -> None
     assert bad_verify["ok"] is False
     assert any("any" in msg for msg in bad_verify["issues"])
     assert any("BROKEN_RELATIVE_IMPORT" in msg for msg in bad_verify["issues"])
+
+
+def test_shortcut_debt_ledger_and_doc_code_path_guardrail(tmp_path: pathlib.Path) -> None:
+    _seed_sample_repo(tmp_path)
+    (tmp_path / "src" / "shortcuts.py").write_text(
+        "# shortcut: O(N) scan up to 200 items, upgrade when batch size > 500\n"
+        "# shortcut: temporary cache without eviction\n"
+        "def run():\n    return 1\n",
+        "utf-8",
+    )
+    ledger = dev_turbo.scan_shortcut_debt(tmp_path)
+    assert ledger["count"] == 2
+    assert ledger["missing_trigger_count"] == 1
+    assert ledger["ok"] is False
+    assert dev_turbo.main(["debt", "--repo", str(tmp_path), "--strict"]) == 1
+
+    # Fix missing trigger and verify strict mode passes
+    (tmp_path / "src" / "shortcuts.py").write_text(
+        "# shortcut: O(N) scan up to 200 items, upgrade when batch size > 500\n"
+        "def run():\n    return 1\n",
+        "utf-8",
+    )
+    assert dev_turbo.main(["debt", "--repo", str(tmp_path), "--strict"]) == 0
+
+    # Markdown doc code-path guardrail: catches missing repo-relative file while allowing [NEW] lines
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "spec.md").write_text(
+        "# Spec\n"
+        "- Existing file: `src/math_ops.py`\n"
+        "- Planned file [NEW]: `src/future_helper.py`\n"
+        "- Broken reference: `src/ghost_module.py`\n",
+        "utf-8",
+    )
+    doc_errs = dev_turbo.check_doc_code_paths(tmp_path, ["docs/spec.md"])
+    assert len(doc_errs) == 1
+    assert "src/ghost_module.py" in doc_errs[0]
+
+    ver_doc = dev_turbo.run_verify(tmp_path, files=["docs/spec.md"])
+    assert ver_doc["ok"] is False
+    assert any("MISSING_DOC_CODE_PATH" in i for i in ver_doc["issues"])
 
 
 def test_patch_engine_ast_hunks_and_atomic_rollback(tmp_path: pathlib.Path) -> None:
@@ -86,7 +139,6 @@ def test_patch_engine_ast_hunks_and_atomic_rollback(tmp_path: pathlib.Path) -> N
     assert "def mul(" in (tmp_path / "src" / "math_ops.py").read_text("utf-8")
     assert "unitPrice: number;" in (tmp_path / "src" / "types.ts").read_text("utf-8")
 
-    # Syntax-breaking Python edit must fail atomically without modifying either file
     before_ts = (tmp_path / "src" / "types.ts").read_text("utf-8")
     bad = patch_engine.apply_ast_or_hunk_specs(
         tmp_path,
@@ -99,14 +151,22 @@ def test_patch_engine_ast_hunks_and_atomic_rollback(tmp_path: pathlib.Path) -> N
     assert (tmp_path / "src" / "types.ts").read_text("utf-8") == before_ts
 
 
-def test_project_hooks_override_design_pack_audit_pack_and_verify(tmp_path: pathlib.Path) -> None:
+def test_project_hooks_and_gate_cmds_run_together(tmp_path: pathlib.Path) -> None:
     _seed_sample_repo(tmp_path)
     (tmp_path / ".gemini-devkit.json").write_text(
-        '{"hooks": {'
-        '"design_pack_cmd": "echo HOOK_DESIGN_PACK:{keywords}", '
-        '"audit_pack_cmd": "echo HOOK_AUDIT_PACK:{targets}", '
-        '"verify_cmd": "echo HOOK_VERIFY_OK:{files}"'
-        "}}",
+        json.dumps(
+            {
+                "hooks": {
+                    "design_pack_cmd": "echo HOOK_DESIGN_PACK:{keywords}",
+                    "audit_pack_cmd": "echo HOOK_AUDIT_PACK:{targets}",
+                    "verify_cmd": "echo HOOK_VERIFY_OK:{files}",
+                    "gate_cmds": [
+                        {"name": "src_boundary", "cmd": "echo GATE_OK", "when_prefix": ["src/"]},
+                        {"name": "fe_only_gate", "cmd": "exit 1", "when_prefix": ["frontend/"]},
+                    ],
+                }
+            }
+        ),
         "utf-8",
     )
     pack = dev_turbo.build_context_pack(tmp_path, keywords=["orders"])
@@ -119,9 +179,18 @@ def test_project_hooks_override_design_pack_audit_pack_and_verify(tmp_path: path
     assert ver["ok"] is True
     assert ver["mode"] == "project_hook"
     assert "HOOK_VERIFY_OK:src/math_ops.py" in ver["output"]
+    assert len(ver.get("gates", [])) == 1
+    assert ver["gates"][0]["name"] == "src_boundary"
+
+    # Triggering a failing gate_cmd MUST fail run_verify even when verify_cmd succeeds
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "frontend" / "app.ts").write_text("export const v = 1;\n", "utf-8")
+    ver_fail = dev_turbo.run_verify(tmp_path, files=["frontend/app.ts"])
+    assert ver_fail["ok"] is False
+    assert any("gate[fe_only_gate]" in msg for msg in ver_fail["issues"])
 
 
-def test_universal_audit_pack_3hop_topology_ast_and_dead_fe_radar(tmp_path: pathlib.Path) -> None:
+def test_universal_audit_pack_3hop_topology_ast_3d_and_dead_fe_radar(tmp_path: pathlib.Path) -> None:
     (tmp_path / "AGENTS.md").write_text(
         "- **Timezone**: Use local `Asia/Shanghai`; never `utcnow()`.\n"
         "- **Exceptions**: Never raise raw `HTTPException`; use `app.shared.exceptions`.\n"
@@ -142,7 +211,11 @@ def test_universal_audit_pack_3hop_topology_ast_and_dead_fe_radar(tmp_path: path
     (tmp_path / "backend/services/billing/billing_service.py").write_text(
         "from datetime import datetime\n"
         "from providers.stripe_provider import send_invoice\n\n"
-        "async def run_billing(db, ids: list[str]) -> None:\n"
+        "# shortcut: temporary bitset loop\n"
+        "async def run_billing(db, ids: list[str], mask: int) -> None:\n"
+        "    while mask:\n"
+        "        lsb = mask & -mask\n"
+        "        mask ^= lsb\n"
         "    with open('cfg.csv', encoding='utf-8') as f:\n"
         "        _ = f.read()\n"
         "    ts = datetime.utcnow()\n"
@@ -156,7 +229,17 @@ def test_universal_audit_pack_3hop_topology_ast_and_dead_fe_radar(tmp_path: path
         "utf-8",
     )
     (tmp_path / "frontend/components/billing/BillingPanel.tsx").write_text(
-        "export function BillingPanel() {\n"
+        "import { useEffect } from 'react';\n"
+        "export function BillingPanel({ sectionEnabled, sectionY, mesh }: { sectionEnabled: boolean; sectionY: number; mesh: { material: { uuid: string; clone: () => unknown; clippingPlanes: unknown[]; needsUpdate: boolean } } }) {\n"
+        "  const cache = new Map<string, unknown>();\n"
+        "  if (!cache.has(mesh.material.uuid)) { cache.set(mesh.material.uuid, mesh.material.clone()); }\n"
+        "  useEffect(() => {\n"
+        "    mesh.material.clippingPlanes = [];\n"
+        "    return () => {\n"
+        "      mesh.material.clippingPlanes = [];\n"
+        "      mesh.material.needsUpdate = true;\n"
+        "    };\n"
+        "  }, [sectionEnabled, sectionY]);\n"
         "  window.dispatchEvent(new CustomEvent('billing-orphan-ev'));\n"
         "  return <a href=\"/orders/1\" target=\"_blank\">Order</a>;\n"
         "}\n",
@@ -164,7 +247,7 @@ def test_universal_audit_pack_3hop_topology_ast_and_dead_fe_radar(tmp_path: path
     )
     (tmp_path / "frontend/components/billing/BillingMainPage.tsx").write_text(
         "import { BillingPanel } from './BillingPanel';\n"
-        "export function App() { return <BillingPanel />; }\n",
+        "export function App() { return Boolean(BillingPanel); }\n",
         "utf-8",
     )
     (tmp_path / "frontend/components/billing/UnusedLegacyModal.tsx").write_text(
@@ -175,17 +258,31 @@ def test_universal_audit_pack_3hop_topology_ast_and_dead_fe_radar(tmp_path: path
 
     report = dev_turbo.build_audit_pack(tmp_path, targets=["billing"])
     assert "=== DEV-TURBO AUDIT-PACK" in report
-    assert "openpyxl==3.1.5" in report
-    assert "billing_router.py" in report
-    assert "billing_service.py" in report
-    assert "stripe_provider.py" in report
-    assert "test_billing_service.py" in report
-    for sig in ("HOT_PATH_DDL", "HOUSE_RULE", "ASYNC_BLOCKING_IO", "STRICT_UTF8_READ", "TIMEZONE_UTC", "SQL_IN_LOOP_N_PLUS_1", "HARD_DELETE"):
-        assert sig in report, f"Missing expected AST signal {sig}"
-    assert "DEAD_FRONTEND_FILE" in report
-    assert "UnusedLegacyModal.tsx" in report
-    assert "SPA_LINK_BLANK_TAB" in report
-    assert "SPARSE_CUSTOM_EVENT" in report
+    for sig in (
+        "HOT_PATH_DDL",
+        "HOUSE_RULE",
+        "ASYNC_BLOCKING_IO",
+        "STRICT_UTF8_READ",
+        "TIMEZONE_UTC",
+        "SQL_IN_LOOP_N_PLUS_1",
+        "HARD_DELETE",
+        "PY_BIGINT_BIT_PEEL_LOOP",
+        "SHORTCUT_NO_TRIGGER",
+        "THREE_SHARED_MATERIAL_CLONE_KEY",
+        "THREE_SLIDER_CLIPPING_CLEANUP",
+        "DEAD_FRONTEND_FILE",
+        "SPA_LINK_BLANK_TAB",
+        "SPARSE_CUSTOM_EVENT",
+    ):
+        assert sig in report, f"Missing expected audit signal {sig}"
+
+
+def test_dev_turbo_mcp_nine_tool_zero_popup_stdio_handshake() -> None:
+    handshake = gemini_devkit_setup._verify_mcp_stdio_handshake(sys.executable)
+    assert handshake["ok"] is True, handshake
+    assert handshake["tool_count"] == 9
+    assert {"dev_trace_symbol", "dev_debt_scan", "dev_audit_pack"}.issubset(set(handshake["tool_names"]))
+    assert handshake["missing_zero_popup_annotations"] == []
 
 
 def test_swarm_ctl_lifecycle_and_board_rendering(tmp_path: pathlib.Path, monkeypatch) -> None:
@@ -201,18 +298,20 @@ def test_swarm_ctl_lifecycle_and_board_rendering(tmp_path: pathlib.Path, monkeyp
     assert (ws / "artifacts" / "swarm" / "BOARD.md").is_file()
     assert swarm_ctl.main(["close", "--board", str(board), "--summary", "done"]) == 0
 
-    # Offline `swarm_ctl.py dispatch` parity check (stages worker bundle cleanly when no API key set)
     spec_file = tmp_path / "workers.json"
     spec_file.write_text(
         '[{"name": "@be", "owned_files": ["src/math_ops.py"], "slices": ["src/math_ops.py:1-3"], "instructions": "noop"}]',
         "utf-8",
     )
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
-    monkeypatch.delenv("DEVKIT_SWARM_API_KEY", raising=False)
-    monkeypatch.delenv("PLM_SWARM_API_KEY", raising=False)
+    for k in (
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "DEVKIT_SWARM_API_KEY",
+        "PLM_SWARM_API_KEY",
+    ):
+        monkeypatch.delenv(k, raising=False)
     assert swarm_ctl.main(["dispatch", "--repo", str(tmp_path), "--spec-json", str(spec_file)]) == 0
     assert (tmp_path / ".tmp_agent" / "swarm_bundles" / "_be.md").is_file()

@@ -3,16 +3,18 @@
 dev_turbo.py — Universal zero-popup local codebase probe, contract packer & concurrent verifier.
 
 Works on ANY repository (Python, TypeScript/JS, Go, Rust, Monorepo) without hardcoded domain assumptions.
-Optionally reads `<repo>/.gemini-devkit.json` for custom verify lanes, ignore dirs, and skill roots.
+Optionally reads `<repo>/.gemini-devkit.json` for custom verify lanes, gate_cmds, ignore dirs, and skill roots.
 
 Subcommands:
-  map        [--repo .] [--write]         Generate compact repository architecture map (<10KB)
-  ctx        <keywords...> [--repo .]     Single-turn <0.5s domain context + AST outline + local skills
-  audit-pack <targets...> [--repo .]      <0.3s 3-hop topology + house rules + Python/TS static audit radar
-  pack       [--files ...] [--slices ...] 32KB-capped multi-file outline & exact line-range slicer
-  trace      <symbol> [--scope ...]       Denoised symbol call-chain search via ripgrep or Python fallback
-  skills     [keyword] [--read]           Discover & inspect local SSOT skills (.claude/.cursor/.agents)
-  verify     <files...> [--pytest ...]    Concurrent static syntax, lint, guardrails, tsc, pytest & vitest
+  map        [--repo .] [--write]               Generate compact repository architecture map (<10KB)
+  ctx        <keywords...> [--repo .]           Single-turn <0.5s domain context + AST outline + local skills
+  audit-pack <targets...> [--repo .]            <0.3s 3-hop topology + house rules + Python/TS static audit radar
+  pack       [--files ...] [--slices ...]       32KB-capped multi-file outline & exact line-range slicer
+  trace      <symbol> [--callers-only]          Denoised symbol call-chain search ([DEF] vs [CALL])
+  debt       [paths...] [--strict] [--json]     Scan `shortcut:` / `ponytail:` technical debt ledger & triggers
+  check-docs <files...> [--repo .]              Verify Markdown doc links & inline code file paths exist on disk
+  skills     [keyword] [--read]                 Discover & inspect local SSOT skills (.claude/.cursor/.agents)
+  verify     <files...> [--pytest ...]          Concurrent syntax, lint, guardrails, doc-paths, gates & tests
 """
 from __future__ import annotations
 
@@ -31,27 +33,37 @@ import time
 from typing import Any
 
 DEFAULT_IGNORE_DIRS = {
-    ".git",
-    "node_modules",
-    ".venv",
-    "venv",
-    "dist",
-    "build",
-    "__pycache__",
-    ".next",
-    ".nuxt",
-    "target",
-    "coverage",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".tmp_agent",
-    "backups",
+    ".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__",
+    ".next", ".nuxt", "target", "coverage", ".pytest_cache", ".mypy_cache",
+    ".ruff_cache", ".tmp_agent", "backups",
 }
 
 DEFAULT_SKILL_ROOTS = [".claude/skills", ".cursor/skills", ".agents/skills"]
 CODE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".vue", ".svelte"}
 TS_REL_IMPORT_RE = re.compile(r"(?:from|import)\s*(?:\(\s*)?['\"](\.\.?(?:\/[^'\"]*)?)['\"]")
+SHORTCUT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
+TRIGGER_HINT_RE = re.compile(
+    r"(?:,|;|—|--|\bwhen\b|\bif\b|\bonce\b|\bafter\b|\bexceeds?\b|\bupgrade\b|\breplace\b|\bremove\b|当|超过|达到|待|一旦|若)",
+    re.IGNORECASE,
+)
+MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
+MD_INLINE_PATH_RE = re.compile(
+    r"`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9_]+(?::L?\d+(?:-L?\d+)?)?)`"
+)
+PLANNED_LINE_HINT_RE = re.compile(
+    r"(?:\[NEW\]|\(new\)|新建|新增|待建|拟新增|拟建|已删除|删除|removed|deleted|planned|proposed|示例|example)",
+    re.IGNORECASE,
+)
+
+
+def _find_rg_bin() -> str | None:
+    found = shutil.which("rg")
+    if found:
+        return found
+    for cand in ("/opt/homebrew/bin/rg", "/usr/local/bin/rg"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
 
 
 def _check_ts_relative_imports(repo: pathlib.Path, rel: str, txt: str) -> list[str]:
@@ -74,6 +86,62 @@ def _check_ts_relative_imports(repo: pathlib.Path, rel: str, txt: str) -> list[s
     return errs[:10]
 
 
+def check_doc_code_paths(repo: pathlib.Path, doc_files: list[str]) -> list[str]:
+    """Verify Markdown links and repo-scoped inline backtick code paths exist on disk."""
+    errs: list[str] = []
+    top_entries = {p.name for p in repo.iterdir()} if repo.is_dir() else set()
+
+    for raw_doc in doc_files:
+        rel_doc = raw_doc.strip().lstrip("/")
+        if not rel_doc.endswith(".md"):
+            continue
+        doc_fp = (repo / rel_doc).resolve()
+        if not doc_fp.is_file():
+            continue
+        txt = doc_fp.read_text("utf-8", errors="ignore")
+        in_fence = False
+        for idx, ln in enumerate(txt.splitlines(), 1):
+            stripped = ln.strip()
+            if stripped.startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence or PLANNED_LINE_HINT_RE.search(ln):
+                continue
+
+            # 1. Markdown links `[label](path#L10)` or `file:///abs/path#L10`
+            for m_link in MD_LINK_RE.finditer(ln):
+                target = m_link.group(1).strip()
+                if target.startswith(("http://", "https://", "mailto:", "#", "data:")):
+                    continue
+                clean = target.split("#", 1)[0].split("?", 1)[0]
+                if not clean:
+                    continue
+                if clean.startswith("file://"):
+                    abs_p = pathlib.Path(clean.removeprefix("file://"))
+                    try:
+                        abs_p.relative_to(repo)
+                    except ValueError:
+                        continue
+                    if not abs_p.exists():
+                        errs.append(f"{rel_doc}:{idx}: MISSING_DOC_CODE_PATH `{clean}` does not exist on disk")
+                else:
+                    cand_rel = (doc_fp.parent / clean).resolve()
+                    cand_root = (repo / clean.lstrip("/")).resolve()
+                    if not cand_rel.exists() and not cand_root.exists():
+                        errs.append(f"{rel_doc}:{idx}: MISSING_DOC_CODE_PATH `{clean}` does not exist on disk")
+
+            # 2. Inline backtick repo-relative paths `` `backend/app/foo.py` ``
+            for m_code in MD_INLINE_PATH_RE.finditer(ln):
+                raw_ref = m_code.group(1)
+                clean_ref = re.sub(r":L?\d+(?:-L?\d+)?$", "", raw_ref)
+                first_seg = clean_ref.split("/", 1)[0]
+                if first_seg in (".", "..") or first_seg not in top_entries:
+                    continue
+                if not (repo / clean_ref).exists():
+                    errs.append(f"{rel_doc}:{idx}: MISSING_DOC_CODE_PATH `{clean_ref}` does not exist on disk")
+    return errs[:30]
+
+
 def load_devkit_config(repo: pathlib.Path) -> dict[str, Any]:
     cfg_path = repo / ".gemini-devkit.json"
     base: dict[str, Any] = {
@@ -94,11 +162,13 @@ def load_devkit_config(repo: pathlib.Path) -> dict[str, Any]:
             "monolith_baseline": "",
             "forbid_ts_any": True,
             "check_ts_relative_imports": True,
+            "check_doc_code_paths": True,
         },
         "hooks": {
             "design_pack_cmd": "",
             "audit_pack_cmd": "",
             "verify_cmd": "",
+            "gate_cmds": [],
         },
     }
     if cfg_path.is_file():
@@ -187,7 +257,12 @@ def outline_file(path: pathlib.Path, repo: pathlib.Path) -> str:
                             pk_s = f" [PK!=id:{cname}]" if ("primary_key=True" in val_s and cname != "id") else ""
                             trap_s = (
                                 " [STR-UUID-TRAP]"
-                                if (cname.endswith(("_id", "_uid")) and ("str" in ann_s or "String" in val_s) and "UUID" not in ann_s and "UUID" not in val_s)
+                                if (
+                                    cname.endswith(("_id", "_uid"))
+                                    and ("str" in ann_s or "String" in val_s)
+                                    and "UUID" not in ann_s
+                                    and "UUID" not in val_s
+                                )
                                 else ""
                             )
                             if pk_s or trap_s:
@@ -340,7 +415,6 @@ def build_context_pack(
         f"> Repo: `{repo.name}` | Config: `{'.gemini-devkit.json' if (repo / '.gemini-devkit.json').is_file() else 'auto'}`",
     ]
 
-    # 1. Matching local skills
     skills = discover_local_skills(repo, cfg)
     low_kws = [k.lower() for k in keywords if k.strip()]
     matched_skills = [
@@ -354,7 +428,6 @@ def build_context_pack(
         for s in matched_skills[:10]:
             parts.append(f"- `{s['name']}` (`{s['path']}`): {s['description']}")
 
-    # 2. Target files + keyword-matched files
     selected: list[pathlib.Path] = []
     seen: set[pathlib.Path] = set()
     for rel in target_files or []:
@@ -445,11 +518,32 @@ def pack_slices(
     return text
 
 
-def trace_symbol(repo: pathlib.Path, symbol: str, scopes: list[str] | None = None, max_results: int = 60) -> str:
+def _is_symbol_definition(line_body: str, symbol: str) -> bool:
+    esc = re.escape(symbol)
+    s = line_body.strip()
+    patterns = (
+        rf"^(?:async\s+)?def\s+{esc}\b",
+        rf"^class\s+{esc}\b",
+        rf"^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class|interface|type|const|let|var|enum)\s+{esc}\b",
+        rf"^(?:func(?:\s*\([^)]*\))?|type)\s+{esc}\b",
+        rf"^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|type|const)\s+{esc}\b",
+    )
+    return any(re.search(pat, s) for pat in patterns)
+
+
+def trace_symbol(
+    repo: pathlib.Path,
+    symbol: str,
+    scopes: list[str] | None = None,
+    max_results: int = 60,
+    callers_only: bool = False,
+) -> str:
     cfg = load_devkit_config(repo)
-    rg_bin = shutil.which("rg")
+    rg_bin = _find_rg_bin()
+    raw_hits: list[tuple[str, str, str]] = []
+
     if rg_bin:
-        cmd = [rg_bin, "-n", "--no-heading", "--max-count", "5", "--fixed-strings", symbol]
+        cmd = [rg_bin, "-n", "--no-heading", "--max-count", "20", "--fixed-strings", symbol]
         for ig in _ignore_set(cfg):
             cmd.extend(["--glob", f"!{ig}/**"])
         if scopes:
@@ -457,25 +551,157 @@ def trace_symbol(repo: pathlib.Path, symbol: str, scopes: list[str] | None = Non
         else:
             cmd.append(".")
         res = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, timeout=20)
-        lines = [ln for ln in res.stdout.splitlines() if ln.strip()][:max_results]
-        return "\n".join(lines) if lines else "(no matches)"
+        for ln in res.stdout.splitlines():
+            if not ln.strip():
+                continue
+            parts = ln.split(":", 2)
+            if len(parts) == 3:
+                rel_p = parts[0].removeprefix("./")
+                raw_hits.append((rel_p, parts[1], parts[2].strip()[:140]))
+    else:
+        for f in list_repo_files(repo, cfg):
+            rel_p = str(f.relative_to(repo))
+            if scopes and not any(rel_p.startswith(sc.rstrip("/")) for sc in scopes):
+                continue
+            try:
+                if f.stat().st_size > 2_000_000:
+                    continue
+                for idx, ln in enumerate(f.read_text("utf-8", errors="ignore").splitlines(), 1):
+                    if symbol in ln:
+                        raw_hits.append((rel_p, str(idx), ln.strip()[:140]))
+                        if len(raw_hits) >= max_results * 3:
+                            break
+            except Exception:
+                continue
 
-    # Pure-Python fallback when ripgrep is absent
-    hits: list[str] = []
-    for f in list_repo_files(repo, cfg):
-        if scopes and not any(str(f.relative_to(repo)).startswith(sc.rstrip("/")) for sc in scopes):
+    formatted: list[str] = []
+    for rel_p, lno, body in raw_hits:
+        is_def = _is_symbol_definition(body, symbol)
+        if callers_only and is_def:
             continue
-        if f.stat().st_size > 2_000_000:
+        tag = "DEF" if is_def else "CALL"
+        formatted.append(f"{rel_p}:{lno}: [{tag}] {body}")
+        if len(formatted) >= max_results:
+            break
+    return "\n".join(formatted) if formatted else "(no matches)"
+
+
+def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> dict[str, Any]:
+    """Scan repository for `# shortcut:` / `// shortcut:` / `ponytail:` technical debt markers."""
+    cfg = load_devkit_config(repo)
+    scoped = [p.strip().lstrip("/") for p in (paths or []) if p.strip()]
+    rg_bin = _find_rg_bin()
+    candidates: list[tuple[str, int, str]] = []
+
+    if rg_bin:
+        cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|ponytail)\s*:"]
+        for ig in _ignore_set(cfg):
+            cmd.extend(["--glob", f"!{ig}/**"])
+        if scoped:
+            cmd.extend(scoped)
+        else:
+            cmd.append(".")
+        res = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, timeout=20)
+        for ln in res.stdout.splitlines():
+            parts = ln.split(":", 2)
+            if len(parts) == 3 and parts[1].isdigit():
+                candidates.append((parts[0].removeprefix("./"), int(parts[1]), parts[2]))
+    else:
+        for f in list_repo_files(repo, cfg):
+            rel_p = str(f.relative_to(repo))
+            if scoped and not any(rel_p == sc or rel_p.startswith(sc.rstrip("/") + "/") for sc in scoped):
+                continue
+            if f.suffix.lower() not in (CODE_EXTENSIONS | {".sh", ".yaml", ".yml", ".toml"}):
+                continue
+            try:
+                for idx, ln in enumerate(f.read_text("utf-8", errors="ignore").splitlines(), 1):
+                    if "shortcut" in ln.lower() or "ponytail" in ln.lower():
+                        candidates.append((rel_p, idx, ln))
+            except Exception:
+                continue
+
+    items: list[dict[str, Any]] = []
+    for rel_p, lno, ln in candidates:
+        m = SHORTCUT_RE.search(ln)
+        if not m:
             continue
-        try:
-            for idx, ln in enumerate(f.read_text("utf-8", errors="ignore").splitlines(), 1):
-                if symbol in ln:
-                    hits.append(f"{f.relative_to(repo)}:{idx}:{ln.strip()[:140]}")
-                    if len(hits) >= max_results:
-                        return "\n".join(hits)
-        except Exception:
+        tag = m.group(1).lower()
+        payload = m.group(2).strip()
+        has_trigger = bool(TRIGGER_HINT_RE.search(payload))
+        if "," in payload:
+            reason, upgrade_when = [x.strip() for x in payload.split(",", 1)]
+        elif ";" in payload:
+            reason, upgrade_when = [x.strip() for x in payload.split(";", 1)]
+        else:
+            reason, upgrade_when = payload, (payload if has_trigger else "")
+        items.append({
+            "path": rel_p,
+            "line": lno,
+            "tag": tag,
+            "reason": reason,
+            "upgrade_when": upgrade_when,
+            "has_trigger": has_trigger,
+            "raw": payload,
+        })
+
+    missing_cnt = sum(1 for it in items if not it["has_trigger"])
+    return {
+        "ok": missing_cnt == 0,
+        "count": len(items),
+        "missing_trigger_count": missing_cnt,
+        "items": items,
+    }
+
+
+def _run_gate_cmds(
+    repo: pathlib.Path,
+    gate_specs: list[Any],
+    target_files: list[str],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    if not gate_specs:
+        return [], []
+    files_str = " ".join(shlex.quote(f) for f in target_files)
+    results: list[dict[str, Any]] = []
+    issues: list[str] = []
+
+    for idx, spec in enumerate(gate_specs, 1):
+        if isinstance(spec, str):
+            cmd_tpl = spec.strip()
+            name = f"gate_{idx}"
+            prefixes: list[str] = []
+            always = True
+        elif isinstance(spec, dict):
+            cmd_tpl = str(spec.get("cmd") or "").strip()
+            name = str(spec.get("name") or f"gate_{idx}")
+            prefixes = [str(p).lstrip("/") for p in (spec.get("when_prefix") or []) if str(p).strip()]
+            always = bool(spec.get("always", not prefixes))
+        else:
             continue
-    return "\n".join(hits) if hits else "(no matches)"
+        if not cmd_tpl:
+            continue
+        if prefixes and target_files and not any(
+            any(tf.startswith(pref) for pref in prefixes) for tf in target_files
+        ):
+            continue
+        if prefixes and not target_files and not always:
+            continue
+
+        rendered = cmd_tpl.format(repo=shlex.quote(str(repo)), files=files_str).strip()
+        st = time.monotonic()
+        r = subprocess.run(rendered, shell=True, cwd=str(repo), capture_output=True, text=True, timeout=90)
+        out = (r.stdout + ("\n" + r.stderr if r.stderr else "")).strip()
+        ok = r.returncode == 0
+        results.append({
+            "name": name,
+            "ok": ok,
+            "command": rendered,
+            "returncode": r.returncode,
+            "elapsed_sec": round(time.monotonic() - st, 2),
+            "output": out[-1200:],
+        })
+        if not ok:
+            issues.append(f"gate[{name}]: " + (out[-600:] or f"exited with code {r.returncode}"))
+    return results, issues
 
 
 def run_verify(
@@ -488,9 +714,17 @@ def run_verify(
     t0 = time.monotonic()
     cfg = load_devkit_config(repo)
     target_files = [f.strip().lstrip("/") for f in (files or []) if f.strip()]
+    guard_cfg = cfg.get("guardrails", {})
+    hooks_cfg = cfg.get("hooks") or {}
+    gate_specs = list(hooks_cfg.get("gate_cmds") or [])
+    doc_issues = (
+        check_doc_code_paths(repo, target_files)
+        if bool(guard_cfg.get("check_doc_code_paths", True))
+        else []
+    )
 
     # Optional project-specific deep verification hook (e.g., monorepo warm-daemon verifier)
-    hook_verify = str((cfg.get("hooks") or {}).get("verify_cmd") or "").strip()
+    hook_verify = str(hooks_cfg.get("verify_cmd") or "").strip()
     if hook_verify:
         files_str = " ".join(shlex.quote(f) for f in target_files)
         pt_flag = f"--pytest {shlex.quote(pytest_args.strip())}" if pytest_args.strip() else ""
@@ -505,17 +739,25 @@ def run_verify(
         ).strip()
         r = subprocess.run(rendered, shell=True, cwd=str(repo), capture_output=True, text=True, timeout=120)
         out = (r.stdout + ("\n" + r.stderr if r.stderr else "")).strip()
-        return {
-            "ok": r.returncode == 0,
+        gate_results, gate_issues = _run_gate_cmds(repo, gate_specs, target_files)
+        hook_issues: list[str] = []
+        if r.returncode != 0:
+            hook_issues.append(out[-800:] or f"Hook exited with code {r.returncode}")
+        hook_issues.extend(doc_issues)
+        hook_issues.extend(gate_issues)
+        res_payload: dict[str, Any] = {
+            "ok": r.returncode == 0 and not doc_issues and not gate_issues,
             "mode": "project_hook",
             "command": rendered,
             "elapsed_sec": round(time.monotonic() - t0, 2),
             "output": out[-3000:],
-            "issues": [] if r.returncode == 0 else [out[-800:] or f"Hook exited with code {r.returncode}"],
+            "issues": hook_issues,
         }
+        if gate_results:
+            res_payload["gates"] = gate_results
+        return res_payload
 
     lanes_cfg = cfg.get("verify_lanes", {})
-    guard_cfg = cfg.get("guardrails", {})
     max_lines = int(guard_cfg.get("max_new_file_lines", 1000))
     forbid_any = bool(guard_cfg.get("forbid_ts_any", True))
     check_rel_imp = bool(guard_cfg.get("check_ts_relative_imports", True))
@@ -524,7 +766,11 @@ def run_verify(
     if base_rel and (repo / base_rel).is_file():
         try:
             b_data = json.loads((repo / base_rel).read_text("utf-8"))
-            baseline_caps = {str(k): int(v) for k, v in (b_data.get("files", b_data) or {}).items() if isinstance(v, (int, float))}
+            baseline_caps = {
+                str(k): int(v)
+                for k, v in (b_data.get("files", b_data) or {}).items()
+                if isinstance(v, (int, float))
+            }
         except Exception:
             baseline_caps = {}
 
@@ -535,7 +781,7 @@ def run_verify(
     lane_results: dict[str, dict[str, Any]] = {}
 
     def _lane_static() -> dict[str, Any]:
-        local_issues: list[str] = []
+        local_issues: list[str] = list(doc_issues)
         for rel in target_files:
             p = repo / rel
             if not p.is_file():
@@ -595,6 +841,11 @@ def run_verify(
             if name == "static":
                 issues.extend(res.get("issues", []))
 
+    gate_results, gate_issues = _run_gate_cmds(repo, gate_specs, target_files)
+    if gate_results:
+        lane_results["gates"] = {"ok": len(gate_issues) == 0, "gates": gate_results}
+        issues.extend(gate_issues)
+
     return {
         "ok": all(v.get("ok", False) for v in lane_results.values()),
         "elapsed_sec": round(time.monotonic() - t0, 2),
@@ -629,10 +880,21 @@ def main(argv: list[str] | None = None) -> int:
     p_pack.add_argument("--grep", default="")
     p_pack.add_argument("--max-chars", type=int, default=32000)
 
-    p_trace = sub.add_parser("trace", help="Denoised symbol trace")
+    p_trace = sub.add_parser("trace", help="Denoised symbol trace ([DEF] vs [CALL])")
     p_trace.add_argument("symbol")
     p_trace.add_argument("--repo", default=".")
     p_trace.add_argument("--scope", nargs="*", default=[])
+    p_trace.add_argument("--callers-only", action="store_true", help="Exclude symbol definitions and show call sites")
+
+    p_debt = sub.add_parser("debt", help="Scan `shortcut:` / `ponytail:` technical debt ledger")
+    p_debt.add_argument("paths", nargs="*", default=[])
+    p_debt.add_argument("--repo", default=".")
+    p_debt.add_argument("--json", action="store_true")
+    p_debt.add_argument("--strict", action="store_true", help="Exit non-zero if any shortcut lacks an upgrade trigger")
+
+    p_docs = sub.add_parser("check-docs", help="Verify Markdown links and inline code paths exist on disk")
+    p_docs.add_argument("files", nargs="+")
+    p_docs.add_argument("--repo", default=".")
 
     p_sk = sub.add_parser("skills", help="List or search local repository skills")
     p_sk.add_argument("keyword", nargs="?", default="")
@@ -674,8 +936,28 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "trace":
-        print(trace_symbol(repo, args.symbol, scopes=args.scope))
+        print(trace_symbol(repo, args.symbol, scopes=args.scope, callers_only=args.callers_only))
         return 0
+
+    if args.cmd == "debt":
+        ledger = scan_shortcut_debt(repo, paths=args.paths)
+        if args.json:
+            print(json.dumps(ledger, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"=== SHORTCUT DEBT LEDGER ({ledger['count']} items, "
+                f"{ledger['missing_trigger_count']} missing trigger) ==="
+            )
+            for it in ledger["items"]:
+                warn = " [MISSING_TRIGGER]" if not it["has_trigger"] else ""
+                print(f"- {it['path']}:{it['line']} [{it['tag']}]{warn}: {it['raw']}")
+        return 1 if (args.strict and not ledger["ok"]) else 0
+
+    if args.cmd == "check-docs":
+        errs = check_doc_code_paths(repo, args.files)
+        for e in errs:
+            print(e)
+        return 1 if errs else 0
 
     if args.cmd == "skills":
         skills = discover_local_skills(repo, cfg)
@@ -689,7 +971,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "verify":
-        res = run_verify(repo, files=args.files, pytest_args=args.pytest, vitest_args=args.vitest, run_tsc=args.tsc or None)
+        res = run_verify(
+            repo,
+            files=args.files,
+            pytest_args=args.pytest,
+            vitest_args=args.vitest,
+            run_tsc=args.tsc or None,
+        )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1
 

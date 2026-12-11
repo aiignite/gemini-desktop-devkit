@@ -2,6 +2,22 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [1.3.0] - 2026-12-11
+
+### Added — 13-Skill Complete Closed Loop, 6 Structural Anti-Miss Gates & 9-Tool Zero-Popup MCP
+- **6 New Universal Packaged Global Skills (`7 -> 13` Skills Total in `skills/`)**:
+  - Added **`design-fast`**, **`run-workflow`**, **`ponytail`**, **`ponytail-review`**, **`ponytail-debt`**, and **`gemini-media-intake`**; upgraded existing `antigravity-dev-engine`, `antigravity-swarm`, `fast-file-ops`, `ponytail-audit`, and `repo-skill-router` to prioritize confirmation-free built-in `client:*` tools + offline `RequiresNetworkAccess: false` CLI probes and enforce the 6 structural anti-miss contracts (all-caller default-arg & sibling-handler closure, existing-index leading-column & non-deferrable FK write order, cross-module boundary & manifest floor versions, target-scale $N_{\text{target}}$ benchmarks, 3D rest-pose/material-key/clipping isolation, and cold-start read-only review on `>= 15`-file waves).
+- **Engine & Verifier Anti-Miss Upgrades (`engine/dev_turbo.py`)**:
+  - **`hooks.gate_cmds` Alongside `hooks.verify_cmd`**: Fixed the early-return blind spot where `hooks.verify_cmd` skipped repo architecture/boundary/manifest gate commands (`when_prefix` conditional or always-on gates now execute in both `project_hook` and built-in verify modes).
+  - **Markdown Doc Code-Path Verifier (`check_doc_code_paths` / `dev_turbo.py check-docs`)**: Automatically flags broken Markdown file links and non-existent repo-relative backtick code paths (`MISSING_DOC_CODE_PATH`) during `verify`.
+  - **All-Caller Tracer & Debt Ledger (`trace --callers-only` & `debt --strict`)**: Tags symbol occurrences as `[DEF]` vs `[CALL]`, supports `--callers-only`, scans `# shortcut:` / `// shortcut:` / `ponytail:` debt markers with missing-trigger detection, and auto-detects `/opt/homebrew/bin/rg` & `/usr/local/bin/rg` in GUI environments.
+- **4 New Static Audit Signals (`engine/audit_engine.py`)**:
+  - Added `PY_BIGINT_BIT_PEEL_LOOP` (`while` loop peeling LSB via `x & -x` risking $O(W^2)$ Python bigint allocation), `THREE_SHARED_MATERIAL_CLONE_KEY` (cloned Three.js material cached by `material.uuid` alone without part/mesh scoping), `THREE_SLIDER_CLIPPING_CLEANUP` (`useEffect` cleanup resetting `clippingPlanes = []` + `needsUpdate = true` across multi-prop slider dependencies), and `SHORTCUT_NO_TRIGGER`.
+- **9-Tool Zero-Popup MCP (`engine/dev_turbo_mcp.py`) & Installer Onboarding (`installer/`)**:
+  - Added `dev_trace_symbol` and `dev_debt_scan` with `ZERO_POPUP_ANNOTATIONS` (`7 -> 9` tools).
+  - Enhanced `skill_packager.py` frontmatter parser to support multiline YAML block scalars and indented YAML list items while pruning stale `.zip` archives.
+  - Added `gemini_devkit_setup.py init-config` (auto-scaffolding `.gemini-devkit.json` + `.agent/workflows/ponytail-swarm-loop.md`) and `gemini_devkit_setup.py sync-local-skills` (mirroring DevKit skills into `<repo>/.claude/skills/`).
+
 ## [1.2.0] - 2026-12-08
 
 ### Added — Universal `<0.3s` 3-Hop Static Audit Radar & `ponytail-audit` Skill
@@ -11,29 +27,19 @@ All notable changes to `gemini-desktop-devkit` are documented in this file.
   - Automatically closes **3-Hop Topology**: Upstream Entry (`routers`/`routes`/`controllers`/`api`) ← Core (`services`/`models`/`domain`) → Downstream Sinks (`providers`/`tools`/`adapters` + `+1` hop local Python imports) + Frontend (`pages`/`components`) + Existing Automated Tests.
   - Zero-token Python AST anti-pattern scanner (`ASYNC_BLOCKING_IO`, `SQL_IN_LOOP_N_PLUS_1`, `HOT_PATH_DDL`, `STRICT_UTF8_READ`, plus `AGENTS.md`-driven `HOUSE_RULE` / `TIMEZONE_UTC` / `HARD_DELETE` checks) and single-pass `ripgrep`/Python Frontend dead-file (`DEAD_FRONTEND_FILE`), SPA `<a target="_blank">` (`SPA_LINK_BLANK_TAB`), and sparse `CustomEvent` listener (`SPARSE_CUSTOM_EVENT`) scanner.
 - **7th Built-in Universal Skill (`skills/ponytail-audit/SKILL.md`)**:
-  - One-shot read-only senior-dev quality audit skill integrating `dev-turbo:dev_audit_pack` / `dev_turbo.py audit-pack`, `AGENTS.md` house-rule alignment, 3-hop boundary verification, dual-track splitting (`>= 5,000` LOC), and plain-English ranked `Must fix` / `Fix soon` / `Leave alone` reporting.
+  - One-shot read-only senior-dev quality audit skill integrating `dev-turbo:dev_audit_pack` / `dev_turbo.py audit-pack`, `AGENTS.md` house-rule alignment, 3-hop boundary verification, dual-track splitting (`>= 5,000` LOC), and plain-English ranked `Must fix` / `Should fix` / `Nice to have` reporting.
 
 ## [1.1.0] - 2026-12-08
 
 ### Added — Zero-Rework Context & Verification Guardrails (Skill & Engine Protocol v1.1)
 - **Slice +1 Layer Discipline (`antigravity-dev-engine`, `antigravity-swarm`, `fast-file-ops`)**:
-  - Enforces expanding target slices within the existing 2-round read budget (`+0.02s~0.05s`, zero extra LLM turns) to always include: (1) all sibling state transitions (e.g., `start/pause/resume/stop` exits together, preventing background thread leaks), (2) adjacent config entries (e.g., `image-cache` next to `api-cache`), (3) all callers of modified shared helpers or shell functions (`trace`), and (4) cross-file runtime topology (`network_mode: host`, Nginx proxy rules, observability subnets, IPv4/IPv6 dual-stack inputs).
-- **Worker Repository Guardrail Header (`antigravity-swarm`)**:
-  - Injects repo-specific exception/import/module structure constraints into parallel worker specs up front: respect custom domain exception wrappers over raw `HTTPException` when antipattern ratchets exist, keep Ruff `I001` imports sorted, test HTTP/WebSocket routes end-to-end via `TestClient`/ASGI handshake, and keep frontend non-component helpers in `services/` or `utils/` (never mid-`import` blocks or exported inside `.tsx` components, eliminating `react-refresh/only-export-components` regressions).
-- **Pre-Ship Ratchet Triad + Independent Adversarial `@verifier`**:
-  - Complements the `~2s` 5-lane `dev_fast_verify` gate with a single-turn pre-ship ratchet check (`+1.2s~2.8s`): repo antipattern script + full `ruff check` on modified `.py` files, `eslint` on modified `.ts/.tsx` files, and `git diff --summary` / `git ls-files -s` file-mode verification (`100755` executable bit preservation on `.sh` scripts).
-  - Reserves a dedicated read-only `@verifier` diff review pass on `4+` file Swarm waves (`+6%~12%` overhead on `/fast`, `+18%~22%` on `/swarm`, eliminating `100%` full-round rework cycles).
+  - Enforces expanding target slices within the existing 2-round read budget (`+0.02s~0.05s`, zero extra LLM turns) to always include sibling state transitions, adjacent config entries, all callers of modified shared helpers, and cross-file runtime topology.
+- **Worker Repository Guardrail Header (`antigravity-swarm`)** & **Pre-Ship Ratchet Triad + Independent `@verifier`**.
 
 ### Changed — Turbo Engine, Local Swarm Dispatch & MCP Rendering
 - **`engine/dev_turbo.py` & `dev_turbo_mcp.py`**: Added `<5ms` TypeScript relative-import resolution check (`BROKEN_RELATIVE_IMPORT`), `strict_lines` monolith line-cap enforcement, ORM `[REQUIRED]` / `[PK != id]` / `[STR-UUID-TRAP]` deep contract flags, and `<60ms` lazy-import MCP startup with `DEVKIT_PYTHON` injection.
-- **`engine/swarm_ctl.py`**: Enhanced local-disk parallel worker bundle staging and atomic multi-file patch application.
-- **`installer/env_detector.py` & `mcp_renderer.py` & `config/mcp-catalog.template.json`**: Hardened Node 20/22 LTS & venv auto-detection and added optional headless `playwright` MCP (`--headless --isolated`) catalog template.
 
 ## [1.0.0] - 2026-12-07
 
 ### Added
-- Initial standalone release of `gemini-desktop-devkit` for macOS `Gemini.app` Task mode:
-  - L1 Local Turbo Engine (`dev_turbo.py`, `patch_engine.py`, `swarm_ctl.py`, `dev_turbo_mcp.py`).
-  - L2 Zero-Popup MCP Matrix (`dev-turbo`, `agy-fast`, `ast-grep`, `cua-driver`, optional `aidrivenote`).
-  - L3 6 Universal Global Skills (`antigravity-dev-engine`, `fast-file-ops`, `repo-skill-router`, `antigravity-swarm`, `gemini-frontend-design`, `deep-research`).
-  - L4 CUA-powered automated installer & manual clipboard wizard (`gemini_devkit_setup.py`, `cua_automator.py`, `skill_packager.py`).
+- Initial standalone release of `gemini-desktop-devkit` for macOS `Gemini.app` Task mode (L1 Local Turbo Engine, L2 Zero-Popup MCP Matrix, L3 Universal Global Skills, L4 CUA-powered automated installer & manual clipboard wizard).

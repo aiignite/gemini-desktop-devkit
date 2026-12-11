@@ -10,8 +10,11 @@ Works across any Python / TypeScript / JS / Monorepo repository without hardcode
      -> Downstream Sinks (`providers`/`adapters`/`tools`/`clients` + +1 hop internal imports)
      + Frontend (`pages`/`components`/`views`/`ui`) + Existing Automated Tests.
   4. Runs zero-token Python AST anti-pattern radar (`ASYNC_BLOCKING_IO`, `SQL_IN_LOOP_N_PLUS_1`,
-     `HOT_PATH_DDL`, `STRICT_UTF8_READ`, plus `AGENTS.md`-driven timezone/exception/soft-delete checks).
-  5. Runs single-pass ripgrep (with pure-Python fallback) Frontend dead-file & UX trap radar.
+     `HOT_PATH_DDL`, `STRICT_UTF8_READ`, `PY_BIGINT_BIT_PEEL_LOOP`, `SHORTCUT_NO_TRIGGER`,
+     plus `AGENTS.md`-driven timezone/exception/soft-delete checks).
+  5. Runs single-pass ripgrep (with `/opt/homebrew/bin/rg` & pure-Python fallback) Frontend dead-file,
+     3D WebGL material/shader trap (`THREE_SHARED_MATERIAL_CLONE_KEY`, `THREE_SLIDER_CLIPPING_CLEANUP`),
+     shortcut trigger, and UX trap radar.
 """
 from __future__ import annotations
 
@@ -79,6 +82,50 @@ AST_INTEREST_TOKENS = (
     "for ",
     "while ",
 )
+SHORTCUT_COMMENT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
+TRIGGER_HINT_RE = re.compile(
+    r"(?:,|;|—|--|\bwhen\b|\bif\b|\bonce\b|\bafter\b|\bexceeds?\b|\bupgrade\b|\breplace\b|\bremove\b|当|超过|达到|待|一旦|若)",
+    re.IGNORECASE,
+)
+
+
+def _find_rg_bin() -> str | None:
+    found = shutil.which("rg")
+    if found:
+        return found
+    for cand in ("/opt/homebrew/bin/rg", "/usr/local/bin/rg"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _scan_shortcut_triggers(rel: str, txt: str) -> list[dict[str, Any]]:
+    low = txt.lower()
+    if "shortcut" not in low and "ponytail" not in low:
+        return []
+    out: list[dict[str, Any]] = []
+    for idx, ln in enumerate(txt.splitlines(), 1):
+        m = SHORTCUT_COMMENT_RE.search(ln)
+        if not m:
+            continue
+        payload = m.group(2).strip()
+        if not TRIGGER_HINT_RE.search(payload):
+            out.append({
+                "kind": "SHORTCUT_NO_TRIGGER",
+                "loc": f"{rel}:L{idx}",
+                "detail": f"`{m.group(1)}:` comment lacks explicit upgrade trigger (`reason, when to upgrade`): `{payload[:90]}`",
+            })
+    return out
+
+
+def _is_lsb_peel_binop(node: ast.AST) -> bool:
+    """Match `<var> & -<var>` or `<var> & (~<var> + 1)` bit-peeling idiom."""
+    if not isinstance(node, ast.BinOp) or not isinstance(node.op, ast.BitAnd):
+        return False
+    if isinstance(node.left, ast.Name) and isinstance(node.right, ast.UnaryOp) and isinstance(node.right.op, ast.USub):
+        if isinstance(node.right.operand, ast.Name) and node.right.operand.id == node.left.id:
+            return True
+    return False
 
 
 def _is_test_rel(rel: str, name: str) -> bool:
@@ -139,7 +186,22 @@ def _extract_house_rules(repo: pathlib.Path) -> tuple[str, dict[str, bool]]:
 def _snapshot_deps(repo: pathlib.Path, kws: list[str]) -> str:
     probe = tuple(
         set(kws)
-        | {"openpyxl", "xlrd", "calamine", "pdf", "docx", "pptx", "pillow", "anthropic", "openai", "mcp", "fastapi", "sqlalchemy", "httpx"}
+        | {
+            "openpyxl",
+            "xlrd",
+            "calamine",
+            "pdf",
+            "docx",
+            "pptx",
+            "pillow",
+            "anthropic",
+            "openai",
+            "mcp",
+            "fastapi",
+            "sqlalchemy",
+            "httpx",
+            "ortools",
+        }
     )
     out: list[str] = []
     for rel_req in ("requirements.txt", "backend/requirements.txt"):
@@ -161,7 +223,10 @@ def _snapshot_deps(repo: pathlib.Path, kws: list[str]) -> str:
                 hits = [
                     f"{k}@{v}"
                     for k, v in sorted(deps.items())
-                    if any(t in k.lower() for t in (*kws, "react", "markdown", "xlsx", "lucide", "mermaid", "vitest", "playwright"))
+                    if any(
+                        t in k.lower()
+                        for t in (*kws, "react", "three", "markdown", "xlsx", "lucide", "mermaid", "vitest", "playwright")
+                    )
                 ]
                 if hits:
                     out.append(f"  - `{rel_pkg}`: {', '.join(hits[:14])}")
@@ -199,7 +264,7 @@ EXTRA_AUDIT_SKIP_DIRS = frozenset({
 
 def list_audit_code_files(repo: pathlib.Path, cfg: dict[str, Any], limit: int = 40000) -> list[pathlib.Path]:
     ignored = set(cfg.get("ignore_dirs") or ()) | EXTRA_AUDIT_SKIP_DIRS
-    rg_bin = shutil.which("rg")
+    rg_bin = _find_rg_bin()
     if rg_bin:
         cmd = [rg_bin, "--files", "--glob", "*.{py,ts,tsx,js,jsx}", "--glob", "!*.min.js"]
         for ig in sorted(ignored):
@@ -289,11 +354,17 @@ def _discover_universal_topology(
                 stem_compact == kw_compact
                 or (len(kw_compact) >= 3 and stem_compact.startswith(kw_compact))
                 or (len(kw_compact) == 2 and stem_compact.startswith(kw_compact) and f.stem[:2].isupper())
-                or (_is_test_rel(rel, f.name) and (f"_{kw}_" in f.name.lower() or f"-{kw_dash}-" in f.name.lower() or f.stem.lower().startswith((f"test_{kw}", kw))))
+                or (
+                    _is_test_rel(rel, f.name)
+                    and (
+                        f"_{kw}_" in f.name.lower()
+                        or f"-{kw_dash}-" in f.name.lower()
+                        or f.stem.lower().startswith((f"test_{kw}", kw))
+                    )
+                )
             )
             if not (dir_hit or file_hit):
                 continue
-            # Avoid pulling 250+ domain tool files when auditing `ai` core unless `ai_tools` was explicitly requested
             if "ai_tools" in parts_low and "ai_tools" not in raw_tokens:
                 if not any(k in f.name for k in ("file_tools", "registry", "routing", "attachment", "excel", "skill")):
                     continue
@@ -329,17 +400,31 @@ def _call_qualname(node: ast.Call) -> str:
 
 
 def scan_python_source(rel: str, src: str, flags: dict[str, bool] | None = None) -> list[dict[str, Any]]:
-    if rel.endswith("/__init__.py") or not any(tok in src for tok in AST_INTEREST_TOKENS):
+    if rel.endswith("/__init__.py"):
         return []
+    findings: list[dict[str, Any]] = _scan_shortcut_triggers(rel, src)
+    if not any(tok in src for tok in AST_INTEREST_TOKENS):
+        return findings
+
     rule_flags = flags or {}
     lines = src.splitlines()
     try:
         tree = ast.parse(src)
     except SyntaxError as exc:
-        return [{"kind": "SYNTAX_ERROR", "loc": f"{rel}:L{exc.lineno}", "detail": exc.msg}]
+        findings.append({"kind": "SYNTAX_ERROR", "loc": f"{rel}:L{exc.lineno}", "detail": exc.msg})
+        return findings
 
-    findings: list[dict[str, Any]] = []
     for node in ast.walk(tree):
+        if isinstance(node, ast.While):
+            has_lsb_peel = any(_is_lsb_peel_binop(sub) for sub in ast.walk(node))
+            if has_lsb_peel:
+                lno = getattr(node, "lineno", 1)
+                findings.append({
+                    "kind": "PY_BIGINT_BIT_PEEL_LOOP",
+                    "loc": f"{rel}:L{lno}",
+                    "detail": "`while` loop peels LSB via `x & -x`; risks O(W^2) Python bigint allocation when bit-width > 1,000 (prefer 64-bit word chunking)",
+                })
+            continue
         if not isinstance(node, ast.Call):
             continue
         qn = _call_qualname(node)
@@ -447,7 +532,7 @@ def _collect_ts_imports_and_events(
 ) -> tuple[set[str], dict[str, int]]:
     imported_stems: set[str] = set()
     event_listeners: dict[str, int] = {}
-    rg_bin = shutil.which("rg")
+    rg_bin = _find_rg_bin()
     if rg_bin:
         cmd = [
             rg_bin,
@@ -490,6 +575,14 @@ def _collect_ts_imports_and_events(
     return imported_stems, event_listeners
 
 
+THREE_MAT_CLONE_UUID_RE = re.compile(
+    r"\.(?:get|set|has)\(\s*[A-Za-z0-9_$.]*material[A-Za-z0-9_$.]*\.uuid\s*[,)]"
+)
+THREE_EFFECT_CLIPPING_CLEANUP_RE = re.compile(
+    r"useEffect\(\s*\(\)\s*=>\s*\{[\s\S]{0,1800}?return\s*\(\)\s*=>\s*\{[\s\S]{0,650}?\.clippingPlanes\s*=\s*(?:\[\]|null)[\s\S]{0,250}?\.needsUpdate\s*=\s*true[\s\S]{0,350}?\}\s*;\s*\}\s*,\s*\[([^\]]+)\]\s*\)",
+)
+
+
 def _scan_frontend(
     repo: pathlib.Path,
     fe_files: list[pathlib.Path],
@@ -506,6 +599,7 @@ def _scan_frontend(
         if _is_test_rel(str(fp.relative_to(repo)), fp.name) or fp.name.endswith(".d.ts"):
             continue
         rel, txt, _ = text_cache[fp]
+        findings.extend(_scan_shortcut_triggers(rel, txt))
         stem = fp.stem
         if (
             stem not in SKIP_DEAD_STEMS
@@ -535,6 +629,25 @@ def _scan_frontend(
                     "loc": f"{rel}:L{lno}",
                     "detail": f"Dispatches `CustomEvent('{ev}')` with only {cnt} listener(s) repo-wide",
                 })
+        if ".clone(" in txt:
+            for m_mat in THREE_MAT_CLONE_UUID_RE.finditer(txt):
+                lno = txt[: m_mat.start()].count("\n") + 1
+                findings.append({
+                    "kind": "THREE_SHARED_MATERIAL_CLONE_KEY",
+                    "loc": f"{rel}:L{lno}",
+                    "detail": "Cloned Three.js material cached by `material.uuid` alone; shared GLTF materials across parts will bleed highlight/opacity (scope key by part/mesh)",
+                })
+        if "clippingPlanes" in txt and "needsUpdate" in txt:
+            for m_clip in THREE_EFFECT_CLIPPING_CLEANUP_RE.finditer(txt):
+                deps_raw = m_clip.group(1)
+                dep_items = [d.strip() for d in deps_raw.split(",") if d.strip()]
+                if len(dep_items) >= 2:
+                    lno = txt[: m_clip.start()].count("\n") + 1
+                    findings.append({
+                        "kind": "THREE_SLIDER_CLIPPING_CLEANUP",
+                        "loc": f"{rel}:L{lno}",
+                        "detail": f"`useEffect` cleanup clears `clippingPlanes` + `needsUpdate = true` on deps `[{deps_raw.strip()}]`; triggers 2x shader recompile per slider tick",
+                    })
     return findings
 
 
@@ -627,10 +740,12 @@ def build_universal_audit_pack(
         "HOT_PATH_DDL",
         "SQL_IN_LOOP_N_PLUS_1",
         "ASYNC_BLOCKING_IO",
+        "PY_BIGINT_BIT_PEEL_LOOP",
         "HOUSE_RULE",
         "HARD_DELETE",
         "TIMEZONE_UTC",
         "STRICT_UTF8_READ",
+        "SHORTCUT_NO_TRIGGER",
         "SYNTAX_ERROR",
     )
     be_lines = [f"[2] BACKEND AST ANTI-PATTERN RADAR ({len(py_findings)} signals across {len(py_files)} `.py` files):"]
@@ -652,20 +767,20 @@ def build_universal_audit_pack(
 
     ignore_set = set(cfg.get("ignore_dirs") or ())
     fe_findings = _scan_frontend(repo, topo["frontend"], code_files, ignore_set, text_cache)
-    fe_lines = [f"[3] FRONTEND DEAD-EXPORT & UX TRAP RADAR ({len(fe_findings)} signals across {len(topo['frontend'])} files):"]
+    fe_lines = [f"[3] FRONTEND DEAD-EXPORT, 3D WEBGL & UX TRAP RADAR ({len(fe_findings)} signals across {len(topo['frontend'])} files):"]
     if fe_findings:
         for f_item in fe_findings[:30]:
             fe_lines.append(f"  - [{f_item['kind']}] {f_item['loc']}: {f_item['detail']}")
     else:
-        fe_lines.append("  (0 dead files or UX traps flagged)")
+        fe_lines.append("  (0 dead files, 3D WebGL traps, or UX traps flagged)")
     sections.append("\n".join(fe_lines))
 
     total_loc = sum(text_cache[f][2] for f in all_code)
     if total_loc >= 5000:
         sections.append(
             f"[4] DUAL-TRACK AUDIT REMINDER (Scope = {total_loc:,} LOC across {len(all_code)} files >= 5,000L):\n"
-            "  - Track A (Backend/Protocol/Scale): Verify Entry auth/DDL -> Core transactions/N+1/threads -> Sink API limits & token/memory budgets.\n"
-            "  - Track B (Frontend/UX/Routing): Verify narrow-viewport flex shrink/nowrap -> upload/state races -> SPA link/event wiring -> tool pruning."
+            "  - Track A (Backend/Protocol/Scale): Verify Entry auth/DDL -> Core transactions/N+1/threads/64-bit word chunking -> Sink API limits & manifest floor versions.\n"
+            "  - Track B (Frontend/UX/3D/Routing): Verify all sibling event handlers (`pointermove` vs `pointerup`), 3D shader/material caching, narrow-viewport flex, and SPA link/event wiring."
         )
 
     elapsed_ms = round((time.monotonic() - t0) * 1000, 1)

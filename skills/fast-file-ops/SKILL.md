@@ -1,29 +1,33 @@
 ---
 name: fast-file-ops
-description: Progressive high-speed multi-file reading, indexing, AST search, and zero-line-number atomic batch editing for large codebases in Gemini Desktop Task mode. Minimizes cloud round-trips and approval popups by combining dev-turbo (<80ms lazy MCP or CLI), agy-fast, ast-grep, and parallel client file tools with <5ms relative-import and monolith line-cap guardrails.
+description: Zero-popup, progressive multi-file reading, caller-only symbol tracing, AST/anchor atomic batch patching, and concurrent gate verification for large codebases in Gemini Desktop Task mode. Prioritizes confirmation-free built-in client tools and offline RequiresNetworkAccess=false dev_turbo.py scripts over popup-triggering external MCP calls.
 ---
 
 # fast-file-ops
 
-A zero-popup, round-trip-minimizing operating guide for searching, inspecting, and safely editing multiple files in large or complex repositories.
+A zero-popup, round-trip-minimizing operating guide for searching, slicing, tracing callers, and safely editing multiple files in large repositories.
 
-## Tool Selection Matrix
+## Zero-Popup Tool Priority Matrix
 
-| Operation | First Choice (Fastest / Zero-Popup) | Offline CLI Parity (When MCP Cold) | Anti-Pattern to Avoid |
+| Operation | Primary Choice (100% Zero-Popup) | Optional Zero-Popup `dev-turbo` MCP | Anti-Pattern to Avoid |
 | :--- | :--- | :--- | :--- |
-| **First-turn module & contract discovery** | `dev-turbo:dev_design_pack` | `dev_turbo.py ctx` or `.gemini-devkit.json` `design_pack_cmd` | Serial `list_dir` walks or cold-reading 50KB+ docs |
-| **Module / repo quality & security audit** | `dev-turbo:dev_audit_pack` | `dev_turbo.py audit-pack` or `.gemini-devkit.json` `audit_pack_cmd` | Auditing core services alone without upstream entry & downstream provider sinks |
-| **Multi-pattern text/regex search** | `agy-fast:batch_search` (2–20 queries in 1 call) | Parallel `client:grep_search` scoped to target subtree | Unscoped repo-root searches hitting `node_modules` / logs |
-| **Structural AST code search** | `ast-grep:find_code` / `find_code_by_rule` | `dev_turbo.py trace` | Fragile multi-line regexes for decorators/JSX/generics |
-| **Reading large files (>300 lines)** | `dev-turbo:dev_pack_slices` or `agy-fast:quick_outline` | `dev_turbo.py pack --slices` or `client:view_file(StartLine, EndLine)` | Reading entire `>1000`-line files or multi-MB JSON/logs |
-| **Editing 1–6 files (Zero Line Numbers)** | `dev-turbo:dev_ast_patch` or parallel `client:replace_file_content` | `swarm_ctl.py apply-batch` / `plm_turbo.py patch` | Serial 1-file-per-turn edits or `nl`/`sed` line probes |
-| **Parallel multi-worker codegen (7+ files)** | `dev-turbo:dev_swarm_dispatch` | `swarm_ctl.py dispatch` (`RequiresNetworkAccess: false` staging) | Creating throwaway `patch_*.py` scripts in repo root |
-| **Concurrent full-stack verification** | `dev-turbo:dev_fast_verify` | `dev_turbo.py verify` (checks imports, `any`, 1000L cap, tests) | Separate serial shell runs for `pytest`, `tsc`, `vitest` |
-| **Git diff & commit** | Built-in `git` MCP (`ServerName="git"`) or `dev-turbo:dev_git_safe_diff` | — | Running raw shell `git` commands |
+| **Turn-1 module & contract probe** | Offline `dev_turbo.py ctx <keywords...>` (`RequiresNetworkAccess: false`) | `dev_design_pack` | Serial `list_dir` walks or cold-reading 50KB+ docs |
+| **3-hop static quality & 3D/AST audit** | Offline `dev_turbo.py audit-pack <targets...>` | `dev_audit_pack` | Auditing core services without upstream routes & downstream sinks |
+| **All-caller & sibling-handler trace** | `client:grep_search` (scoped) or `dev_turbo.py trace <sym> --callers-only` | `dev_trace_symbol(callers_only=True)` | Unscoped repo-root `find_by_name` or popup-triggering `agy-fast:batch_search` |
+| **Reading large files (>300 lines)** | `client:view_file(StartLine, EndLine)` or `dev_turbo.py pack --slices` | `dev_pack_slices` | Reading entire `>1000`-line monoliths or multi-MB logs |
+| **Atomic multi-file edits (1–6 files)** | `client:replace_file_content` / `multi_replace_file_content` or offline `swarm_ctl.py apply-batch` | `dev_ast_patch` | Creating throwaway `patch_*.py` scripts in repo root |
+| **Shortcut debt & doc-path hygiene** | Offline `dev_turbo.py debt --strict` & `dev_turbo.py check-docs <docs...>` | `dev_debt_scan` | Leaving triggerless `shortcut:` notes or broken paths in `docs/design/` |
+| **Concurrent verify + repo `gate_cmds`** | Offline `dev_turbo.py verify <files...> --pytest ... --vitest ...` | `dev_fast_verify` | Skipping cross-module boundary or manifest floor checks when `verify_cmd` is set |
 
 ## Core 4-Step Discipline
 
-1. **Enforce 2-Round Read Budget + Slice +1 Layer**: Run 1 `dev_design_pack` / `quick_outline` probe first, then at most 1 `dev_pack_slices` batch expanding beyond the target line to include sibling state transitions (`start/pause/resume/stop`), adjacent config rules, and all callers of shared helpers/scripts.
-2. **Verify Nested Relative Imports & Line Budgets Up Front**: When adding files in nested subdirectories (e.g., `src/pages/a/b/c/`), prefer `@/` path aliases when configured or let `dev_fast_verify` validate `./` and `../` resolution in `<5ms`; keep all unlisted new files `<= 1000` lines.
-3. **Cross-Layer Contract Safety**: Trace all callers (`ast-grep` or `batch_search`) before changing DTO fields, ORM primary keys (`[PK!=id]`), or exported interfaces, and update producer, consumer, and tests in one wave.
-4. **Atomic Patch + Two-Step Verify**: Use AST symbol ops (`replace_py_symbol`, `replace_ts_symbol`, `add_import`) or anchor hunks (`start_anchor`/`end_anchor`, `insert_after` — never mid-`import` blocks or adding non-component exports inside `.tsx`), run `dev_fast_verify`, and finish with repo antipattern/linter ratchets (`ruff check`, `eslint`, and `100755` executable mode check on scripts).
+1. **2-Round Read Budget + Slice +1 Layer**:
+   - Run 1 `dev_turbo.py ctx` probe first, then 1 targeted slice read (`view_file(StartLine, EndLine)` or `dev_turbo.py pack --slices`) expanded to cover all sibling state transitions (`start/pause/resume/stop`), sibling UI handlers (`single` vs `multi`, `pointermove` vs `pointerup`), and every caller's default arguments.
+2. **Connected-Folder & Stream-Safety Guardrails**:
+   - Always pass `RequiresNetworkAccess: false` on local `client:run_command` probes, tests, and verifiers.
+   - Never run `client:find_by_name` on repository root or huge `tests/` trees; scope searches to specific subdirectories or use `client:grep_search` / `dev_turbo.py trace`.
+   - Write scratch artifacts exclusively to `$GEMINI_WORKSPACE_DIR` (`IsArtifact: true`).
+3. **Cross-Layer Contract & Line-Cap Safety**:
+   - Trace all callers before altering function defaults, DTO fields, ORM primary keys (`[PK!=id]`), or exported TypeScript interfaces; keep all new and non-exempt files `<= 1000` lines and zero `: any`.
+4. **Unified Verify + Gate Ratchets**:
+   - Finish every edit wave with `dev_turbo.py verify <changed_files...>`, confirming syntax, relative TS imports, Markdown doc file paths (`MISSING_DOC_CODE_PATH`), and all `.gemini-devkit.json` `hooks.gate_cmds` pass in one pass.

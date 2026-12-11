@@ -1,54 +1,44 @@
 ---
 name: ponytail-audit
-description: Quality audit of a module or whole repo covering bugs, security holes, what breaks under real load, missing tests, slow paths, and dead or duplicate code to delete. Runs 3-hop topology and static AST radar first, then outputs ranked plain-language findings without modifying code.
+description: Quality audit of a module or whole repo covering bugs, security holes, what breaks at target scale, caller/sibling & DB index/FK mismatches, missing real-entrypoint tests, slow paths, and dead code to delete. Runs 3-hop topology & static AST/3D radar first, then outputs ranked plain-language findings without modifying code.
 ---
 
 # ponytail-audit
 
-Audit the target module or whole repo like the senior developer who just inherited it and will be paged when it breaks. Order of importance: correct, safe, holds under load, tested, fast, lean. Lean still matters: every extra line must be read, tested and fixed later. This is a report the user asked for, so give it in full.
+Audit the target module or whole repo like the senior developer who just inherited it and will be paged when it breaks. Order of importance: correct, safe, holds under target load, tested at real entrypoints, fast, lean. One-shot report, changes no code.
 
-## 1. Map first
+## 1. Map first (Zero-Popup, 3-Hop Closure & Target Load)
 
 - Audit what the user names: a folder, a package, a feature, or the whole repo. Nothing named: the whole repo.
-- **House rules & real deps first:** Read `AGENTS.md` / `CLAUDE.md` (if present) alongside `README`, deploy/build config, and the true dependency manifests (`requirements.txt`, `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`) so repo-wide invariants (time zone, soft-delete, exception types, hot-path DDL bans, file-size caps) are enforced from step one.
-- **Run static radar first (<0.3s):** Call `dev-turbo:dev_audit_pack` (or offline CLI `dev_turbo.py audit-pack <targets...>` / `scripts/plm_turbo.py audit-pack <targets...>`) in Turn 1 to discover the 3-hop file closure and pre-scan AST anti-patterns and zero-import dead files.
-- **Enforce 3-Hop Closure (Entry -> Core -> Sink + All UI Surfaces + Tests):** Never audit an isolated service file in a vacuum. Always trace:
-  1. **1 hop upstream (Entry):** HTTP routers/controllers, auth/permission checks, request-time init/DDL, input validation.
-  2. **Core domain:** business logic, state transitions, transactions, shared mutating state, monolith duplication.
-  3. **1 hop downstream (Sinks):** external provider/adapter payloads (API format limits), file/Office parsers, tool-subset pruners, token or memory accounting.
-  4. **All UI surfaces & existing tests:** check parity across every surface mounting the flow (e.g. drawer vs full-page workspace), narrow-width flex shrink/nowrap behavior, internal SPA links/custom events, and existing `.test.*` / `test_*.py` files.
-- **Dual-track sweep on large scopes (>= 5,000 LOC):** Sweep Track A (backend protocols, DB loops/N+1, async blocking I/O, multi-user write safety) and Track B (frontend narrow-viewport layout, upload races, button/link/event validity, tool pruning) separately so one track never crowds out the other.
-- Find the expected load: one person running a script, or many users and processes at once. Judge scale against that, and say which load you assumed.
-- Big repo: go deep where a mistake costs the most, not file by file. Say which parts you did not read.
+- **House rules & dependency manifests first:** Read `AGENTS.md` / `CLAUDE.md` (if present), `.gemini-devkit.json` (`hooks.gate_cmds`), and true dependency manifests (`requirements*.txt`, `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`) to verify repo invariants and minimum floor versions against actual API usage.
+- **Run static 3-hop radar first (<0.3s, Zero Popups):** Run offline `dev_turbo.py audit-pack <targets...>` (`RequiresNetworkAccess: false`) and `dev_turbo.py debt` in Turn 1 to discover the 3-hop file closure and pre-scan AST/3D/UX anti-patterns (`ASYNC_BLOCKING_IO`, `SQL_IN_LOOP_N_PLUS_1`, `HOT_PATH_DDL`, `PY_BIGINT_BIT_PEEL_LOOP`, `THREE_SHARED_MATERIAL_CLONE_KEY`, `THREE_SLIDER_CLIPPING_CLEANUP`, `SHORTCUT_NO_TRIGGER`, `DEAD_FRONTEND_FILE`).
+- **Enforce 3-Hop Closure (Entry -> Core -> Sink + Sibling Handlers + Migrations + Tests):**
+  1. **Upstream Entry & Callers:** HTTP routers/controllers, auth guards, all callers (`dev_turbo.py trace <sym> --callers-only`) and their default arguments (e.g. `scope=None` silently bypassing batch preload).
+  2. **Core Domain & Siblings:** Business state transitions, sibling UI/canvas handlers (`single` vs `multi` move, `pointermove` per-frame vs `pointerup` drop-only), Three.js/WebGL material cloning & rest-pose bounds.
+  3. **Downstream Sinks, Indexes & FKs:** External provider limits, migration index **leading columns** vs rewritten `WHERE`/`IN`/JSONB queries, non-deferrable PostgreSQL FK write ordering, and repo boundary scripts (`hooks.gate_cmds`).
+  4. **Real-Entrypoint Tests & Doc Paths:** Check whether existing tests hit real production entrypoints (vs helper-only or unconstrained mock sessions) and run `dev_turbo.py check-docs` on relevant `docs/design/*.md`.
+- **State Target Load ($N_{\text{target}}$):** Determine expected production scale (`500` concurrent users, `5k–20k` graph nodes, `150` ops/machine, `300` canvas wires, `120` 3D devices) and judge algorithms at **$N_{\text{target}}$**, never toy `N=10..500` micro-inputs.
 
 ## 2. Look for
 
-1. **Bug:** wrong result, crash, missed edge case (empty, zero, last item, rounding, time zones, encodings, merged/malformed sheets), callers or external APIs that disagree with what a function sends or returns, the same rule or UI flow applied differently in two places.
-2. **Risk:** security holes (injection, weak randomness, secrets in code, missing checks or unreviewed global writes from user input), data loss (errors swallowed, upload/navigation races, writes in the wrong order, no transaction, hard deletes where soft delete is required).
-3. **Scale:** fine for one user, wrong for many: blocking sync I/O inside `async def` event loops, hot-path DDL (`create_all` / `ensure_tables`), SQL queries inside loops (N+1), unbounded payloads/base64 resent every turn, check-then-write races, memory or lists that only grow.
-4. **Missing test:** risky logic (a branch, a parser, money, security, data writes, regression-prone UI layout/parsing) with no test in the existing test suite that fails when it breaks. One good test, not coverage.
-5. **Speed:** big slowdowns are problems (serial file/image loops, full-document scans before truncation, repeated per-keystroke full-history scans). Small wins are suggestions.
-6. **Lean:** code that should not exist or should be smaller (`delete` 0-import dead files/orphan events, `reuse` duplicate helpers/shells, `stdlib`/installed fast libs, `yagni` single-impl wrappers, `merge` near-copies, `split` multi-job monoliths).
+1. **Bug & caller/sibling skew:** Wrong result, crash, default-arg fast-path bypass in production callers, optimization flag wired to wrong event phase (`pointerup` treated as `pointermove`), sibling entrypoint left unpatched, shared 3D material cloned by `material.uuid` without `partId`, or rest-pose bounds recomputed on already-exploded meshes.
+2. **Risk, FK/boundary & manifest floor skew:** Injection/auth holes, parent-ID remap updating child FKs before parent row exists, cross-module imports violating boundary gates, or code calling newer library APIs while `requirements*.txt` / `package.json` allows an older floor version.
+3. **Scale & index reality:** Async blocking I/O, N+1 SQL in loops, Python big-int bit-peeling loops (`while m: m & -m`) at `V >= 1,000`, unpruned $O(N^2)$ solver arcs, queries missing migration index leading columns or `.limit(...)`, or `useEffect` cleanups resetting WebGL `clippingPlanes` / `needsUpdate = true` per slider frame.
+4. **Missing or substitute test:** Risky logic or spec DoD clauses tested only via low-level helpers or unconstrained mock sessions instead of real entrypoints with FK enforcement.
+5. **Speed & Lean:** Major slowdowns at $N_{\text{target}}$, `0`-import dead files, triggerless `shortcut:` comments, duplicate sibling loops, and `>1000`-line monoliths.
 
-## 3. Check before you report
+## 3. Verify before reporting
 
-- Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding. Never report static radar hits blindly without reading the surrounding slice.
-- Before calling code unused, grep the whole tree for it, including tests, fixtures, config, barrel exports, and string or dynamic references.
-- A shortcut marked with a `shortcut:` (or older `ponytail:`) comment naming its limit is a decision, not a finding, unless expected load already crosses it.
-- Propose the smallest fix that works. Prefer fixes that delete code. Never add layers, frameworks or config the problem does not need.
-- No style taste, no "consider", no vague worries.
+- Every finding requires a concrete failure case and direct slice verification (never echo static radar hits blindly). Run offline repo gate scripts (`RequiresNetworkAccess: false`) when available to confirm boundary/doc/manifest facts.
+- A `shortcut:` comment naming both its ceiling and upgrade trigger is an intentional decision unless expected load already exceeds that ceiling.
 
 ## 4. Output
 
-Very simple language (matching the user's query language): short sentences, everyday words. Explain a technical term the first time you use it.
+Clear, simple language matching the user's query language. Open with 2–3 sentences stating what the audited scope does and the target load ($N_{\text{target}}$) assumed.
 
-Start with what the audited module/repo does in two or three sentences, and the load you assumed.
+Group findings into **Must fix**, **Should fix**, and **Nice to have** (skip empty groups), numbered continuously (`1.` to `<= 20.`). Each finding has four concise parts (`path:Lstart-end`): **What this is**, **Problem**, **Fix**, and **If we skip it**.
 
-Group findings into **Must fix**, **Should fix**, and **Nice to have** (skip empty groups), numbered continuously across all groups (`1.` to at most `20.`). Every finding has four short parts: **What this is**, **Problem**, **Fix**, and **If we skip it** (with `path:Lstart-end`).
-
-End with:
-- Overall judgment: one line — healthy, or what to fix first.
-- Lean savings: `-<N> lines, -<M> dependencies possible.` when lean findings exist.
-- Not checked: the parts you did not read or could not run.
-
-One-shot report, changes no code.
+Close with:
+- Overall judgment (one line),
+- Lean savings (`-<N> lines, -<M> dependencies possible.`) when applicable,
+- Not checked (parts not read or not executable offline).

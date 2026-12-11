@@ -40,11 +40,13 @@
     "max_new_file_lines": 1000,
     "monolith_baseline": "",
     "forbid_ts_any": true,
-    "check_ts_relative_imports": true
+    "check_ts_relative_imports": true,
+    "check_doc_code_paths": true
   },
   "hooks": {
     "design_pack_cmd": "",
     "audit_pack_cmd": "",
-    "verify_cmd": ""
+    "verify_cmd": "",
+    "gate_cmds": []
   }
 }

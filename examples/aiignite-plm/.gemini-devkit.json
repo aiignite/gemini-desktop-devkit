@@ -27,12 +27,35 @@
   "hooks": {
     "design_pack_cmd": "python3 scripts/plm_turbo.py design-pack {keywords} {files_flag}",
     "audit_pack_cmd": "python3 scripts/plm_turbo.py audit-pack {targets}",
-    "verify_cmd": "python3 scripts/plm_turbo.py verify --strict-lines {files} {pytest_flag} {vitest_flag}"
+    "verify_cmd": "python3 scripts/plm_turbo.py verify --strict-lines {files} {pytest_flag} {vitest_flag}",
+    "gate_cmds": [
+      {
+        "name": "service_module_boundary",
+        "cmd": "python3 scripts/check_service_module_boundary.py",
+        "when_prefix": ["backend/app/services/"]
+      },
+      {
+        "name": "deps_unpinned",
+        "cmd": "python3 scripts/check_deps_unpinned.py",
+        "when_prefix": ["backend/requirements", "frontend/package.json"]
+      },
+      {
+        "name": "backend_antipatterns",
+        "cmd": "python3 scripts/check_backend_antipatterns.py",
+        "when_prefix": ["backend/app/"]
+      },
+      {
+        "name": "glb_bounds",
+        "cmd": "python3 scripts/check_glb_bounds.py",
+        "when_prefix": ["frontend/src/components/DigitalTwin3D/"]
+      }
+    ]
   },
   "guardrails": {
     "max_new_file_lines": 1000,
     "monolith_baseline": "scripts/monolith_line_baseline.json",
     "forbid_ts_any": true,
-    "check_ts_relative_imports": true
+    "check_ts_relative_imports": true,
+    "check_doc_code_paths": true
   }
 }

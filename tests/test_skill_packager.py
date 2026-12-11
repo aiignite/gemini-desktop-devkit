@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import zipfile
@@ -7,21 +8,28 @@ import zipfile
 DEVKIT_DIR = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DEVKIT_DIR / "installer"))
 
+import gemini_devkit_setup  # noqa: E402
 import skill_packager  # noqa: E402
 
 
-def test_all_seven_universal_skills_validate_and_package(tmp_path: pathlib.Path) -> None:
+def test_all_thirteen_universal_skills_validate_and_package(tmp_path: pathlib.Path) -> None:
     manifest = skill_packager.package_skills(DEVKIT_DIR / "skills", tmp_path / "dist_skills")
     assert manifest["ok"] is True, manifest["errors"]
-    assert manifest["count"] == 7
+    assert manifest["count"] == 13
     expected = {
         "antigravity-dev-engine",
-        "fast-file-ops",
-        "ponytail-audit",
-        "repo-skill-router",
         "antigravity-swarm",
-        "gemini-frontend-design",
         "deep-research",
+        "design-fast",
+        "fast-file-ops",
+        "gemini-frontend-design",
+        "gemini-media-intake",
+        "ponytail",
+        "ponytail-audit",
+        "ponytail-debt",
+        "ponytail-review",
+        "repo-skill-router",
+        "run-workflow",
     }
     assert {s["name"] for s in manifest["skills"]} == expected
 
@@ -34,6 +42,54 @@ def test_all_seven_universal_skills_validate_and_package(tmp_path: pathlib.Path)
 
     assert (tmp_path / "dist_skills" / "manifest.json").is_file()
     assert (tmp_path / "dist_skills" / "bootstrap_prompt.md").is_file()
+
+
+def test_frontmatter_parser_accepts_multiline_scalars_and_lists(tmp_path: pathlib.Path) -> None:
+    d = tmp_path / "multiline-skill"
+    d.mkdir()
+    (d / "SKILL.md").write_text(
+        "---\n"
+        "name: multiline-skill\n"
+        "description: >\n"
+        "  First folded sentence\n"
+        "  second folded sentence.\n"
+        "allowed-tools:\n"
+        "  - client\n"
+        "  - default_api\n"
+        "---\n\n"
+        "# Instructions\nRun step 1.\n",
+        "utf-8",
+    )
+    res = skill_packager.validate_skill_dir(d)
+    assert res.ok, res.errors
+    assert res.description == "First folded sentence second folded sentence."
+
+
+def test_init_config_and_sync_local_skills_cli(tmp_path: pathlib.Path) -> None:
+    repo = tmp_path / "sample_monorepo"
+    (repo / "backend").mkdir(parents=True)
+    (repo / "frontend").mkdir(parents=True)
+    (repo / "backend" / "requirements.txt").write_text("fastapi==0.115.0\n", "utf-8")
+    (repo / "frontend" / "package.json").write_text('{"name": "fe"}', "utf-8")
+    (repo / "frontend" / "tsconfig.json").write_text("{}", "utf-8")
+
+    rc_init = gemini_devkit_setup.main(["init-config", "--repo", str(repo)])
+    assert rc_init == 0
+    cfg_file = repo / ".gemini-devkit.json"
+    wf_file = repo / ".agent" / "workflows" / "ponytail-swarm-loop.md"
+    assert cfg_file.is_file()
+    assert wf_file.is_file()
+    cfg_data = json.loads(cfg_file.read_text("utf-8"))
+    assert cfg_data["guardrails"]["check_doc_code_paths"] is True
+    assert "cd frontend && npx tsc --noEmit" in cfg_data["verify_lanes"]["tsc"]
+
+    # Sync subset of skills, then verify idempotent skip without --force
+    rc_sync = gemini_devkit_setup.main(
+        ["sync-local-skills", "--repo", str(repo), "--only", "design-fast,ponytail-review"]
+    )
+    assert rc_sync == 0
+    assert (repo / ".claude" / "skills" / "design-fast" / "SKILL.md").is_file()
+    assert (repo / ".claude" / "skills" / "ponytail-review" / "SKILL.md").is_file()
 
 
 def test_skill_validator_rejects_invalid_skills(tmp_path: pathlib.Path) -> None:

@@ -7,12 +7,14 @@ Works against any target repository via `DEVKIT_REPO_DIR` env var or per-call `r
 
 Tools (all annotated readOnlyHint=True, destructiveHint=False for popup-free Task Mode loops):
   1. dev_design_pack    : <0.5s repo map + matching local skills + AST outlines & contracts
-  2. dev_audit_pack     : <0.3s 3-hop topology + house rules + Python AST & TS dead-file audit radar
+  2. dev_audit_pack     : <0.3s 3-hop topology + house rules + Python AST, 3D WebGL & TS dead-file radar
   3. dev_pack_slices    : 32KB-cap multi-file outline, exact line slices & ripgrep anchor pack
-  4. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
-  5. dev_fast_verify    : concurrent syntax + lint + guardrails + tsc + pytest + vitest gate
-  6. dev_swarm_dispatch : local-disk parallel LLM worker dispatcher with Owned-Paths safety
-  7. dev_git_safe_diff  : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
+  4. dev_trace_symbol   : denoised symbol call-chain tracer ([DEF] vs [CALL], optional callers_only)
+  5. dev_debt_scan      : repository `shortcut:` / `ponytail:` debt ledger & missing-trigger scanner
+  6. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
+  7. dev_fast_verify    : concurrent syntax + lint + guardrails + doc-paths + gate_cmds + tests gate
+  8. dev_swarm_dispatch : local-disk parallel LLM worker dispatcher with Owned-Paths safety
+  9. dev_git_safe_diff  : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
 """
 from __future__ import annotations
 
@@ -37,11 +39,13 @@ try:
 except ImportError:  # pragma: no cover
     from mcp.server.fastmcp import FastMCP as _MCPServerCls  # mcp 1.x
 
+
 def _engines():
     import dev_turbo
     import patch_engine
 
     return dev_turbo, patch_engine
+
 
 ZERO_POPUP_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=True,
@@ -55,7 +59,8 @@ mcp = _MCPServerCls(
     instructions=(
         "Universal high-speed local development engine for Gemini Desktop Task mode: "
         "<0.5s design/contract packing, <0.3s 3-hop static audit radar, 32KB multi-file slice harvesting, "
-        "<30ms AST/anchor-hunk atomic patching, concurrent verification, local parallel swarm dispatch, and safe git diff."
+        "all-caller symbol tracing, shortcut debt ledger scanning, <30ms AST/anchor-hunk atomic patching, "
+        "concurrent verification with gate_cmds, local parallel swarm dispatch, and safe git diff."
     ),
 )
 
@@ -200,7 +205,8 @@ def dev_design_pack(
     description=(
         "One-shot <0.3s 3-hop Static Audit Radar (Entry -> Core -> Sink + Frontend + Tests). "
         "Extracts AGENTS.md/CLAUDE.md house rules & manifests, runs Python AST anti-pattern checks "
-        "(async blocking I/O, N+1 SQL in loops, hot-path DDL, strict UTF-8 reads), and flags zero-import dead TS/TSX files."
+        "(async blocking I/O, N+1 SQL, hot-path DDL, strict UTF-8, bigint bit-peel loops), and flags "
+        "3D WebGL material/clipping traps, missing shortcut triggers, and zero-import dead TS/TSX files."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
@@ -235,6 +241,47 @@ def dev_pack_slices(
 
 @mcp.tool(
     description=(
+        "Denoised symbol call-chain tracer across the repository. Tags each match as `[DEF]` or `[CALL]`, "
+        "and optionally filters to `callers_only=True` for All-Caller & Sibling-Handler audits."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_trace_symbol(
+    symbol: str,
+    scopes: list[str] | None = None,
+    callers_only: bool = False,
+    max_results: int = 60,
+    repo_dir: str = "",
+) -> str:
+    dev_turbo, _ = _engines()
+    repo = _resolve_repo(repo_dir)
+    return dev_turbo.trace_symbol(
+        repo,
+        symbol=symbol,
+        scopes=scopes or [],
+        max_results=max_results,
+        callers_only=callers_only,
+    )
+
+
+@mcp.tool(
+    description=(
+        "Scan repository `# shortcut:` / `// shortcut:` / `ponytail:` technical debt ledger and flag "
+        "entries missing explicit upgrade triggers."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_debt_scan(
+    paths: list[str] | None = None,
+    repo_dir: str = "",
+) -> dict[str, Any]:
+    dev_turbo, _ = _engines()
+    repo = _resolve_repo(repo_dir)
+    return dev_turbo.scan_shortcut_debt(repo, paths=paths or [])
+
+
+@mcp.tool(
+    description=(
         "Zero-line-number atomic multi-file writer & AST/anchor-hunk patcher (<30ms). "
         "Supports full `content`, `hunks` (old/new, insert_after, start_anchor/end_anchor), "
         "and `ast_ops` (replace_py_symbol, append_py_class_member, replace_ts_symbol, add_import)."
@@ -254,7 +301,7 @@ def dev_ast_patch(
 @mcp.tool(
     description=(
         "Concurrent verification gate: runs Python syntax, Ruff undefined-symbol check, "
-        "file-size & TS `any` guardrails, plus optional pytest, vitest, and tsc lanes."
+        "file-size/TS-`any`/doc-code-path guardrails, `hooks.gate_cmds`, plus optional pytest, vitest, and tsc lanes."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
