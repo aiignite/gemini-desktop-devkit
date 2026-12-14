@@ -325,7 +325,12 @@ def cmd_sync_local_skills(args: argparse.Namespace) -> int:
         if not args.dry_run:
             dest_dir.mkdir(parents=True, exist_ok=True)
             for item in sorted(sdir.rglob("*")):
-                if item.is_file() and not item.name.startswith(".DS_Store"):
+                if (
+                    item.is_file()
+                    and not item.name.startswith(".DS_Store")
+                    and "__pycache__" not in item.parts
+                    and item.suffix != ".pyc"
+                ):
                     out_fp = dest_dir / item.relative_to(sdir)
                     out_fp.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(item, out_fp)

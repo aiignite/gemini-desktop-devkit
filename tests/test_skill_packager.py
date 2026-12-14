@@ -33,12 +33,32 @@ def test_all_thirteen_universal_skills_validate_and_package(tmp_path: pathlib.Pa
     }
     assert {s["name"] for s in manifest["skills"]} == expected
 
+    expected_multifile = {
+        "fast-file-ops": ["fast-file-ops/scripts/verify_seams_and_gates.py"],
+        "design-fast": [
+            "design-fast/scripts/freeze_signatures.py",
+            "design-fast/references/blueprint-9section-spec.md",
+            "design-fast/references/host-agent-and-3d-rules.md",
+        ],
+        "antigravity-dev-engine": ["antigravity-dev-engine/references/trust-boundary-and-host-io.md"],
+        "antigravity-swarm": ["antigravity-swarm/references/worker-prompt-template.md"],
+        "ponytail-review": [
+            "ponytail-review/scripts/build_3hop_review_pack.py",
+            "ponytail-review/references/redteam-6classes-and-format.md",
+        ],
+        "ponytail-audit": ["ponytail-audit/references/redteam-6classes-and-format.md"],
+        "run-workflow": ["run-workflow/references/workflow-file-schema.md"],
+    }
+
     for ent in manifest["skills"]:
         zpath = pathlib.Path(ent["zip_path"])
         assert zpath.is_file()
         with zipfile.ZipFile(zpath) as zf:
             names = zf.namelist()
             assert f"{ent['name']}/SKILL.md" in names
+            assert not any("__pycache__" in n or n.endswith(".pyc") for n in names)
+            for req in expected_multifile.get(ent["name"], []):
+                assert req in names, f"Missing {req} in {ent['name']}.zip"
 
     assert (tmp_path / "dist_skills" / "manifest.json").is_file()
     assert (tmp_path / "dist_skills" / "bootstrap_prompt.md").is_file()

@@ -1,37 +1,34 @@
 ---
 name: antigravity-swarm
-description: Orchestrate autonomous, zero-popup parallel multi-agent swarms in Gemini Desktop Task mode with a Coordinator, disjoint Named Workers, Wave 0 All-Caller/Sibling Locking, Wave 0.5 Boundary/Index/FK/3D & Manifest-Floor Contract Locking, Target-Scale Real-Entrypoint Gate TDD, and Cold-Start Verifier Clause Auditing.
+description: Orchestrate autonomous, zero-popup parallel multi-worker swarms (5-20 files per volume) with Single-Volume Scope Caps, Wave 0.5 AST Signature Freezing, Author-vs-Tester Separation, and Full-Visibility ponytail-review Red-Team Audits.
+allowed-tools: client default_api conversations
 ---
-
 # antigravity-swarm
 
-Run an autonomous team of named parallel workers (`@backend`, `@frontend`, `@tests`, etc.) and an independent read-only quality gate (`@verifier`) backed by `BOARD.md` + `CONTRACTS.md`, with **zero confirmation popups** and **zero dropped spec clauses**.
+Orchestrate parallel multi-worker implementation (`5-20` source files) without signature drift or blind self-certification. Load `fast-file-ops` (routing & `verify_seams_and_gates.py`), `design-fast` (`freeze_signatures.py`), `antigravity-dev-engine` (coding & TDD rules), and `ponytail-review` (`build_3hop_review_pack.py`).
 
-## Zero-Popup & Runtime Topology Rules
+## When to Use
 
-1. **Zero Unrequested MCP Popups**: Workers and coordinators must use confirmation-free built-in `client:*` file/search tools and offline `RequiresNetworkAccess: false` scripts (`dev_turbo.py`, `swarm_ctl.py`), never unrequested `client:execute_mcp` calls.
-2. **10KB Cloud Subagent Output Cap**:
-   - Local disk tools exist only in the main Desktop conversation; cloud `invoke_subagent` containers have no local disk access and truncate transcripts above `~15 KB`.
-   - Prefer **Local Direct Dispatch** (`swarm_ctl.py dispatch`) when a local API key is configured, or cap each cloud `invoke_subagent` output to **`<= 10 KB` (~250 lines)** of compact `hunks`/`ast_ops` or read-only audit findings.
-3. **Two-Wave Split for Large Builds (`> 4` Epics or `> 25` Files)**:
-   - Split execution into **Wave A** (DB/index migrations, cross-module API/DTO spine, FK-safe persistence, core algorithms) and **Wave B** (UI components, sibling event handlers, 3D/Canvas interactions, shortcuts & polish).
+- Executing an approved `docs/design/` blueprint or multi-layer feature touching `5-20` files across `2+` shards.
 
-## Wave 0 & Wave 0.5 Contract Lock (`CONTRACTS.md`)
+## Steps
 
-Before dispatching parallel workers, lock these invariants in `CONTRACTS.md`:
-1. **All-Caller Default-Arg & Sibling-Handler Trace**: Run `dev_turbo.py trace "<symbol>" --callers-only` to verify default parameters passed by every production caller, cover all sibling entrypoints (`single` + `multi`, `route` + `batch`), and verify upstream pointer/lifecycle timing (`pointerup` vs `pointermove`).
-2. **Exact Cross-Shard Signatures, ORM Traps & FK Write Order**:
-   - Lock exact service method names/args, API DTO `snake_case <-> camelCase` mappings, and exported TypeScript `interface Props`.
-   - Honor `[PK != id]` and `[STR-UUID-TRAP]`, verify existing migration index **leading columns** on rewritten queries, and enforce constraint-safe parent-before-child write ordering on non-deferrable FKs.
-3. **Module Boundaries, Manifest Floors & 3D/60fps Hygiene**:
-   - Keep cross-module imports clean of `hooks.gate_cmds` boundary violations; tighten minimum package versions in `requirements*.txt` / `package.json` whenever calling newer third-party APIs.
-   - Enforce rest-pose bounds caching, `${partId}::${material.uuid}` cloned-material keys, and zero `clippingPlanes` / `needsUpdate = true` resets inside slider `useEffect` cleanups.
-4. **Target-Scale ($N_{\text{target}}$) & Real-Entrypoint DoD Map**:
-   - Map every spec acceptance clause 1:1 to a test invoking the **real production entrypoint** (never helper-only substitutes or unconstrained mock sessions) plus an $N_{\text{target}}$ scale assertion.
+1. **Enforce Single-Volume Scope Cap (`<= 20` Source Files)**:
+   - Never run a cross-volume big-bang swarm. For multi-volume suites (`00` shared foundation + `01..N` domain modules), complete and verify **`00` first (`Must fix == 0`)**, then execute **one domain volume per swarm**. Split any `> 12`-file volume into Wave A (DB/SDK/Core) -> Wave B (Routes/Pages/Hooks).
 
-## Role Contracts
+2. **Wave 0.5 Deterministic AST Signature Freeze & Disjoint Ownership**:
+   - Assign 100% of touched files—including root wiring files (`routers/__init__.py`, shared-prefix routers, `ai_tools/__init__.py`, permission maps, master compliance policies, parent `frontend/src/pages/*.tsx`, Alembic head)—to **exactly one** worker shard.
+   - Write shared SDK/`ModuleAPI` stub files to disk first, then run `design-fast`'s `scripts/freeze_signatures.py` on all existing callees, ORM tables, and shared-prefix routers to generate `$GEMINI_WORKSPACE_DIR/_wave05_signatures.md`.
 
-1. **`@coordinator`**: Partition 100% of touched files (including sibling handlers, `requirements*.txt`, migrations, and docs) into strictly **disjoint `owned_files`**; mirror progress to `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md`.
-2. **`@<domain>` Worker**: Stay strictly inside `owned_files`, implement every assigned spec clause without silent YAGNI drops (tag genuine ceilings with `# shortcut: <limit>, <upgrade trigger>`), and keep files `<= 1000` lines.
-3. **`@verifier` (Cold-Start Read-Only Gate)**:
-   - For waves touching **`>= 15` files**, spawn a cold-start read-only subagent (`invoke_subagent`) to audit clause-by-clause spec traceability, caller/sibling parity, `dev_turbo.py verify` + `hooks.gate_cmds`, and `dev_turbo.py debt --strict` before marking any design spec `implemented`.
+3. **Dispatch Feature Workers Separately from `@redteam-tests`**:
+   - When using `invoke_subagent`, load `references/worker-prompt-template.md` via `get_skill_resources` and inject `_wave05_signatures.md` verbatim (`<= 10 KB` output cap, zero `client:execute_mcp`).
+   - Feature workers write ONLY production code (zero mock generators); `@redteam-tests` independently writes full-`app.main:app` + real-DB + external-fixture tests and runs existing domain regression suites.
+
+4. **Deterministic Seam Gate + Full-Visibility `ponytail-review`**:
+   - Run `dev_turbo.py verify --strict-lines` (or repo-native test/lint) AND `fast-file-ops`'s `scripts/verify_seams_and_gates.py` until both exit `0`.
+   - Run `ponytail-review` with full 3-hop host visibility: either execute locally via `client:*`, OR run `ponytail-review`'s `scripts/build_3hop_review_pack.py` locally and transfer the pack via `materialize_contrib` into a read-only `ponytail-review` subagent (never run a blind Cloud subagent without host context).
+   - Fix all `Must fix` and `Should fix` items and re-run gates before marking the volume `implemented`.
+
+## Gotchas
+
+- Never use positive-checklist `@blueprint-auditor` tables; adversarial `ponytail-review` is mandatory.

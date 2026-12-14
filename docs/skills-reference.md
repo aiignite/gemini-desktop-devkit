@@ -1,8 +1,8 @@
 # 13 大通用全局 Skill 文档与打包规范手册
 
-> 版本: 1.3.0 | 更新日期: 2026-12-11  
-> 对应源码目录：`skills/`  
-> 打包校验器：`installer/skill_packager.py`
+> 版本: 1.4.0 | 更新日期: 2026-12-13  
+> 对应源码目录：`skills/`（7 大核心技能采用多文件架构：`SKILL.md` 极简路由核 + `scripts/` 确定性 Python 3.9+ 脚本 + `references/` 按需参考卡）  
+> 打包校验器：`installer/skill_packager.py`（自动排除 `__pycache__` / `*.pyc`）
 
 ---
 

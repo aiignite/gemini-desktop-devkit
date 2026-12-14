@@ -2,6 +2,18 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [1.4.0] - 2026-12-13
+
+### Changed — Multi-File Skill Architecture (7 Core Skills) + 3 Hardened Deterministic Python 3.9+ Scripts
+- **7 Core Skills Upgraded to Multi-File Architecture (`SKILL.md` Routing Core + `scripts/` + `references/`)**:
+  - Slimmed `fast-file-ops`, `design-fast`, `antigravity-dev-engine`, `antigravity-swarm`, `ponytail-review`, `ponytail-audit`, and `run-workflow` main `SKILL.md` files down to 29–38 lines each (~72% reduction in always-on context footprint), moving heavy templates and domain rules into on-demand `references/*.md` files.
+  - Bundled 3 zero-dependency offline Python 3.9–3.13+ scripts (`fast-file-ops/scripts/verify_seams_and_gates.py`, `design-fast/scripts/freeze_signatures.py`, `ponytail-review/scripts/build_3hop_review_pack.py`) with hardened accuracy:
+    - `verify_seams_and_gates.py`: Per-endpoint RBAC `require_permission` checks, AST-parsed Alembic `create_table` & `add_column` symmetry (covering newly added models and `git diff HEAD` staged edits), function-scoped ZipSlip checks, container-factory (`defaultdict`/`dict`/`deque`) multi-worker state detection, explicit `FASTAPI_APP_IMPORT_ERROR` surfacing, read-only AI tool false-positive elimination, and polyglot repo root support (`src/`, `app/`, `crates/`, `lib/`).
+    - `freeze_signatures.py`: Positional + keyword `APIRouter` prefix extraction and TypeScript `export const` arrow-function signature freezing.
+    - `build_3hop_review_pack.py`: Relative Python import resolution (`node.level > 0`), staged `git diff HEAD`, `AM` status handling, and dynamic `--max-kb` diff budgeting.
+- **Packager & Local Mirror Hardening (`installer/skill_packager.py`, `installer/gemini_devkit_setup.py`)**:
+  - Excluded `__pycache__/` and `*.pyc` from `.zip` skill archives and `sync-local-skills` mirrors (preventing Gemini.app `UploadSkill` MIME rejections), recorded `files` / `is_multifile` in `manifest.json`, and updated `bootstrap_prompt.md` with `skill_dir` registration guidance for multi-file skills.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added — 13-Skill Complete Closed Loop, 6 Structural Anti-Miss Gates & 9-Tool Zero-Popup MCP

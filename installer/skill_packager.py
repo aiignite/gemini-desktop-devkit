@@ -160,11 +160,18 @@ def package_skills(
 
         valid_names.add(res.name)
         zip_path = output_dir / f"{res.name}.zip"
+        bundled_files: list[str] = []
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for item in sorted(sdir.rglob("*")):
-                if item.is_file() and not item.name.startswith(".DS_Store"):
-                    arcname = f"{res.name}/{item.relative_to(sdir).as_posix()}"
-                    zf.write(item, arcname=arcname)
+                if (
+                    item.is_file()
+                    and not item.name.startswith(".DS_Store")
+                    and "__pycache__" not in item.parts
+                    and item.suffix != ".pyc"
+                ):
+                    rel_posix = item.relative_to(sdir).as_posix()
+                    bundled_files.append(rel_posix)
+                    zf.write(item, arcname=f"{res.name}/{rel_posix}")
 
         sha256 = hashlib.sha256(zip_path.read_bytes()).hexdigest()[:16]
         entries.append(
@@ -175,6 +182,8 @@ def package_skills(
                 "skill_md": str((sdir / "SKILL.md").resolve()),
                 "zip_path": str(zip_path.resolve()),
                 "body_chars": res.body_chars,
+                "files": bundled_files,
+                "is_multifile": len(bundled_files) > 1,
                 "sha256": sha256,
             }
         )
@@ -191,12 +200,17 @@ def package_skills(
         prompt_lines = [
             "# Gemini Desktop Skill Batch Registration Prompt (Fallback Channel)",
             "",
-            "Please save or update the following global skills using `skills:save_skill` / `skills:update_skill`, "
-            "reading each `SKILL.md` verbatim from disk:",
+            "Please save or update the following global skills using `skills:save_skill` / `skills:update_skill` "
+            "(for multi-file skills with `scripts/` or `references/`, use `skill_dir` so all bundled files are preserved):",
             "",
         ]
         for ent in entries:
-            prompt_lines.append(f"- `{ent['name']}`: read `{ent['skill_md']}` and register it as a global skill.")
+            if ent.get("is_multifile"):
+                prompt_lines.append(
+                    f"- `{ent['name']}` (multi-file, {len(ent['files'])} files): register directory `{ent['source_dir']}` via `skill_dir`."
+                )
+            else:
+                prompt_lines.append(f"- `{ent['name']}`: read `{ent['skill_md']}` and register it as a global skill.")
         prompt_lines += [
             "",
             "After registering all skills, verify with `lookup_skills` and report a concise status table.",
