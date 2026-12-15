@@ -2,8 +2,8 @@
 
 面向 **macOS Google `Gemini.app`（Task 模式）** 的通用化极速开发、6 大架构防漏契约、渐进式文件操作、多智能体蜂群与 **CUA/纯手工双通道装配**独立工具包。
 
-> **当前版本：`v1.4.0`（2026-12-13）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
-> 完全剥离特定业务硬编码，可一键复制到任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库中使用；内置 **13 大通用全局 Skill（其中 7 大核心研发技能升级为多文件架构：`SKILL.md` 极简路由核 + 3 个确定性 Python 3.9+ 脚本 + 6 份按需参考卡）**、**9 工具全免弹窗 `dev-turbo` MCP**，并提供 `init-config` 与 `sync-local-skills` 跨工具技能同步。
+> **当前版本：`v1.5.0`（2026-12-14）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> 完全剥离特定业务硬编码，可一键复制到任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库中使用；内置 **13 大通用全局 Skill（其中 7 大核心研发技能采用多文件架构：`SKILL.md` 极简路由核 + 4 个确定性 Python 3.9+ 脚本 + 6 份按需参考卡，支持 Stage 1.5 蓝图红队门禁与冷启动独立审计）**、**9 工具全免弹窗 `dev-turbo` MCP**，并提供 `init-config` 与 `sync-local-skills` 跨工具技能同步。
 
 ---
 

@@ -14,6 +14,7 @@ import argparse
 import ast
 import concurrent.futures
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -532,6 +533,161 @@ def check_full_app_routes_and_orm_alembic(
     return issues
 
 
+def check_orm_user_attrs_alembic_parents_and_ssot_catalogs(
+    repo: pathlib.Path,
+    touched: list[str],
+) -> list[str]:
+    """Deterministic checks for:
+    1. `current_user.<attr>` accessing non-existent attributes on `User` model.
+    2. Touched Alembic migrations parenting on an untracked `down_revision` file.
+    3. Workflow SSOT catalog parity (role codes, permission mappings, multi-template `is_default`).
+    """
+    issues: list[str] = []
+
+    # (a) Alembic down_revision git-tracking check
+    mig_dir = repo / "backend/alembic/versions"
+    touched_migs = [f for f in touched if f.startswith("backend/alembic/versions/") and f.endswith(".py")]
+    if touched_migs and mig_dir.is_dir():
+        rev_to_file: dict[str, str] = {}
+        for mf in mig_dir.glob("*.py"):
+            mtxt = mf.read_text("utf-8", errors="replace")
+            rm = re.search(r'^revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', mtxt, re.M)
+            if rm:
+                rev_to_file[rm.group(1)] = str(mf.relative_to(repo))
+        tracked_r = subprocess.run(
+            ["git", "ls-files", "backend/alembic/versions/"],
+            cwd=repo, capture_output=True, text=True, check=False,
+        )
+        tracked_migs = {ln.strip() for ln in tracked_r.stdout.splitlines() if ln.strip()}
+        touched_set = set(touched)
+        for tm in touched_migs:
+            txt = (repo / tm).read_text("utf-8", errors="replace")
+            dm = re.search(r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', txt, re.M)
+            if not dm:
+                continue
+            parent_rev = dm.group(1)
+            parent_rel = rev_to_file.get(parent_rev)
+            if not parent_rel:
+                issues.append(f"[ALEMBIC_MISSING_PARENT] {tm} references missing down_revision `{parent_rev}`")
+            elif parent_rel not in tracked_migs and parent_rel not in touched_set:
+                issues.append(
+                    f"[ALEMBIC_UNTRACKED_PARENT] {tm} depends on untracked migration `{parent_rel}` (revision `{parent_rev}`); rebase onto a git-tracked head"
+                )
+
+    # (b) `current_user.<attr>` existence check against `backend/app/models/system/user.py`
+    user_model_fp = repo / "backend/app/models/system/user.py"
+    if user_model_fp.is_file():
+        user_attrs = {"id", "created_at", "updated_at", "is_deleted", "__tablename__"}
+        try:
+            utree = ast.parse(user_model_fp.read_text("utf-8", errors="replace"))
+            for node in utree.body:
+                if isinstance(node, ast.ClassDef) and node.name == "User":
+                    for item in node.body:
+                        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                            user_attrs.add(item.target.id)
+                        elif isinstance(item, ast.Assign):
+                            for t in item.targets:
+                                if isinstance(t, ast.Name):
+                                    user_attrs.add(t.id)
+                        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            user_attrs.add(item.name)
+        except SyntaxError:
+            user_attrs = set()
+        if user_attrs:
+            for rel in touched:
+                if not rel.startswith("backend/app/") or not rel.endswith(".py"):
+                    continue
+                try:
+                    tree = ast.parse((repo / rel).read_text("utf-8", errors="replace"), filename=rel)
+                except SyntaxError:
+                    continue
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                        if node.value.id == "current_user" and not node.attr.startswith("_"):
+                            if node.attr not in user_attrs:
+                                issues.append(
+                                    f"[ORM_MISSING_ATTR] {rel}:L{node.lineno} accesses `current_user.{node.attr}`, which does not exist on `User` model"
+                                )
+
+    # (c) Workflow SSOT catalog parity check (runs only when workflow files are touched)
+    wf_touched = any(
+        f.startswith((
+            "backend/app/services/workflow/",
+            "backend/app/routers/workflow/",
+            "backend/app/seeds/domains/workflow/",
+        ))
+        for f in touched
+    )
+    if wf_touched and (repo / "backend/app/seeds/domains/system/seed_enterprise_role_matrix.py").is_file():
+        py = _select_python(repo)
+        ssot_probe = """
+import json, os, re, sys
+from collections import defaultdict
+sys.path.insert(0, os.path.abspath("backend"))
+issues = []
+
+with open("backend/app/seeds/domains/system/seed_enterprise_role_matrix.py", encoding="utf-8") as f:
+    std_roles = set(re.findall(r'["\\x27]code["\\x27]\\s*:\\s*["\\x27]([a-z0-9_]+)["\\x27]', f.read()))
+try:
+    from app.seeds.domains.workflow.seed_approval_matrices import BUILTIN_APPROVAL_MATRICES
+    m_roles = set()
+    for m in BUILTIN_APPROVAL_MATRICES:
+        for rule in m.get("rules", []):
+            for a in rule.get("approvers", []):
+                if a.get("type") == "role" and a.get("value"):
+                    m_roles.add(a["value"])
+    bad_m = sorted(m_roles - std_roles)
+    if bad_m:
+        issues.append(f"[SSOT_ROLE_DRIFT] seed_approval_matrices.py uses non-standard role codes not in seed_enterprise_role_matrix.py: {bad_m[:8]}")
+except Exception:
+    pass
+
+try:
+    from app.services.workflow.builtin_templates import BUILTIN_WORKFLOW_TEMPLATES
+    by_ent = defaultdict(list)
+    for t in BUILTIN_WORKFLOW_TEMPLATES:
+        et = t.get("entity_type")
+        if et:
+            by_ent[et].append((t.get("key"), bool(t.get("is_default"))))
+    for et, items in sorted(by_ent.items()):
+        if len(items) > 1:
+            defaults = [k for k, d in items if d]
+            if len(defaults) != 1:
+                issues.append(f"[SSOT_MULTI_TEMPLATE_DEFAULT] entity_type `{et}` has {len(items)} builtin templates but {len(defaults)} is_default=True (expected 1)")
+except Exception:
+    pass
+
+try:
+    from app.services.workflow.workflow_integration import ENTITY_TYPE_REGISTRY
+    from app.routers.workflow.workflow_integration_router import _MODULE_TO_PERMISSION_CODE
+    from app.shared.permission_catalog import ALL_PERMISSION_CODES
+    reg_mods = {v.get("module") for v in ENTITY_TYPE_REGISTRY.values() if v.get("module")}
+    miss = sorted(reg_mods - set(_MODULE_TO_PERMISSION_CODE.keys()))
+    if miss:
+        issues.append(f"[SSOT_PERM_MODULE_MISSING] _MODULE_TO_PERMISSION_CODE missing ENTITY_TYPE_REGISTRY modules: {miss[:10]}")
+    bad_p = sorted({p for p in _MODULE_TO_PERMISSION_CODE.values() if f"{p}:write" not in ALL_PERMISSION_CODES and f"{p}:read" not in ALL_PERMISSION_CODES})
+    if bad_p:
+        issues.append(f"[SSOT_PERM_CODE_INVALID] _MODULE_TO_PERMISSION_CODE maps to unknown permission prefixes not in ALL_PERMISSION_CODES: {bad_p[:10]}")
+except Exception:
+    pass
+
+print(json.dumps(issues, ensure_ascii=False))
+"""
+        env = dict(os.environ)
+        env.setdefault("DEBUG", "true")
+        env.setdefault("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/db")
+        env.setdefault("DATABASE_URL_SYNC", "postgresql://u:p@localhost/db")
+        env.setdefault("SECRET_KEY", "a9f4c2e8b1d7035682a4f9c1e3b5d709a1c3e5f709b2d4f681a3c5e709b4d6f8")
+        r = subprocess.run([py, "-c", ssot_probe], cwd=repo, env=env, capture_output=True, text=True, check=False)
+        if r.returncode == 0 and r.stdout.strip():
+            try:
+                issues.extend(json.loads(r.stdout.strip().splitlines()[-1]))
+            except json.JSONDecodeError:
+                pass
+
+    return issues
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify touched-file seams, security boundaries, and delta repo gates.")
     ap.add_argument("--repo", default=".", help="Path to repository root")
@@ -548,8 +704,9 @@ def main() -> int:
     ast_sec_issues = scan_python_ast_and_security(repo, touched)
     fe_shell_issues = scan_shell_lines_and_frontend(repo, touched, added)
     app_orm_issues = check_full_app_routes_and_orm_alembic(repo, touched, added, eff_base)
+    ssot_orm_issues = check_orm_user_attrs_alembic_parents_and_ssot_catalogs(repo, touched)
 
-    all_issues = delta_gate_issues + ast_sec_issues + fe_shell_issues + app_orm_issues
+    all_issues = delta_gate_issues + ast_sec_issues + fe_shell_issues + app_orm_issues + ssot_orm_issues
     report: dict[str, Any] = {
         "passed": len(all_issues) == 0,
         "diff_scope": eff_base or "working_tree",

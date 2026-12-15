@@ -27,9 +27,10 @@ Single source of truth (SSOT) for **zero-popup local tool routing** and **determ
 2. **Run Deterministic 2-Command Exit Gate (`RequiresNetworkAccess: false`)**:
    - **Command 1 (Syntax, Types, Lint, Line Caps & Tests)**:
      `python3 <devkit>/engine/dev_turbo.py verify --strict-lines <changed_files...> --pytest "<new_and_regression_suites>" --vitest "<fe_suites>"` (or repo-native test/lint command when `dev_turbo.py` is absent).
-   - **Command 2 (Bundled Seam, Security, Route-Shadowing, ORM-Alembic & Delta Repo Gates)**:
+   - **Command 2 (Bundled Seam, Security, Route-Shadowing, ORM-Alembic, SSOT-Catalog & Delta Repo Gates)**:
      Load `scripts/verify_seams_and_gates.py` via `get_skill_resources`, stage it to `$GEMINI_WORKSPACE_DIR/verify_seams_and_gates.py`, and run:
      `python3 "$GEMINI_WORKSPACE_DIR/verify_seams_and_gates.py" --repo <repo_root>`
+     Covers delta repo checks, AST security/ORM attribute (`current_user.<attr>`) checks, Alembic `down_revision` git-tracking checks, and workflow SSOT catalog cross-checks (roles, permissions, multi-template `is_default`).
    - Fix every reported violation until **both commands exit `0`**.
 
 ## Gotchas

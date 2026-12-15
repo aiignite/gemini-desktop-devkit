@@ -2,6 +2,20 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [1.5.0] - 2026-12-14
+
+### Added — Stage 1.5 Spec Red-Team Gate, `design_preflight.py`, ORM/SSOT Seam Checks & Cold-Start Audit
+- **4th Bundled Deterministic Script (`skills/design-fast/scripts/design_preflight.py`)**:
+  - Generates deterministic preflight fact tables before blueprint authoring: exact line counts vs. `1,000L` `--strict-lines` budget, `api_permission_map.py` (`ENFORCE_RULES` / `SENSITIVE_READ_RULES` / `EXEMPT_RULES`) matches, unowned downstream imported Services, 1-hop upstream callers & affected tests, ADR-001 boundary baseline hits, and hotspot reality hints (`await`, `setInterval`, `flushSync`, `begin_nested`+`commit`).
+- **Two-Track Design Policy & Stage 1.5 Spec Review Mode (`design-fast`, `ponytail-review`, `run-workflow`)**:
+  - Added Track A (Greenfield `<= 2` rounds) vs. Track B (Brownfield Refactor / Performance Optimization — full target function body reads + baseline metrics) in `design-fast`.
+  - Upgraded `ponytail-review/scripts/build_3hop_review_pack.py` with `--spec <docs/design/...>` mode to pack blueprint preflight tables, permission rules, unowned host callees, and sibling routers before coding begins.
+  - Added mandatory **Stage 1.5 Exit (Blueprint 3-Hop Red-Team Gate)**, **Stage 3 Cold-Start Independent Auditor** (banning same-context self-certification), and 3-condition **Stage 4 Honest `implemented` Flip** to `run-workflow` and `workflow-file-schema.md`.
+- **Fail-Closed Coding, 5 Anti-Tautological TDD Rules & Expanded Seam/SSOT Radar (`fast-file-ops`, `antigravity-dev-engine`, `ponytail-review`, `ponytail-audit`)**:
+  - Upgraded `fast-file-ops/scripts/verify_seams_and_gates.py` with `check_orm_user_attrs_alembic_parents_and_ssot_catalogs`: catches `current_user.<attr>` non-existent `User` attributes, Alembic migrations parented on untracked `down_revision` files, and workflow SSOT catalog drift (role codes, permission mappings, multi-template `is_default`).
+  - Upgraded `antigravity-dev-engine` with Fail-Closed allowlist/guard rules, canonical alias writes (`IntegrityError` -> `ConflictException`), and a 5th TDD rule banning `SimpleNamespace` ORM fakes while requiring adversarial negative cases.
+  - Synchronized the enriched `references/redteam-6classes-and-format.md` (covering fail-open bypasses, early-return guard skips, untracked migration parents, batch N+1, and doc-vs-code parity) across both `ponytail-review` and `ponytail-audit`.
+
 ## [1.4.0] - 2026-12-13
 
 ### Changed — Multi-File Skill Architecture (7 Core Skills) + 3 Hardened Deterministic Python 3.9+ Scripts

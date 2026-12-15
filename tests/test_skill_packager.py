@@ -36,6 +36,7 @@ def test_all_thirteen_universal_skills_validate_and_package(tmp_path: pathlib.Pa
     expected_multifile = {
         "fast-file-ops": ["fast-file-ops/scripts/verify_seams_and_gates.py"],
         "design-fast": [
+            "design-fast/scripts/design_preflight.py",
             "design-fast/scripts/freeze_signatures.py",
             "design-fast/references/blueprint-9section-spec.md",
             "design-fast/references/host-agent-and-3d-rules.md",

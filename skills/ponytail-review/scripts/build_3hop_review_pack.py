@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""build_3hop_review_pack.py — Complete 3-Hop Diff + Existing Host Context Packer for `ponytail-review`.
+"""build_3hop_review_pack.py — Complete 3-Hop Code & Design Spec Context Packer for `ponytail-review`.
 
-Bundled with `ponytail-review`. Compatible with Python 3.9–3.13+ (including macOS /usr/bin/python3).
-Eliminates Cloud Subagent blindness to unstaged host files and cuts local review round-trips:
-  1. Automated seam/security/route-shadowing radar (runs `verify_seams_and_gates.py` if provided).
-  2. Modified files (`git diff HEAD` for staged+unstaged, or `--base`, auto-falling back to `HEAD~1..HEAD` when working tree has 0 source changes) + newly added source files.
-  3. 1-Hop Upstream Host Context: sibling routers sharing touched prefixes.
-  4. 1-Hop Downstream Host Context: exact AST signatures & definitions of every existing internal repo module imported (absolute or relative) by touched Python files.
+Bundled with `ponytail-review`. Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3).
+Supports two modes:
+  - Code Review Mode (default / `--base`): packs `git diff` + added files + seam radar + sibling routers + imported host callees.
+  - Design Spec Review Mode (`--spec <md_file_or_dir>`): parses `docs/design/*.md` referenced files, then packs:
+      1. Line-budget (`> 1000L`), `api_permission_map.py` (`SENSITIVE_READ_RULES` / `ENFORCE_RULES`), and ADR-001 boundary radar.
+      2. 1-Hop Upstream Callers & Affected Test files (via `git grep`).
+      3. 1-Hop Sibling Routers sharing touched prefixes.
+      4. 1-Hop Downstream Unowned Host Callees (AST outlines of imported local Python Services/Models not in the spec).
+      5. Blueprint specification excerpts (budget-capped).
 """
 from __future__ import annotations
 
 import argparse
 import ast
+import json
 import pathlib
 import re
 import subprocess
@@ -47,6 +51,11 @@ SOURCE_ROOT_ALLOW = (
     "crates/",
     "lib/",
 )
+
+FILE_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])((?:backend|frontend|packages|scripts)/[A-Za-z0-9_./-]+\.(?:tsx|jsx|json|py|ts|js|sql))"
+)
+ROUTE_STR_RE = re.compile(r'["\'](?:/api/v1)?(/[a-z][a-z0-9_-]*(?:/[a-z0-9_{}-]+)*)["\']')
 
 
 def _is_relevant_repo_file(rel: str) -> bool:
@@ -174,31 +183,75 @@ def _extract_host_callee_outline(fp: pathlib.Path, repo: pathlib.Path, imported_
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Build complete 3-hop diff + host context pack for ponytail-review.")
-    ap.add_argument("--repo", default=".", help="Repository root")
-    ap.add_argument("--base", default="", help="Optional git diff range (e.g. HEAD~1..HEAD)")
-    ap.add_argument("--seam-script", default="", help="Optional path to verify_seams_and_gates.py to embed radar")
-    ap.add_argument("--max-kb", type=int, default=220, help="Maximum output size in KB")
-    ap.add_argument("--out", required=True, help="Output markdown path")
-    ns = ap.parse_args()
+def _parse_api_permission_map(repo: pathlib.Path) -> dict[str, list[tuple[str, str, str]]]:
+    out: dict[str, list[tuple[str, str, str]]] = {"enforce": [], "sensitive_read": [], "exempt": []}
+    pm_path = repo / "backend/app/shared/api_permission_map.py"
+    if not pm_path.is_file():
+        return out
+    src = pm_path.read_text("utf-8", errors="replace")
+    for kind, fn in (("enforce", "enforce"), ("sensitive_read", "sensitive_read"), ("exempt", "exempt")):
+        pat = re.compile(rf"\b{fn}\(\s*[\"']([^\"']+)[\"']\s*,\s*[\"']([^\"']*)[\"']([^)]*)\)", re.S)
+        for m in pat.finditer(src):
+            tier_m = re.search(r'tier\s*=\s*["\']([^"\']+)["\']', m.group(3))
+            out[kind].append((m.group(1), m.group(2), f"tier={tier_m.group(1)}" if tier_m else ""))
+    return out
 
-    repo = pathlib.Path(ns.repo).resolve()
-    modified, added, eff_base = _discover_changes(repo, base_ref=ns.base)
-    touched_set = set(modified) | set(added)
 
-    sections: list[str] = [
-        f"# 3-Hop Adversarial Review Pack (`{repo.name}`, scope: `{eff_base or 'working_tree'}`)",
-        f"- Modified files ({len(modified)}): {', '.join(modified[:30])}" + (" ..." if len(modified) > 30 else ""),
-        f"- Added source files ({len(added)}): {', '.join(added[:30])}" + (" ..." if len(added) > 30 else ""),
-        "",
-    ]
+def _match_perm_rules(prefixes: set[str], perm_map: dict[str, list[tuple[str, str, str]]]) -> list[str]:
+    hits: list[str] = []
+    for raw_p in sorted(prefixes):
+        p = raw_p.removeprefix("/api/v1")
+        for kind in ("sensitive_read", "enforce", "exempt"):
+            best: tuple[str, str, str] | None = None
+            for pref, mod, extra in perm_map[kind]:
+                if p == pref or p.startswith(pref.rstrip("/") + "/") or (pref.endswith("/") and p.startswith(pref)):
+                    if best is None or len(pref) > len(best[0]):
+                        best = (pref, mod, extra)
+            if best:
+                tag = f"{kind.upper()} `{best[0]}` -> `{best[1]}`" + (f" ({best[2]})" if best[2] else "")
+                if tag not in hits:
+                    hits.append(tag)
+    return hits
 
-    if ns.seam_script and pathlib.Path(ns.seam_script).is_file():
-        cmd = [sys.executable, ns.seam_script, "--repo", str(repo)] + (["--base", eff_base] if eff_base else [])
-        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        sections.extend(["## 1. Automated Seam & Delta Gate Radar", "```text", (r.stdout or "").strip(), "```", ""])
 
+def _load_boundary_baseline(repo: pathlib.Path) -> set[str]:
+    bp = repo / "scripts/service_module_boundary_baseline.json"
+    if not bp.is_file():
+        return set()
+    try:
+        txt = json.dumps(json.loads(bp.read_text("utf-8", errors="replace")))
+        return {m.group(1) for m in FILE_REF_RE.finditer(txt)}
+    except Exception:
+        return set()
+
+
+def _git_grep_refs(repo: pathlib.Path, rel: str) -> tuple[list[str], list[str]]:
+    stem = pathlib.Path(rel).stem
+    if stem in {"__init__", "index", "types", "main", "utils"}:
+        return [], []
+    r = subprocess.run(
+        ["git", "grep", "-l", "-F", stem, "--", "backend/", "frontend/src/"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    callers: list[str] = []
+    tests: list[str] = []
+    for ln in r.stdout.splitlines():
+        ref = ln.strip()
+        if not ref or ref == rel:
+            continue
+        if "/tests/" in f"/{ref}" or ".test." in ref or "test_" in pathlib.Path(ref).name:
+            tests.append(ref)
+        else:
+            callers.append(ref)
+    return callers[:6], tests[:6]
+
+
+def _collect_host_context(
+    repo: pathlib.Path, touched_set: set[str]
+) -> tuple[dict[pathlib.Path, set[str]], list[str]]:
     host_imports: dict[pathlib.Path, set[str]] = {}
     touched_prefixes: set[str] = set()
 
@@ -206,6 +259,8 @@ def main() -> int:
         if not rel.endswith(".py"):
             continue
         cur_fp = repo / rel
+        if not cur_fp.is_file():
+            continue
         txt = cur_fp.read_text("utf-8", errors="replace")
         for pm in re.finditer(r'APIRouter\([^)]*prefix\s*=\s*["\']([^"\']+)["\']', txt):
             touched_prefixes.add(pm.group(1))
@@ -240,6 +295,146 @@ def main() -> int:
                     routes = re.findall(r'@[A-Za-z0-9_]+\.(get|post|put|patch|delete|websocket)\(\s*["\']([^"\']*)["\']', rtxt)
                     r_list = ", ".join(f"{v.upper()} {pref}{p}" for v, p in routes)
                     sibling_router_lines.append(f"- `{rrel}` shares prefix `{pref}` -> occupied routes: {r_list}")
+    return host_imports, sibling_router_lines
+
+
+def _run_spec_mode(repo: pathlib.Path, spec_arg: str, max_kb: int, out_path: str) -> int:
+    sp = pathlib.Path(spec_arg).expanduser()
+    if not sp.is_absolute():
+        sp = (repo / sp).resolve()
+    md_files = sorted(sp.rglob("*.md")) if sp.is_dir() else [sp]
+    if not md_files or not any(f.is_file() for f in md_files):
+        raise SystemExit(f"Spec path not found: {spec_arg}")
+
+    spec_refs: list[str] = []
+    seen: set[str] = set()
+    spec_prefixes: set[str] = set()
+    for mf in md_files:
+        txt = mf.read_text("utf-8", errors="replace")
+        for m in FILE_REF_RE.finditer(txt):
+            rel = m.group(1).rstrip(".,;:)")
+            if rel not in seen:
+                seen.add(rel)
+                spec_refs.append(rel)
+        for rm in ROUTE_STR_RE.finditer(txt):
+            val = rm.group(1)
+            if any(val.startswith(p) for p in ("/system/", "/quality/", "/projects", "/project-roles", "/rpa", "/srm", "/ai", "/material", "/equipment", "/product-dev")):
+                spec_prefixes.add(val)
+
+    existing_refs = [r for r in spec_refs if (repo / r).is_file()]
+    missing_refs = [r for r in spec_refs if not (repo / r).is_file()]
+    touched_set = set(existing_refs)
+    perm_map = _parse_api_permission_map(repo)
+    boundary_set = _load_boundary_baseline(repo)
+    host_imports, sibling_router_lines = _collect_host_context(repo, touched_set)
+
+    sections: list[str] = [
+        f"# 3-Hop Design Spec Review Pack (`{repo.name}`, spec: `{spec_arg}`)",
+        f"- Blueprint files ({len(md_files)}): {', '.join(f.name for f in md_files)}",
+        f"- Referenced repo files: {len(existing_refs)} existing, {len(missing_refs)} missing on disk",
+        "",
+        "## 1. Spec Preflight Radar (Line Counts, Permissions & ADR-001 Boundaries)",
+        "",
+        "| File | Lines | Budget | Boundary | Permission Map / Upstream Callers & Tests |",
+        "| :--- | ---: | :--- | :--- | :--- |",
+    ]
+
+    for rel in existing_refs:
+        fp = repo / rel
+        src = fp.read_text("utf-8", errors="replace")
+        lcnt = len(src.splitlines())
+        budget = f"OVER 1000L (+{lcnt - 1000})" if lcnt > 1000 else ("NEAR 1000L" if lcnt >= 850 else "OK")
+        bflag = "ADR-001" if rel in boundary_set else "—"
+        local_prefs: set[str] = set()
+        if fp.suffix == ".py":
+            local_prefs.update(re.findall(r'APIRouter\([^)]*prefix\s*=\s*["\']([^"\']+)["\']', src))
+        perms = _match_perm_rules(local_prefs, perm_map) if local_prefs else []
+        callers, tests = _git_grep_refs(repo, rel)
+        notes: list[str] = []
+        if perms:
+            notes.append("PERMS: " + "; ".join(perms[:3]))
+        if callers:
+            notes.append(f"callers({len(callers)}): " + ", ".join(pathlib.Path(c).name for c in callers[:3]))
+        if tests:
+            notes.append(f"tests({len(tests)}): " + ", ".join(pathlib.Path(t).name for t in tests[:3]))
+        sections.append(f"| `{rel}` | {lcnt} | {budget} | {bflag} | {' / '.join(notes) or '—'} |")
+
+    if spec_prefixes:
+        spec_perm_hits = _match_perm_rules(spec_prefixes, perm_map)
+        if spec_perm_hits:
+            sections.extend(["", "### API Routes Mentioned in Spec -> `api_permission_map.py` Matches"])
+            sections.extend(f"- {h}" for h in spec_perm_hits)
+
+    if missing_refs:
+        sections.extend(["", f"- **Missing / New Files Referenced ({len(missing_refs)})**: " + ", ".join(f"`{m}`" for m in missing_refs[:25])])
+
+    sections.extend(["", "## 2. 1-Hop Unowned Host Context (Sibling Routers & Imported Services/Models)"])
+    if sibling_router_lines:
+        sections.append("### Sibling Untouched Routers Sharing Prefix")
+        sections.extend(sibling_router_lines)
+        sections.append("")
+
+    for hfp in sorted(host_imports)[:35]:
+        outline = _extract_host_callee_outline(hfp, repo, host_imports[hfp])
+        if outline:
+            sections.append(outline)
+            sections.append("")
+
+    budget_chars = max_kb * 1024
+    current_len = sum(len(s) for s in sections)
+    sections.append("## 3. Blueprint Spec Content")
+    for mf in md_files:
+        content = mf.read_text("utf-8", errors="replace")
+        snippet = content if len(content) <= 18_000 else (content[:17_500] + "\n... [truncated]")
+        entry = f"### `{mf.name}` ({len(content.splitlines())}L)\n{snippet}\n"
+        if current_len + len(entry) > budget_chars:
+            sections.append(f"- *(Budget cap reached at {max_kb} KB; remaining spec content omitted)*")
+            break
+        sections.append(entry)
+        current_len += len(entry)
+
+    out_p = pathlib.Path(out_path).expanduser().resolve()
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    final_md = "\n".join(sections)
+    out_p.write_text(final_md, "utf-8")
+    print(
+        f"Built 3-hop spec review pack: {out_p} ({len(final_md) // 1024} KB, "
+        f"{len(md_files)} spec files, {len(existing_refs)} existing + {len(missing_refs)} missing refs, "
+        f"{len(host_imports)} unowned host callees extracted)"
+    )
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Build complete 3-hop diff or design spec + host context pack for ponytail-review.")
+    ap.add_argument("--repo", default=".", help="Repository root")
+    ap.add_argument("--base", default="", help="Optional git diff range (e.g. HEAD~1..HEAD)")
+    ap.add_argument("--spec", default="", help="Design Spec Review Mode: path to blueprint .md file or directory")
+    ap.add_argument("--seam-script", default="", help="Optional path to verify_seams_and_gates.py to embed radar")
+    ap.add_argument("--max-kb", type=int, default=220, help="Maximum output size in KB")
+    ap.add_argument("--out", required=True, help="Output markdown path")
+    ns = ap.parse_args()
+
+    repo = pathlib.Path(ns.repo).resolve()
+    if ns.spec:
+        return _run_spec_mode(repo, ns.spec, ns.max_kb, ns.out)
+
+    modified, added, eff_base = _discover_changes(repo, base_ref=ns.base)
+    touched_set = set(modified) | set(added)
+
+    sections: list[str] = [
+        f"# 3-Hop Adversarial Review Pack (`{repo.name}`, scope: `{eff_base or 'working_tree'}`)",
+        f"- Modified files ({len(modified)}): {', '.join(modified[:30])}" + (" ..." if len(modified) > 30 else ""),
+        f"- Added source files ({len(added)}): {', '.join(added[:30])}" + (" ..." if len(added) > 30 else ""),
+        "",
+    ]
+
+    if ns.seam_script and pathlib.Path(ns.seam_script).is_file():
+        cmd = [sys.executable, ns.seam_script, "--repo", str(repo)] + (["--base", eff_base] if eff_base else [])
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        sections.extend(["## 1. Automated Seam & Delta Gate Radar", "```text", (r.stdout or "").strip(), "```", ""])
+
+    host_imports, sibling_router_lines = _collect_host_context(repo, touched_set)
 
     sections.append("## 2. 1-Hop Existing Host Context (Sibling Routers & Imported Host Callees)")
     if sibling_router_lines:
