@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """verify_seams_and_gates.py - Deterministic Anti-Stub, Security, Seam & Delta Repo Gate Runner.
 
-Bundled with `plm-fast-file-ops`. Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3). Runs 100% offline in < 3s:
+Bundled with `fast-file-ops`. Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3). Runs 100% offline in < 3s:
   1. Delta-filtered repo `scripts/check_*.py` suite (filters out unrelated historical baseline noise; hard-fails on any violation in touched files).
   2. Python AST anti-fakery & trust-boundary scan (silent `except` swallowing in backend services/routers, `inspect.signature` guessing, production `mock_*` imports, raw `dict` Body / RCE backdoor keys, per-endpoint RBAC `require_permission`, function-scoped ZipSlip / `startswith` path traversal, multi-worker module-level mutable state dicts/containers, `writes_db=False` mismatch).
   3. Shell template `bash -n`, <=1000-line cap, and Frontend `: any` / `transition-all` / `snake_case` response interface checks.

@@ -1,15 +1,15 @@
 ---
 name: run-workflow
-description: Run, list, create, and manage reusable multi-stage AI workflows (similar to Antigravity /run-workflow and .agent/workflows/*.md) that chain Gemini Desktop skills (deep-research, ponytail, design-fast, antigravity-swarm, plm-fast-file-ops, ponytail-review, ponytail-audit, ponytail-debt) with per-volume gating, tiered --lite / --local-review / --strict modes, local resident script execution, scoped Stage 3 snapshot sync, deterministic script exit-code checks, and live sidebar progress tracking.
+description: Run, list, create, and manage reusable multi-stage AI workflows (similar to Antigravity /run-workflow and .agent/workflows/*.md) that chain Gemini Desktop skills (deep-research, ponytail, design-fast, antigravity-swarm, fast-file-ops, ponytail-review, ponytail-audit, ponytail-debt) with per-volume gating, tiered --lite / --local-review / --strict modes, local resident script execution, scoped Stage 3 snapshot sync, deterministic script exit-code checks, and live sidebar progress tracking.
 ---
 # run-workflow
 
-Orchestrate repeatable multi-stage pipelines by dynamically loading SSOT stage skills via `lookup_skills` and tracking live checkboxes in a single local `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (`IsArtifact: true`, piggybacked onto substantive tool turns—never in standalone tick-only turns). Follow `plm-fast-file-ops` for zero-popup execution.
+Orchestrate repeatable multi-stage pipelines by dynamically loading SSOT stage skills via `lookup_skills` and tracking live checkboxes in a single local `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (`IsArtifact: true`, piggybacked onto substantive tool turns—never in standalone tick-only turns). Follow `fast-file-ops` for zero-popup execution.
 
 ## Script Resolution (Zero `get_skill_resources` Waste)
 
 Prefer resident local scripts directly (zero Input/Output token waste; do NOT call `get_skill_resources` to read or re-write script bodies when present locally):
-- `DEVKIT_SKILLS="/Users/wyh/Documents/AIIgnite/AIIgnitePLM/packages/gemini-desktop-devkit/skills"`
+- `DEVKIT_SKILLS="<repo_root>/packages/gemini-desktop-devkit/skills"`
 - `design_preflight.py` / `freeze_signatures.py`: `$DEVKIT_SKILLS/design-fast/scripts/`
 - `verify_seams_and_gates.py`: `$DEVKIT_SKILLS/fast-file-ops/scripts/`
 - `build_3hop_review_pack.py`: `$DEVKIT_SKILLS/ponytail-review/scripts/`
@@ -29,7 +29,7 @@ Only fall back to `get_skill_resources` + `stage_for_device` / `client:write_to_
 
 1. **Per-Volume Serial Loop, Cache & Context Hygiene**:
    - On multi-volume suites (`00` foundation + `01..N` domain specs) or `> 20`-file cross-domain scopes, run **Stage 1 -> Stage 1.5 -> Stage 2 -> Stage 3 -> Stage 4 on ONE volume at a time** (`00` must reach `Must fix == 0` before `01` starts).
-   - **Prefix-Cache & Context Hygiene**: Batch-load **only confirmed required** stage skills in Turn 1 (`lookup_skills`) without speculatively expanding unneeded deferred tools mid-run (preserving prompt prefix cache). Avoid running 2+ heavy coding/analysis chats concurrently in the same 5-hour rolling window, open a **fresh chat** immediately after flipping each volume to `implemented` or finishing heavy research/HTML-report turns before follow-up coding, and prefer `plm_turbo.py pack --slices` / `trace` over full-file reads of 20+ files.
+   - **Prefix-Cache & Context Hygiene**: Batch-load **only confirmed required** stage skills in Turn 1 (`lookup_skills`) without speculatively expanding unneeded deferred tools mid-run (preserving prompt prefix cache). Avoid running 2+ heavy coding/analysis chats concurrently in the same 5-hour rolling window, open a **fresh chat** immediately after flipping each volume to `implemented` or finishing heavy research/HTML-report turns before follow-up coding, and prefer `dev_turbo.py pack --slices` / `trace` over full-file reads of 20+ files.
 2. **Stage 1 Exit (Preflight-Verified, Signature-Frozen Blueprint)**:
    - Load `design-fast` + `ponytail`; run local `design_preflight.py` AND `freeze_signatures.py` directly before writing the blueprint without dropping committed spec clauses.
 3. **Stage 1.5 Exit (Local Deterministic Spec Review — BEFORE Coding)**:
@@ -54,5 +54,5 @@ Only fall back to `get_skill_resources` + `stage_for_device` / `client:write_to_
 ## Built-in Presets
 
 - **`ponytail-swarm-loop`**: `[Stage 0: deep-research]` -> `Stage 1: design-fast + ponytail` -> `Stage 1.5: local build_3hop_review_pack.py --spec` -> `Stage 2: batch edits + local tests + verify_seams_and_gates.py` -> `Stage 3: --local-review (<=15 files) OR --strict --scope snapshot + <=15-step ponytail-review -> <=8-step Delta re-verify` -> `Stage 4: implemented flip + ponytail-debt`.
-- **`plm-feature-e2e`**: `Stage 1: plm-domain-router + design-fast` -> `Stage 1.5: local spec pack` -> `Stage 2: local build/test/gates` -> `Stage 3: tiered review + ponytail-debt`.
+- **`feature-e2e`**: `Stage 1: repo-skill-router + design-fast` -> `Stage 1.5: local spec pack` -> `Stage 2: local build/test/gates` -> `Stage 3: tiered review + ponytail-debt`.
 - **`audit-and-refactor`**: `Stage 1: ponytail-audit + ponytail-debt` -> `Stage 1.5: design-fast appendix` -> `Stage 2: batch fix + local gates` -> `Stage 3: tiered Delta review`.

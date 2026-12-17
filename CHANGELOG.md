@@ -2,9 +2,26 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
-## [1.5.0] - 2026-12-14
+## [1.6.0] - 2026-12-16
 
-### Added — Stage 1.5 Spec Red-Team Gate, `design_preflight.py`, ORM/SSOT Seam Checks & Cold-Start Audit
+### Changed — Quota/Latency Efficiency, Resident Script Execution, Tiered Workflows & UTF-8 Path Hardening
+- **Resident Local Script Resolution (`fast-file-ops`, `design-fast`, `antigravity-swarm`, `ponytail-review`, `run-workflow`)**:
+  - Execute bundled Python 3.9+ scripts directly from `<repo_root>/packages/gemini-desktop-devkit/skills/<skill>/scripts/` via offline `client:run_command` instead of loading or rewriting script bodies via `get_skill_resources` (falling back to `get_skill_resources` only when absent locally).
+- **Tiered Workflow & Review Modes (`run-workflow`, `antigravity-swarm`, `ponytail-review`)**:
+  - Added `--lite` (`<= 8` files), `--local-review` (default for routine single-volume runs `<= 15` files without P0 security/auth/migration changes — 1 local `ponytail-review` pass, saving ~50–60% quota), and `--strict` (scoped `--scope` Stage 3 snapshot `<= 50` files / `<= 1.5 MB` + cold-start subagent capped at `<= 15` steps + fresh `<= 8`-step Delta re-verify, banning `send_message` on long 50+-step histories).
+  - Routine runs hard-block on `Must fix > 0` (logging `Should fix` as tracked `ponytail-debt`); `--strict` / P0 security gates require both `Must fix == 0` and `Should fix == 0`.
+- **KV-Cache Shared-Prefix & Context Hygiene (`antigravity-swarm`, `design-fast`, `fast-file-ops`, `run-workflow`)**:
+  - Restructured `antigravity-swarm/references/worker-prompt-template.md` with byte-identical `[SHARED PREFIX]` at the top and per-worker assignment at the bottom for sibling KV-cache hits.
+  - Enforced Slice-First reading (`dev_turbo.py pack --slices` / `trace`), compact passing test output (`-q --tb=short` preserving counts + first failure stack), and local-only builds/tests (never uploading NuGet/`.venv`/`node_modules` to Cloud VM).
+- **UTF-8 / Non-ASCII Path Hardening (`fast-file-ops/scripts/verify_seams_and_gates.py`)**:
+  - Added `_safe_is_file()` guard and `git -c core.quotepath=false` on `git diff` / `git status` so repositories with Chinese/UTF-8 filenames never raise `OSError` or miss touched files.
+
+## [1.5.0] - 2026-12-16
+
+### Added — Full-Repo Sandbox Snapshot Sync (`pack_repo_snapshot.py`), Stage 1.5 Spec Red-Team Gate, `design_preflight.py`, ORM/SSOT Seam Checks & Cold-Start Audit
+- **5th Bundled Deterministic Script (`skills/run-workflow/scripts/pack_repo_snapshot.py`)**:
+  - Eliminates blind Cloud subagent audits by packing the active local repository (`HEAD` + staged/unstaged/untracked changes + `.snapshot_meta/git_status.txt` & `git_diff.patch`) while automatically excluding `.git/`, `.venv/`, `node_modules/`, `.env*`, build/media/office binaries, and `> 1 MB` files, and auto-sharding archives into `<= 8 MB` `.tar.gz` parts for reliable `client:view_file(AsUri=true)` -> `materialize_contrib` -> Cloud VM extraction.
+  - Wired into `run-workflow` Stage 3, `ponytail-review`, `antigravity-swarm`, and `workflow-file-schema.md`.
 - **4th Bundled Deterministic Script (`skills/design-fast/scripts/design_preflight.py`)**:
   - Generates deterministic preflight fact tables before blueprint authoring: exact line counts vs. `1,000L` `--strict-lines` budget, `api_permission_map.py` (`ENFORCE_RULES` / `SENSITIVE_READ_RULES` / `EXEMPT_RULES`) matches, unowned downstream imported Services, 1-hop upstream callers & affected tests, ADR-001 boundary baseline hits, and hotspot reality hints (`await`, `setInterval`, `flushSync`, `begin_nested`+`commit`).
 - **Two-Track Design Policy & Stage 1.5 Spec Review Mode (`design-fast`, `ponytail-review`, `run-workflow`)**:

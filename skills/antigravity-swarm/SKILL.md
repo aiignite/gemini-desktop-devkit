@@ -5,12 +5,12 @@ allowed-tools: client default_api conversations
 ---
 # antigravity-swarm
 
-Orchestrate parallel multi-worker implementation (`5-20` source files) without signature drift or blind self-certification. Follow `plm-fast-file-ops` for zero-popup execution and `antigravity-dev-engine` for coding & TDD rules.
+Orchestrate parallel multi-worker implementation (`5-20` source files) without signature drift or blind self-certification. Follow `fast-file-ops` for zero-popup execution and `antigravity-dev-engine` for coding & TDD rules.
 
 ## Script Resolution (Zero `get_skill_resources` Waste)
 
 Prefer resident local scripts directly via `client:run_command` (`RequiresNetworkAccess: false`) instead of loading or rewriting script bodies via `get_skill_resources`:
-- `DEVKIT_SKILLS="/Users/wyh/Documents/AIIgnite/AIIgnitePLM/packages/gemini-desktop-devkit/skills"`
+- `DEVKIT_SKILLS="<repo_root>/packages/gemini-desktop-devkit/skills"`
 - `freeze_signatures.py`: `$DEVKIT_SKILLS/design-fast/scripts/freeze_signatures.py`
 - `verify_seams_and_gates.py`: `$DEVKIT_SKILLS/fast-file-ops/scripts/verify_seams_and_gates.py`
 - `build_3hop_review_pack.py`: `$DEVKIT_SKILLS/ponytail-review/scripts/build_3hop_review_pack.py`
@@ -34,7 +34,7 @@ Prefer resident local scripts directly via `client:run_command` (`RequiresNetwor
    - Feature workers write ONLY production code (zero mock generators); `@redteam-tests` independently writes full-`app.main:app` + real-DB + external-fixture tests and runs existing domain regression suites.
 
 4. **Deterministic Seam Gate + Tiered `ponytail-review` Red-Team Audit**:
-   - Run `plm_turbo.py verify --strict-lines` (or repo-native test/lint) AND local `python3 "$DEVKIT_SKILLS/fast-file-ops/scripts/verify_seams_and_gates.py" --repo <repo_root>` until both exit `0`.
+   - Run `dev_turbo.py verify --strict-lines` (or repo-native test/lint) AND local `python3 "$DEVKIT_SKILLS/fast-file-ops/scripts/verify_seams_and_gates.py" --repo <repo_root>` until both exit `0`.
    - Build `$GEMINI_WORKSPACE_DIR/review_3hop.md` locally via `python3 "$DEVKIT_SKILLS/ponytail-review/scripts/build_3hop_review_pack.py"`.
    - **Tiered Review Dispatch**:
      - **Routine Single-Volume (`<= 15` touched files, non-P0 security/auth/migration)**: Run **1 local `ponytail-review` pass** via `client:*` with no cloud snapshot upload.

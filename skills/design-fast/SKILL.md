@@ -5,12 +5,12 @@ allowed-tools: client default_api
 ---
 # design-fast
 
-Author compact, contract-complete Executable Blueprints under `docs/design/` backed by deterministic disk facts. Follow `plm-fast-file-ops` for zero-popup local tool routing.
+Author compact, contract-complete Executable Blueprints under `docs/design/` backed by deterministic disk facts. Follow `fast-file-ops` for zero-popup local tool routing.
 
 ## Script Resolution (Zero `get_skill_resources` Waste)
 
 Prefer resident local scripts directly via `client:run_command` (`RequiresNetworkAccess: false`) instead of calling `get_skill_resources` to read or rewrite script bodies:
-- `DEVKIT_SKILLS="/Users/wyh/Documents/AIIgnite/AIIgnitePLM/packages/gemini-desktop-devkit/skills"`
+- `DEVKIT_SKILLS="<repo_root>/packages/gemini-desktop-devkit/skills"`
 - `design_preflight.py`: `$DEVKIT_SKILLS/design-fast/scripts/design_preflight.py`
 - `freeze_signatures.py`: `$DEVKIT_SKILLS/design-fast/scripts/freeze_signatures.py`
 - `build_3hop_review_pack.py`: `$DEVKIT_SKILLS/ponytail-review/scripts/build_3hop_review_pack.py`
@@ -23,8 +23,8 @@ Only fall back to `get_skill_resources` if a local script is missing, or when an
 
 ## Two-Track & Slice-First Reading Policy
 
-- **Slice-First Discipline**: Always prefer `scripts/plm_turbo.py pack --slices` / `trace` (or `dev_turbo.py ctx`) over full-file reads of 20+ source files to prevent context bloat.
-- **Track A — Greenfield Feature**: Complete discovery in `<= 2` read rounds using `plm_turbo.py` / `dev_turbo.py ctx`, `design_preflight.py`, and `freeze_signatures.py`.
+- **Slice-First Discipline**: Always prefer `dev_turbo.py ctx` / `trace` / `pack --slices` over full-file reads of 20+ source files to prevent context bloat.
+- **Track A — Greenfield Feature**: Complete discovery in `<= 2` read rounds using `dev_turbo.py ctx`, `design_preflight.py`, and `freeze_signatures.py`.
 - **Track B — Brownfield Refactor / Performance Optimization**: Read the full target function body (never infer bugs or bottlenecks from `grep` keywords like `setInterval`, `flushSync`, or raw `await` counts), inspect 1-hop upstream callers and downstream Services via targeted slices, and capture real baseline metrics (`/api/metrics`, `vite build`, or `EXPLAIN ANALYZE`) when feasible before proposing rewrites.
 
 ## Core Invariants
@@ -37,7 +37,7 @@ Only fall back to `get_skill_resources` if a local script is missing, or when an
 ## Steps
 
 1. **Deterministic Preflight & Signature Freeze (`RequiresNetworkAccess: false`)**:
-   - Initialize `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (`IsArtifact: true`) and run `plm_turbo.py trace "<symbol>"` / `pack --slices` (or `dev_turbo.py ctx <domains...> --files <targets...>`).
+   - Initialize `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (`IsArtifact: true`) and run `dev_turbo.py ctx <domains...> --files <targets...>` / `trace "<symbol>"`.
    - Run resident local scripts directly on all candidate `owned_files`:
      - `python3 "$DEVKIT_SKILLS/design-fast/scripts/design_preflight.py" --repo <repo> --files <targets...>` -> outputs exact line counts, `api_permission_map.py` read/write rules, unowned downstream Services, upstream callers, affected test files, and hotspot reality hints.
      - `python3 "$DEVKIT_SKILLS/design-fast/scripts/freeze_signatures.py" --repo <repo> --files <targets...>` -> freezes verbatim Python/TS signatures, ORM columns, and occupied routes.

@@ -4,7 +4,7 @@ description: 'Quality review of a change or design blueprint: is the logic right
 ---
 # ponytail-review
 
-Review uncommitted changes, a commit, a PR, **or a `docs/design/` blueprint (Stage 1.5 Spec Review)** like the senior developer who will be paged at 3 a.m. when it breaks. Read-only one-shot report; change no code. Follow `plm-fast-file-ops` for zero-popup offline execution.
+Review uncommitted changes, a commit, a PR, **or a `docs/design/` blueprint (Stage 1.5 Spec Review)** like the senior developer who will be paged at 3 a.m. when it breaks. Read-only one-shot report; change no code. Follow `fast-file-ops` for zero-popup offline execution.
 
 ## When to Use
 
@@ -15,8 +15,8 @@ Review uncommitted changes, a commit, a PR, **or a `docs/design/` blueprint (Sta
 
 1. **Build the Deterministic 3-Hop Review Pack Locally (`RequiresNetworkAccess: false`)**:
    - Execute resident local scripts directly (zero `get_skill_resources` token waste):
-     - `BUILD_PACK="/Users/wyh/Documents/AIIgnite/AIIgnitePLM/packages/gemini-desktop-devkit/skills/ponytail-review/scripts/build_3hop_review_pack.py"`
-     - `SEAM_SCRIPT="/Users/wyh/Documents/AIIgnite/AIIgnitePLM/packages/gemini-desktop-devkit/skills/fast-file-ops/scripts/verify_seams_and_gates.py"`
+     - `BUILD_PACK="<repo_root>/packages/gemini-desktop-devkit/skills/ponytail-review/scripts/build_3hop_review_pack.py"`
+     - `SEAM_SCRIPT="<repo_root>/packages/gemini-desktop-devkit/skills/fast-file-ops/scripts/verify_seams_and_gates.py"`
      - **Code Review Mode**:
        `python3 "$BUILD_PACK" --repo <repo_root> --seam-script "$SEAM_SCRIPT" --out "$GEMINI_WORKSPACE_DIR/review_3hop.md"`
      - **Spec Review Mode (Stage 1.5)**:
@@ -24,7 +24,7 @@ Review uncommitted changes, a commit, a PR, **or a `docs/design/` blueprint (Sta
    - Only read `$DEVKIT_SKILLS/ponytail-review/references/redteam-6classes-and-format.md` (or fall back to `get_skill_resources`) if needed for the exact report template.
 
 2. **Verify Deep 3-Hop Sinks & Target Load ($N_{\text{target}}$)**:
-   - Start by reading `review_3hop.md` (or `review_3hop_spec.md`), then run targeted batched reads/greps (preferring `plm_turbo.py pack --slices` / `trace`) on only the suspected host files (permission maps, session revocation, unowned `*Service` files, `frontend/src/pages/*.tsx`, test mocks, module boundaries).
+   - Start by reading `review_3hop.md` (or `review_3hop_spec.md`), then run targeted batched reads/greps (preferring `dev_turbo.py pack --slices` / `trace`) on only the suspected host files (permission maps, session revocation, unowned `*Service` files, `frontend/src/pages/*.tsx`, test mocks, module boundaries).
    - **Local Review Default (`<= 15` files, non-P0 security/auth/migration)**: Run review locally via `client:*` with no cloud snapshot upload.
 
 3. **Confirm Every Finding on Disk & Emit Report**:

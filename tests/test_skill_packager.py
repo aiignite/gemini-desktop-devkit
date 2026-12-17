@@ -48,7 +48,10 @@ def test_all_thirteen_universal_skills_validate_and_package(tmp_path: pathlib.Pa
             "ponytail-review/references/redteam-6classes-and-format.md",
         ],
         "ponytail-audit": ["ponytail-audit/references/redteam-6classes-and-format.md"],
-        "run-workflow": ["run-workflow/references/workflow-file-schema.md"],
+        "run-workflow": [
+            "run-workflow/scripts/pack_repo_snapshot.py",
+            "run-workflow/references/workflow-file-schema.md",
+        ],
     }
 
     for ent in manifest["skills"]:

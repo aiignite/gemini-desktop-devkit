@@ -17,8 +17,8 @@ max_files_per_volume: 20
    - Run `build_3hop_review_pack.py --spec <blueprint>`; require `Must fix == 0` before coding starts.
 2. **Implementation & Seam Gate** (`antigravity-dev-engine` / `antigravity-swarm`, `fast-file-ops`):
    - Gate: `dev_turbo.py verify --strict-lines` == 0 AND `verify_seams_and_gates.py` == 0.
-3. **Code 3-Hop Adversarial Review** (`ponytail-review`):
-   - Pack 3-hop host context via `build_3hop_review_pack.py`; require `Must fix == 0` & `Should fix == 0`.
+3. **Full-Repo Snapshot + Cold-Start Adversarial Review** (`ponytail-review`):
+   - Pack full-repo snapshot via `pack_repo_snapshot.py` + 3-hop pack via `build_3hop_review_pack.py`, materialize & unpack into Cloud sandbox, and run cold-start subagent review; require `Must fix == 0` & `Should fix == 0`.
 4. **Closure** (`ponytail-debt`):
    - Re-verify gates after fixes; update `docs/design/*.md` in-place to `implemented`.
 ```
