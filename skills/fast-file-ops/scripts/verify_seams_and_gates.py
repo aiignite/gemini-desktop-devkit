@@ -99,6 +99,13 @@ def _is_relevant_repo_file(rel: str) -> bool:
     return rel in ("pyproject.toml", "package.json")
 
 
+def _safe_is_file(p: pathlib.Path) -> bool:
+    try:
+        return p.is_file()
+    except OSError:
+        return False
+
+
 def discover_touched_files(
     repo: pathlib.Path,
     explicit_files: list[str],
@@ -106,32 +113,32 @@ def discover_touched_files(
 ) -> tuple[list[str], set[str], str]:
     """Return `(all_touched_rel_paths, newly_added_rel_paths, effective_diff_base)`."""
     if explicit_files:
-        cleaned = [f.strip().lstrip("./") for f in explicit_files if f.strip() and (repo / f.strip()).is_file()]
+        cleaned = [f.strip().lstrip("./") for f in explicit_files if f.strip() and _safe_is_file(repo / f.strip())]
         return sorted(dict.fromkeys(cleaned)), set(), base_ref
 
     touched: list[str] = []
     added: set[str] = set()
 
     if base_ref:
-        r = subprocess.run(["git", "diff", "--name-status", base_ref], cwd=repo, capture_output=True, text=True, check=False)
+        r = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "--name-status", base_ref], cwd=repo, capture_output=True, text=True, check=False)
         for ln in r.stdout.splitlines():
             parts = ln.split("\t")
             if len(parts) < 2 or parts[0].startswith("D"):
                 continue
             rel = parts[-1].strip().strip('"')
-            if _is_relevant_repo_file(rel) and (repo / rel).is_file():
+            if _is_relevant_repo_file(rel) and _safe_is_file(repo / rel):
                 touched.append(rel)
                 if parts[0].startswith("A"):
                     added.add(rel)
         return sorted(dict.fromkeys(touched)), added, base_ref
 
-    proc = subprocess.run(["git", "status", "-uall", "--porcelain"], cwd=repo, capture_output=True, text=True, check=False)
+    proc = subprocess.run(["git", "-c", "core.quotepath=false", "status", "-uall", "--porcelain"], cwd=repo, capture_output=True, text=True, check=False)
     for raw in proc.stdout.splitlines():
         if len(raw) < 4 or "D" in raw[:2]:
             continue
         status = raw[:2]
         rel = raw[3:].strip().strip('"').split(" -> ")[-1].strip('"')
-        if _is_relevant_repo_file(rel) and (repo / rel).is_file():
+        if _is_relevant_repo_file(rel) and _safe_is_file(repo / rel):
             touched.append(rel)
             if status == "??" or "A" in status:
                 added.add(rel)
