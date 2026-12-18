@@ -47,20 +47,20 @@ description: End-to-end zero-popup Contract-First Design -> Wave A/B Swarm -> Ga
 ---
 # Ponytail Swarm Delivery Loop
 
-1. **Wave 0 — Fast Design & Contract Lock (`design-fast`)**
+1. **Wave 0 — Fast Design & Contract Lock (`gemini-design`)**
    - Run `dev_turbo.py ctx <keywords...>` (with `RequiresNetworkAccess: false`) to harvest local skills, symbol outlines, and existing indexes/constraints in `<0.5s`.
    - Trace all callers (`dev_turbo.py trace <symbol> --callers-only`) and sibling UI event handlers (`pointermove`/`pointerup`/keyboard) before changing default arguments or shared helpers.
    - Split deliverables exceeding 4 epics or 25 files into **Wave A** (core contracts + P0 path) and **Wave B** (secondary adapters + P1/P2 polish).
 
-2. **Wave 1..N — Zero-Popup Implementation (`antigravity-dev-engine` / `antigravity-swarm` + `ponytail`)**
-   - Apply approved spec items faithfully (approved spec overrides YAGNI deletion); use `ponytail` discipline inside each task to avoid speculative abstractions and tag deliberate trade-offs with `# shortcut: <reason>, <upgrade trigger>`.
+2. **Wave 1..N — Zero-Popup Implementation (`gemini-dev-engine` / `gemini-swarm` + `gemini-ponytail`)**
+   - Apply approved spec items faithfully (approved spec overrides YAGNI deletion); use `gemini-ponytail` discipline inside each task to avoid speculative abstractions and tag deliberate trade-offs with `# shortcut: <reason>, <upgrade trigger>`.
    - Prefer confirmation-free built-in file/search tools and offline `RequiresNetworkAccess: false` scripts (`patch_engine.py`, `dev_turbo.py`).
 
 3. **Gate Verification (`dev_turbo.py verify`)**
    - Run `dev_turbo.py verify <changed_files...> --pytest ... --vitest ...` to verify syntax, file-line caps, zero TS `any`, Markdown doc code-path validity, and `hooks.gate_cmds`.
    - Audit dependency manifest floor versions whenever newly used library APIs require a newer minor release.
 
-4. **Cold-Start Quality Review (`ponytail-review`)**
+4. **Cold-Start Quality Review (`gemini-ponytail-review`)**
    - Inspect `git --no-ext-diff diff` plus connected callers, sibling handlers, target-scale complexity, and test assertions before closing out `artifacts/planner/task.md`.
 """
 

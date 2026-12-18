@@ -17,40 +17,40 @@ def test_all_thirteen_universal_skills_validate_and_package(tmp_path: pathlib.Pa
     assert manifest["ok"] is True, manifest["errors"]
     assert manifest["count"] == 13
     expected = {
-        "antigravity-dev-engine",
-        "antigravity-swarm",
-        "deep-research",
-        "design-fast",
-        "fast-file-ops",
+        "gemini-dev-engine",
+        "gemini-swarm",
+        "gemini-deep-research",
+        "gemini-design",
+        "gemini-file-ops",
         "gemini-frontend-design",
         "gemini-media-intake",
-        "ponytail",
-        "ponytail-audit",
-        "ponytail-debt",
-        "ponytail-review",
-        "repo-skill-router",
-        "run-workflow",
+        "gemini-ponytail",
+        "gemini-ponytail-audit",
+        "gemini-ponytail-debt",
+        "gemini-ponytail-review",
+        "gemini-domain-router",
+        "gemini-workflow",
     }
     assert {s["name"] for s in manifest["skills"]} == expected
 
     expected_multifile = {
-        "fast-file-ops": ["fast-file-ops/scripts/verify_seams_and_gates.py"],
-        "design-fast": [
-            "design-fast/scripts/design_preflight.py",
-            "design-fast/scripts/freeze_signatures.py",
-            "design-fast/references/blueprint-9section-spec.md",
-            "design-fast/references/host-agent-and-3d-rules.md",
+        "gemini-file-ops": ["gemini-file-ops/scripts/verify_seams_and_gates.py"],
+        "gemini-design": [
+            "gemini-design/scripts/design_preflight.py",
+            "gemini-design/scripts/freeze_signatures.py",
+            "gemini-design/references/blueprint-9section-spec.md",
+            "gemini-design/references/host-agent-and-3d-rules.md",
         ],
-        "antigravity-dev-engine": ["antigravity-dev-engine/references/trust-boundary-and-host-io.md"],
-        "antigravity-swarm": ["antigravity-swarm/references/worker-prompt-template.md"],
-        "ponytail-review": [
-            "ponytail-review/scripts/build_3hop_review_pack.py",
-            "ponytail-review/references/redteam-6classes-and-format.md",
+        "gemini-dev-engine": ["gemini-dev-engine/references/trust-boundary-and-host-io.md"],
+        "gemini-swarm": ["gemini-swarm/references/worker-prompt-template.md"],
+        "gemini-ponytail-review": [
+            "gemini-ponytail-review/scripts/build_3hop_review_pack.py",
+            "gemini-ponytail-review/references/redteam-6classes-and-format.md",
         ],
-        "ponytail-audit": ["ponytail-audit/references/redteam-6classes-and-format.md"],
-        "run-workflow": [
-            "run-workflow/scripts/pack_repo_snapshot.py",
-            "run-workflow/references/workflow-file-schema.md",
+        "gemini-ponytail-audit": ["gemini-ponytail-audit/references/redteam-6classes-and-format.md"],
+        "gemini-workflow": [
+            "gemini-workflow/scripts/pack_repo_snapshot.py",
+            "gemini-workflow/references/workflow-file-schema.md",
         ],
     }
 
@@ -109,11 +109,11 @@ def test_init_config_and_sync_local_skills_cli(tmp_path: pathlib.Path) -> None:
 
     # Sync subset of skills, then verify idempotent skip without --force
     rc_sync = gemini_devkit_setup.main(
-        ["sync-local-skills", "--repo", str(repo), "--only", "design-fast,ponytail-review"]
+        ["sync-local-skills", "--repo", str(repo), "--only", "gemini-design,gemini-ponytail-review"]
     )
     assert rc_sync == 0
-    assert (repo / ".claude" / "skills" / "design-fast" / "SKILL.md").is_file()
-    assert (repo / ".claude" / "skills" / "ponytail-review" / "SKILL.md").is_file()
+    assert (repo / ".claude" / "skills" / "gemini-design" / "SKILL.md").is_file()
+    assert (repo / ".claude" / "skills" / "gemini-ponytail-review" / "SKILL.md").is_file()
 
 
 def test_skill_validator_rejects_invalid_skills(tmp_path: pathlib.Path) -> None:

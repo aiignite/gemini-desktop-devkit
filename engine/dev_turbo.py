@@ -41,7 +41,7 @@ DEFAULT_IGNORE_DIRS = {
 DEFAULT_SKILL_ROOTS = [".claude/skills", ".cursor/skills", ".agents/skills"]
 CODE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".vue", ".svelte"}
 TS_REL_IMPORT_RE = re.compile(r"(?:from|import)\s*(?:\(\s*)?['\"](\.\.?(?:\/[^'\"]*)?)['\"]")
-SHORTCUT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
+SHORTCUT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|gemini-ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
 TRIGGER_HINT_RE = re.compile(
     r"(?:,|;|—|--|\bwhen\b|\bif\b|\bonce\b|\bafter\b|\bexceeds?\b|\bupgrade\b|\breplace\b|\bremove\b|当|超过|达到|待|一旦|若)",
     re.IGNORECASE,
@@ -594,7 +594,7 @@ def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> di
     candidates: list[tuple[str, int, str]] = []
 
     if rg_bin:
-        cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|ponytail)\s*:"]
+        cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|gemini-ponytail)\s*:"]
         for ig in _ignore_set(cfg):
             cmd.extend(["--glob", f"!{ig}/**"])
         if scoped:
@@ -615,7 +615,7 @@ def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> di
                 continue
             try:
                 for idx, ln in enumerate(f.read_text("utf-8", errors="ignore").splitlines(), 1):
-                    if "shortcut" in ln.lower() or "ponytail" in ln.lower():
+                    if "shortcut" in ln.lower() or "gemini-ponytail" in ln.lower():
                         candidates.append((rel_p, idx, ln))
             except Exception:
                 continue

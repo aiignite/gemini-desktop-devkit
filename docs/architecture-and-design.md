@@ -27,7 +27,7 @@
 ```mermaid
 flowchart LR
     L1["L1 本地极速与防漏引擎<br/>dev_turbo / audit_engine / patch_engine / swarm_ctl"] --> L2["L2 9工具零弹窗 MCP 层<br/>dev-turbo + 可选 agy-fast / ast-grep / cua-driver"]
-    L2 --> L3["L3 13大通用全局 Skill<br/>design-fast / run-workflow / dev-engine / swarm / ponytail 全家桶"]
+    L2 --> L3["L3 13大通用全局 Skill<br/>gemini-design / gemini-workflow / dev-engine / swarm / gemini-ponytail 全家桶"]
     L3 --> L4["L4 仓库本地 SSOT 适配层<br/>.gemini-devkit.json (gate_cmds) + .agent/workflows + .claude/skills"]
 ```
 
@@ -35,7 +35,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **L1 本地极速引擎** | `engine/dev_turbo.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py` | `<0.5s` 上下文探针、`<0.3s` 3 跳静态审计雷达（含 Python 大位集与 Three.js 3D WebGL 陷阱）、`trace --callers-only`、`debt` 账本、`check-docs` 文档路径校验、`<30ms` AST 原子补丁、`verify_cmd + gate_cmds` 联动门禁 |
 | **L2 零弹窗 MCP 层** | `dev-turbo`（9 个 `readOnlyHint=True, destructiveHint=False` 工具）及外置目录模板 | 日常默认优先内置免确认工具 + `RequiresNetworkAccess: false` 离线脚本；`dev-turbo` MCP 提供 9 个零弹窗本机加速原语 |
-| **L3 通用全局 Skill 层** | `skills/*/SKILL.md`（13 项全覆盖） | 闭环覆盖架构设计（`design-fast`）、工作流编排（`run-workflow`）、并行蜂群（`antigravity-swarm`）、极简编码与审查审计（`ponytail` / `review` / `audit` / `debt`）、前端设计、深度调研与媒体归档 |
+| **L3 通用全局 Skill 层** | `skills/*/SKILL.md`（13 项全覆盖） | 闭环覆盖架构设计（`gemini-design`）、工作流编排（`gemini-workflow`）、并行蜂群（`gemini-swarm`）、极简编码与审查审计（`gemini-ponytail` / `review` / `audit` / `debt`）、前端设计、深度调研与媒体归档 |
 | **L4 仓库本地 SSOT 层** | `.gemini-devkit.json`、`.agent/workflows/`、`AGENTS.md`、`.claude/skills/` | 通过 `init-config` 与 `sync-local-skills` 一键初始化；项目独有规则与门禁命令通过 `hooks.gate_cmds` 声明式接入 |
 
 ---

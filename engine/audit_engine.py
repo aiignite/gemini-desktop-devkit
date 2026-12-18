@@ -82,7 +82,7 @@ AST_INTEREST_TOKENS = (
     "for ",
     "while ",
 )
-SHORTCUT_COMMENT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
+SHORTCUT_COMMENT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|gemini-ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
 TRIGGER_HINT_RE = re.compile(
     r"(?:,|;|—|--|\bwhen\b|\bif\b|\bonce\b|\bafter\b|\bexceeds?\b|\bupgrade\b|\breplace\b|\bremove\b|当|超过|达到|待|一旦|若)",
     re.IGNORECASE,
@@ -101,7 +101,7 @@ def _find_rg_bin() -> str | None:
 
 def _scan_shortcut_triggers(rel: str, txt: str) -> list[dict[str, Any]]:
     low = txt.lower()
-    if "shortcut" not in low and "ponytail" not in low:
+    if "shortcut" not in low and "gemini-ponytail" not in low:
         return []
     out: list[dict[str, Any]] = []
     for idx, ln in enumerate(txt.splitlines(), 1):

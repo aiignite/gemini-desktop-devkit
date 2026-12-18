@@ -1,6 +1,6 @@
 ---
 name: gemini-media-intake
-description: Automatically intake downloaded AI-generated images, covers, TTS WAV/MP3 audio, or video assets from the active project's outputs/inbox/ folder, rename and archive them into the target deliverable directory, and verify stream integrity without extra Connected Folder prompts.
+description: Auto-intake downloaded AI images, TTS audio, or videos from outputs/inbox/ into project deliverables and verify integrity.
 ---
 
 # gemini-media-intake

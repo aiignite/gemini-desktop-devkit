@@ -1,6 +1,6 @@
 ---
 name: gemini-frontend-design
-description: Design and build polished, high-craft web interfaces, dashboards, and engineering workbenches. Covers visual direction, typography, dark/light theming, tabular metrics, restrained motion, and layout verification while respecting repository design systems.
+description: Build high-craft web UIs, dashboards, and engineering workbenches respecting repo design systems, theming, and typography.
 ---
 
 # gemini-frontend-design
@@ -14,7 +14,7 @@ Establish a cohesive, purposeful visual direction up front, sustain craft from h
 
 ## Core Design Principles
 
-1. **Respect Local Design Systems First**: If the repository defines shared UI components, tokens, or reuse gates (check via `repo-skill-router`), reuse them verbatim—never invent duplicate tables, modals, or selects.
+1. **Respect Local Design Systems First**: If the repository defines shared UI components, tokens, or reuse gates (check via `gemini-domain-router`), reuse them verbatim—never invent duplicate tables, modals, or selects.
 2. **Deliberate Palette & Dual-Theme Parity**: Commit to a crisp, domain-appropriate palette with intentional contrast and full light/dark theme parity. Avoid generic washed-out cards or decorative clutter in high-density engineering tools.
 3. **Typography & Numerical Discipline**:
    - Limit to at most 2 complementary font families.

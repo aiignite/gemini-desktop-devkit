@@ -106,7 +106,7 @@ def test_render_masks_secrets_and_computes_idempotent_diff(tmp_path: pathlib.Pat
     guide = mcp_renderer.write_manual_setup_guide(
         rendered,
         list(plan.values()),
-        {"skills": [{"name": "fast-file-ops", "zip_path": "/tmp/fast-file-ops.zip", "skill_md": "/tmp/SKILL.md"}]},
+        {"skills": [{"name": "gemini-file-ops", "zip_path": "/tmp/gemini-file-ops.zip", "skill_md": "/tmp/SKILL.md"}]},
         tmp_path / "dist",
     )
     guide_text = guide.read_text("utf-8")

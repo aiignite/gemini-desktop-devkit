@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>gemini-desktop-devkit 分层缓存与对话 KV-Cache 命中优化报告（已实施）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --paper: #FFFFFF;
+  --band: #F4F6F8;
+  --ink: #111827;
+  --ink2: #374151;
+  --mute: #4B5563;
+  --hair: #D1D5DB;
+  --accent: #0F52BA;
+  --accent-text: #0A3D8F;
+  --accent-2: #0D9488;
+  --accent-2-text: #0F5F59;
+  --warn: #B45309;
+  --pad-x: clamp(24px, 8.5vw, 112px);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "IBM Plex Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.68;
+  -webkit-font-smoothing: antialiased;
+}
+
+body { padding: 56px var(--pad-x) 84px; }
+
+main {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+header.hero {
+  grid-column: 1 / -1;
+  padding-bottom: 36px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.status-line {
+  font-family: "IBM Plex Mono", "Noto Sans SC", monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-2-text);
+  margin-bottom: 12px;
+  letter-spacing: 0.02em;
+}
+
+h1 {
+  margin: 0 0 16px;
+  font-size: clamp(30px, 4vw, 46px);
+  line-height: 1.18;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-wrap: pretty;
+  max-width: 30ch;
+}
+
+.deck {
+  margin: 0 0 28px;
+  font-size: 17.5px;
+  line-height: 1.62;
+  color: var(--ink2);
+  max-width: 70ch;
+}
+
+.hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  padding-top: 24px;
+  border-top: 1px solid var(--hair);
+}
+
+.metric-item { padding-right: 12px; }
+
+.metric-val {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: clamp(22px, 2.6vw, 32px);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.metric-val.opt { color: var(--accent-2-text); }
+.metric-val.warn { color: var(--warn); }
+
+.metric-desc {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mute);
+}
+
+section.sec-s {
+  grid-column: 1 / -1;
+  margin-top: 60px;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+.band-full {
+  grid-column: 1 / -1;
+  margin-inline: calc(-1 * var(--pad-x));
+  padding: 52px var(--pad-x);
+  background: var(--band);
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+h2 {
+  grid-column: 1 / -1;
+  margin: 0 0 20px;
+  font-size: clamp(23px, 2.4vw, 30px);
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
+}
+
+h3 {
+  margin: 0 0 10px;
+  font-size: 17.5px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+p {
+  margin: 0 0 16px;
+  color: var(--ink2);
+  max-width: 70ch;
+}
+
+.col-full { grid-column: 1 / -1; }
+.col-left-5 { grid-column: 1 / 6; }
+.col-right-7 { grid-column: 6 / -1; }
+
+code {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 13.5px;
+  background: #EEF2F6;
+  color: var(--ink);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.band-full code { background: #E2E8F0; }
+
+.split-strip {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 36px;
+  margin-top: 12px;
+}
+
+.strip-item {
+  border-top: 1px solid var(--hair);
+  padding-top: 16px;
+}
+
+.verdict-line {
+  grid-column: 1 / -1;
+  border-left: 3px solid var(--accent);
+  padding: 4px 0 4px 20px;
+  margin: 12px 0 20px;
+  font-size: 17px;
+  line-height: 1.58;
+  color: var(--ink);
+  font-weight: 500;
+  max-width: 70ch;
+}
+
+figure {
+  grid-column: 1 / -1;
+  margin: 24px 0 28px;
+  padding: 0;
+}
+
+.fig-title {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.32;
+  color: var(--ink);
+  margin: 0 0 12px;
+}
+
+figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+
+svg.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.bar-group { transition: opacity 0.15s ease; }
+svg.chart:hover .bar-group:not(:hover) { opacity: 0.55; }
+
+.table-wrap {
+  grid-column: 1 / -1;
+  overflow-x: auto;
+  margin: 12px 0 20px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+th {
+  font-family: "IBM Plex Mono", "Noto Sans SC", monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--ink);
+  padding: 10px 12px;
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  vertical-align: bottom;
+}
+
+td {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink2);
+  vertical-align: top;
+}
+
+td.num, th.num {
+  font-family: "IBM Plex Mono", monospace;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tag-ok {
+  font-family: "IBM Plex Mono", "Noto Sans SC", monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-2-text);
+  white-space: nowrap;
+}
+
+.tag-accent {
+  font-family: "IBM Plex Mono", "Noto Sans SC", monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+ul.clean-list {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  max-width: 70ch;
+  color: var(--ink2);
+}
+
+ul.clean-list li { margin-bottom: 10px; }
+
+pre.code-block {
+  grid-column: 1 / -1;
+  margin: 12px 0 20px;
+  padding: 16px 20px;
+  background: #F4F6F8;
+  border-left: 3px solid var(--accent);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-x: auto;
+}
+
+@media screen and (max-width: 900px) {
+  .hero-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .col-left-5, .col-right-7 { grid-column: 1 / -1; }
+  .split-strip { grid-template-columns: 1fr; }
+}
+
+@media print {
+  @page { size: A4; margin: 12mm 8mm; background: #fff; }
+  :root { --pad-x: 4mm; }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0 !important; padding: 0 var(--pad-x) !important; }
+  section, .sec-s { margin-top: 28px !important; }
+  table { font-size: 12px; }
+  th, td { padding: 6px 8px !important; }
+  img, svg { max-width: 100% !important; height: auto; }
+  .hero-metrics, .split-strip, tr, figure, pre { break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; }
+}
+</style>
+</head>
+<body>
+<main>
+
+<header class="hero">
+  <div class="status-line">STATUS: IMPLEMENTED · v1.0.0 · 2026-12-17 · 23/23 PYTEST PASSED · 13/13 SKILLS BUILT · 6/6 UPDATED</div>
+  <h1>L1–L4 分层缓存与对话 KV-Cache 协同：实测门禁提速 150.2× 且零技能冲突</h1>
+  <p class="deck">本报告汇总 <code>packages/gemini-desktop-devkit/</code> 的完整缓存设计与落地验收结果：基于纯 Python 3.9+ 标准库 <code>sqlite3</code> WAL 仓库外存储，打通 L1 文件级 AST、L2 静态路由图/权限基线、L3 工作树指纹与确定性快照，并同步落地 L4 对话 Prompt Prefix KV-Cache 稳定化规范。所有数据均来自 AIIgnitePLM（4,190 Python / 4,957 TS / 57 门禁脚本）真实仓冷热实测。</p>
+  <div class="hero-metrics">
+    <div class="metric-item">
+      <div class="metric-val opt">150.2×</div>
+      <div class="metric-desc"><code>verify_seams_and_gates</code> 3 文件 11 域门禁实测：<strong>7.512s → 0.050s</strong>（并跳过 16.85s <code>app.main</code> 导入）</div>
+    </div>
+    <div class="metric-item">
+      <div class="metric-val opt">18.6×</div>
+      <div class="metric-desc"><code>_ast_probes.py</code> 全仓 4,190 文件实测：<strong>25.346s → 1.360s</strong>（6,179 条发现 100% 一致）</div>
+    </div>
+    <div class="metric-item">
+      <div class="metric-val">2.8×</div>
+      <div class="metric-desc"><code>build_3hop_review_pack</code> + 门禁实测：<strong>0.471s → 0.167s</strong>（128.9 KB 审查包逐字节一致）</div>
+    </div>
+    <div class="metric-item">
+      <div class="metric-val opt">0 污染</div>
+      <div class="metric-desc">仓库内 0 缓存文件；独立 SQLite 仅 2.9 MB；<code>--stable-output</code> 与 <code>mtime=0</code> 保障 KV 前缀稳定</div>
+    </div>
+  </div>
+</header>
+
+<section class="sec-s">
+  <h2>AIIgnitePLM 真实仓库冷启动 vs 缓存命中实测</h2>
+  <p class="col-full">在独立隔离缓存目录（<code>DEVKIT_CACHE_DIR</code>）下对 AIIgnitePLM 真实业务文件（<code>backend/app/routers/project/projects.py</code>、<code>backend/app/services/project/project_service.py</code>、<code>frontend/src/pages/project/ProjectsPage.tsx</code>）与全仓 4,190 个 Python 文件进行冷热双跑实测，全部高频链路已稳妥压入 1.5s 以内。</p>
+
+  <figure>
+    <div class="fig-title">实施后实测对比：高频门禁与全仓审计全面落入 8s 同步预算线以内</div>
+    <svg class="chart" viewBox="0 0 720 360" width="100%" role="img" aria-label="AIIgnitePLM 核心脚本冷启动与缓存命中实测耗时对比图">
+      <g font-family="IBM Plex Sans, Noto Sans SC, sans-serif">
+        <rect x="235" y="8" width="14" height="12" fill="#94A3B8" />
+        <text x="255" y="19" font-size="13" fill="#374151">冷启动实测 (s)</text>
+        <rect x="385" y="8" width="14" height="12" fill="#0D9488" />
+        <text x="405" y="19" font-size="13" fill="#0F5F59" font-weight="600">缓存命中实测 (s)</text>
+        <line x1="550" y1="14" x2="573" y2="14" stroke="#B45309" stroke-width="2" stroke-dasharray="4 3" />
+        <text x="580" y="19" font-size="13" fill="#B45309">8s 同步预算线</text>
+
+        <!-- Gridlines (0 to 26s -> x=220 to x=650, scale = 16.54 px/s) -->
+        <g stroke="#E5E7EB" stroke-width="1">
+          <line x1="220" y1="42" x2="220" y2="314" stroke="#9CA3AF" />
+          <line x1="302.7" y1="42" x2="302.7" y2="314" />
+          <line x1="385.4" y1="42" x2="385.4" y2="314" />
+          <line x1="468.1" y1="42" x2="468.1" y2="314" />
+          <line x1="550.8" y1="42" x2="550.8" y2="314" />
+          <line x1="633.5" y1="42" x2="633.5" y2="314" />
+        </g>
+
+        <!-- 8s sync budget line: 220 + 8 * 16.54 = 352.3 -->
+        <line x1="352.3" y1="38" x2="352.3" y2="318" stroke="#B45309" stroke-width="1.8" stroke-dasharray="5 4" />
+        <text x="357" y="54" font-size="12.5" fill="#B45309" font-family="IBM Plex Mono, monospace">8s 预算</text>
+
+        <!-- Row 1: _ast_probes full repo (25.346s -> 1.360s) -->
+        <g class="bar-group">
+          <text x="210" y="92" text-anchor="end" font-size="13.5" fill="#111827" font-weight="500">全仓 _ast_probes (4,190)</text>
+          <rect x="220" y="72" width="419.2" height="17" fill="#94A3B8" />
+          <text x="645" y="85" font-size="13" font-family="IBM Plex Mono, monospace" fill="#374151">25.35s</text>
+          <rect x="220" y="93" width="22.5" height="17" fill="#0D9488" />
+          <text x="249" y="106" font-size="13" font-family="IBM Plex Mono, monospace" fill="#0F5F59" font-weight="600">1.36s (18.6×)</text>
+        </g>
+
+        <!-- Row 2: FastAPI route probe (16.846s -> <0.15s static AST) -->
+        <g class="bar-group">
+          <text x="210" y="156" text-anchor="end" font-size="13.5" fill="#111827" font-weight="500">FastAPI 路由冲突探测</text>
+          <rect x="220" y="136" width="278.6" height="17" fill="#94A3B8" />
+          <text x="505" y="149" font-size="13" font-family="IBM Plex Mono, monospace" fill="#374151">16.85s (原导入)</text>
+          <rect x="220" y="157" width="4" height="17" fill="#0D9488" />
+          <text x="231" y="170" font-size="13" font-family="IBM Plex Mono, monospace" fill="#0F5F59" font-weight="600">&lt;0.15s (L2 静态图)</text>
+        </g>
+
+        <!-- Row 3: verify_seams_and_gates 3 files / 11 gates (7.512s -> 0.050s) -->
+        <g class="bar-group">
+          <text x="210" y="220" text-anchor="end" font-size="13.5" fill="#111827" font-weight="500">Stage 2 11 域门禁 (3文件)</text>
+          <rect x="220" y="200" width="124.2" height="17" fill="#94A3B8" />
+          <text x="351" y="213" font-size="13" font-family="IBM Plex Mono, monospace" fill="#374151">7.51s</text>
+          <rect x="220" y="221" width="3" height="17" fill="#0D9488" />
+          <text x="230" y="234" font-size="13" font-family="IBM Plex Mono, monospace" fill="#0F5F59" font-weight="600">0.05s (150.2×)</text>
+        </g>
+
+        <!-- Row 4: build_3hop_review_pack + seam (0.471s -> 0.167s) -->
+        <g class="bar-group">
+          <text x="210" y="284" text-anchor="end" font-size="13.5" fill="#111827" font-weight="500">Stage 3 3-Hop + 门禁</text>
+          <rect x="220" y="264" width="12" height="17" fill="#94A3B8" />
+          <text x="239" y="277" font-size="13" font-family="IBM Plex Mono, monospace" fill="#374151">0.47s</text>
+          <rect x="220" y="285" width="5" height="17" fill="#0D9488" />
+          <text x="232" y="298" font-size="13" font-family="IBM Plex Mono, monospace" fill="#0F5F59" font-weight="600">0.17s (2.8× · 逐字节一致)</text>
+        </g>
+
+        <g font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#4B5563" text-anchor="middle">
+          <text x="220" y="338">0s</text>
+          <text x="302.7" y="338">5s</text>
+          <text x="385.4" y="338">10s</text>
+          <text x="468.1" y="338">15s</text>
+          <text x="550.8" y="338">20s</text>
+          <text x="633.5" y="338">25s</text>
+        </g>
+        <text x="435" y="356" text-anchor="middle" font-size="12.5" fill="#4B5563">实测执行耗时（秒，2026-12-17 AIIgnitePLM 本地 MacBook Pro）</text>
+      </g>
+    </svg>
+    <figcaption>所有数据均为实际命令行端到端计时（含 Python 进程启动开销），并通过输出一致性与 <code>snapshot_sha256</code> 逐字节校验。</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>实测脚本与场景</th>
+          <th class="num">冷启动</th>
+          <th class="num">热命中</th>
+          <th>加速比与确定性验证</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>verify_seams_and_gates.py</code>（3 真实业务文件、11 个域门禁）</td>
+          <td class="num">7.512s</td>
+          <td class="num"><strong>0.050s</strong></td>
+          <td><span class="tag-ok">150.2×</span> · 跳过 16.85s <code>app.main</code> 导入；<code>--stable-output</code> 0.049s 逐字节一致</td>
+        </tr>
+        <tr>
+          <td><code>_ast_probes.py</code>（全仓 <code>backend/app/</code> 4,190 文件，6,179 条发现）</td>
+          <td class="num">25.346s</td>
+          <td class="num"><strong>1.360s</strong></td>
+          <td><span class="tag-ok">18.6×</span> · 两次完整输出 100% 一致</td>
+        </tr>
+        <tr>
+          <td><code>build_3hop_review_pack.py --seam-script</code>（<code>HEAD~1..HEAD</code>，128.9 KB）</td>
+          <td class="num">0.471s</td>
+          <td class="num"><strong>0.167s</strong></td>
+          <td><span class="tag-ok">2.8×</span> · 透传 <code>--stable-output</code>，审查包逐字节一致</td>
+        </tr>
+        <tr>
+          <td><code>pack_repo_snapshot.py --auto-3hop</code>（250 文件，0.86 MB）</td>
+          <td class="num">0.715s</td>
+          <td class="num"><strong>0.577s</strong></td>
+          <td><code>cache_hit: true</code> · 跨 1.1s 打包 <code>snapshot_sha256</code> 与 <code>.tar.gz</code> 字节流 100% 一致</td>
+        </tr>
+        <tr>
+          <td><code>design_preflight.py</code>（3 真实业务文件）</td>
+          <td class="num">0.513s</td>
+          <td class="num"><strong>0.505s</strong></td>
+          <td>L2 权限映射与边界基线命中；两次输出 100% 一致</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sec-s band-full">
+  <h2>L4 对话 Prompt Prefix KV-Cache 协同：为什么能直接省 Token 成本</h2>
+  <p class="col-full">本地脚本缓存（L1–L3）本身不直接改写大模型计费，但它通过<strong>保活分钟级 Prompt Cache TTL</strong> 防止长耗时阻塞导致整段上下文缓存过期；而同步落地的 L4 协议优化则直接清除了对话中的 5 个“KV-Cache 杀手”，使主会话与并发 Subagent 稳定获得 75%–90% 的前缀缓存折减。</p>
+
+  <div class="split-strip">
+    <div class="strip-item">
+      <h3>1. 消除动态耗时与乱序抖动（<code>--stable-output</code>）</h3>
+      <p>原 <code>verify_seams_and_gates.py</code> 在输出首行打印 <code>in 7.46s</code>、且 <code>pre_existing_counts</code> 依赖 8 线程 <code>as_completed</code> 完成顺序。现已强制 <code>dict(sorted(...))</code> 排序，并由 <code>build_3hop_review_pack.py</code> 默认透传 <code>--stable-output</code> 剥离易变耗时与 <code>[cached]</code> 标签，保证同工作树审查包逐字节稳定。</p>
+    </div>
+    <div class="strip-item">
+      <h3>2. 统一多子代理共享前缀（Swarm + Audit）</h3>
+      <p>修复 <code>gemini-swarm/references/worker-prompt-template.md</code> 中 Template 2（<code>@redteam-tests</code>）把易变字段放在最前的隐患，使其与 Template 1/3 一致将 <code>[SHARED PREFIX]</code> 置顶；同时在 <code>gemini-ponytail-audit/references/redteam-6classes-and-format.md</code> 补齐并发 Track 共享前缀模板。</p>
+    </div>
+    <div class="strip-item">
+      <h3>3. Turn-1 冻结技能与工具集（零中途前缀失效）</h3>
+      <p>在 <code>gemini-workflow/SKILL.md</code> 与 <code>gemini-file-ops/SKILL.md</code> 明确：单卷任务在 Turn 1 一次性批量加载所需技能与工具，避免任务进行到第 8 轮才追加 <code>lookup_skills</code> 或 <code>retriever:expand_tools</code>，导致系统指令与工具声明前缀失效、整段历史全价重算。</p>
+    </div>
+    <div class="strip-item">
+      <h3>4. <code>task.md</code> 局部翻勾与确定性快照</h3>
+      <p>规定 <code>task.md</code> 首次建表用 <code>write_to_file</code>，后续状态翻勾统一用 <code>replace_file_content</code> 仅传 1–3 行 diff 并 piggyback 到实质工具回合；同步固定 <code>pack_repo_snapshot.py</code> 的 <code>mtime=0</code> 与 <code>uid/gid=0</code>，避免无意义重打包与多轮轮询。</p>
+    </div>
+  </div>
+  <div class="verdict-line">核心协同关系：L1–L3 将本地等待从 7.5–25.3s 压至 0.05–1.36s（消除后台轮询回合、保活 LLM Prompt Cache TTL），L4 保证上下文前缀逐字节稳定——二者叠加才是最低成本与最高吞吐的完整闭环。</div>
+</section>
+
+<section class="sec-s">
+  <h2>架构、无冲突红线与精确失效契约</h2>
+  <div class="col-left-5">
+    <ul class="clean-list">
+      <li><strong>仓库外物理隔离</strong>：落盘路径固定为 <code>$DEVKIT_CACHE_DIR</code> → <code>$GEMINI_WORKSPACE_DIR/.devkit_cache/&lt;repo_sha1&gt;/cache.sqlite3</code> → <code>/tmp/gemini-devkit-cache/&lt;repo_sha1&gt;/cache.sqlite3</code>，0 仓库污染、0 弹窗。</li>
+      <li><strong>绝不缓存 LLM 结论</strong>：仅缓存确定性机械派生数据（AST、拓扑、门禁、快照），完整保留 <code>Author != Reviewer</code> 隔离与 <code>--no-cache</code> / <code>DEVKIT_DISABLE_CACHE=1</code> 逃生舱。</li>
+      <li><strong>Fail-Open 计算 / Fail-Closed 门禁</strong>：纯 Python 3.9+ 标准库 <code>sqlite3</code> WAL + <code>busy_timeout=2000</code> + 50 MB LRU；缓存异常静默回退无缓存直算，高敏文件（<code>alembic/versions/</code>、<code>main.py</code>、<code>api_permission_map.py</code>）与 <code>--all-gates</code> 强制穿透 L3。</li>
+    </ul>
+  </div>
+  <div class="col-right-7">
+    <pre class="code-block"># skills/gemini-file-ops/scripts/_cache_store.py 核心失效契约
+# L1 文件级双校验：stat(mtime_ns, size) 毫秒命中 -> 变化时 sha256 兜底
+l1_key = (namespace, rel_path, script_sha256[:12])
+
+# L2 仓库拓扑/静态路由图：绑定源集合聚合 sha256
+# 默认快速模式用 AST 静态路由冲突图替代 16.85s app.main 导入
+
+# L3 精确工作树指纹（单字节改动或规则脚本升级即刻失效）
+W = sha256(git_HEAD + git_index_stat + base_ref
+           + sorted(touched_rel:sha256)
+           + sorted(gate_script:sha256))</pre>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>已更新技能（均已同步安装）</th>
+          <th>接入层级</th>
+          <th>落地文件与核心改动</th>
+          <th>状态</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>gemini-file-ops</code></td>
+          <td><span class="tag-accent">L1+L2+L3+L4</span></td>
+          <td>新增 <code>_cache_store.py</code>；改造 <code>_ast_probes.py</code>、<code>verify_seams_and_gates.py</code> 与 <code>SKILL.md</code></td>
+          <td><span class="tag-ok">已更新</span></td>
+        </tr>
+        <tr>
+          <td><code>gemini-design</code></td>
+          <td><span class="tag-accent">L2</span></td>
+          <td><code>design_preflight.py</code> 接入共享 L2 权限映射与边界基线缓存</td>
+          <td><span class="tag-ok">已更新</span></td>
+        </tr>
+        <tr>
+          <td><code>gemini-ponytail-review</code></td>
+          <td><span class="tag-accent">L2+L3+L4</span></td>
+          <td><code>build_3hop_review_pack.py</code> 复用 L2 基线与 L3 门禁，默认透传 <code>--stable-output</code></td>
+          <td><span class="tag-ok">已更新</span></td>
+        </tr>
+        <tr>
+          <td><code>gemini-ponytail-audit</code></td>
+          <td><span class="tag-accent">L1+L4</span></td>
+          <td><code>references/redteam-6classes-and-format.md</code> 补齐并发 Track 共享前缀模板</td>
+          <td><span class="tag-ok">已更新</span></td>
+        </tr>
+        <tr>
+          <td><code>gemini-workflow</code></td>
+          <td><span class="tag-accent">L3+L4</span></td>
+          <td><code>pack_repo_snapshot.py</code> 固定 <code>mtime=0</code> 与同指纹复用；<code>SKILL.md</code> 补充 Turn-1 冻结</td>
+          <td><span class="tag-ok">已更新</span></td>
+        </tr>
+        <tr>
+          <td><code>gemini-swarm</code></td>
+          <td><span class="tag-accent">L4</span></td>
+          <td><code>references/worker-prompt-template.md</code> 修复 Template 2 共享前缀置顶顺序</td>
+          <td><span class="tag-ok">已更新</span></td>
+        </tr>
+        <tr>
+          <td>其余 7 项技能</td>
+          <td><span class="tag-accent">零侵入</span></td>
+          <td>无改动，全部通过 <code>gemini_devkit_setup.py build</code> 13/13 打包校验</td>
+          <td><span class="tag-ok">完全兼容</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+</body>
+</html>
