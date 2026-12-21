@@ -23,8 +23,9 @@ Chain `gemini-*` skills in a repeatable, quota-efficient pipeline with live chec
 
 ## Mandatory Stage Exit Gates
 
-1. **Per-Volume Serial Loop & Cache Hygiene**:
-   - Execute **one volume at a time** (`00` foundation must hit `Must fix == 0` before `01` starts). Batch-load only confirmed required skills in Turn 1; open a fresh chat after flipping a volume to `implemented`.
+1. **Per-Volume Serial Loop, Phase Handoff & Cache Hygiene**:
+   - Execute **one volume at a time** (`00` foundation must hit `Must fix == 0` before `01` starts). Batch-load only confirmed required skills in Turn 1.
+   - **Anti-Compaction Phase Handoff**: After flipping a volume to `implemented` or closing a multi-turn audit/fix milestone, emit a concise `<= 5`-line handoff summary (verified files, gate status, next volume/task) and recommend opening a fresh chat to prevent long-session compaction token bloat.
 2. **Stage 1 & 1.5 (Preflight Blueprint + Local Spec Review)**:
    - Load `gemini-design` + `gemini-ponytail`; run local `design_preflight.py` + `freeze_signatures.py` before drafting.
    - Run `build_3hop_review_pack.py --spec <docs/design/...>` locally; Stage 2 cannot start until spec `Must fix == 0`.

@@ -26,11 +26,11 @@ Single source of truth (SSOT) for **production coding integrity** and **anti-tau
    - **Stateless Multi-Worker & ORM Precision**: Store cross-request state in PostgreSQL/Redis with TTL (zero module-level mutable `dict`s in `services/`), modify only ORM columns backed by the active Alembic migration, use `SELECT ... FOR UPDATE` on callbacks/`repair_attempts <= 2`, keep soft-delete filters, timezone-aware timestamps, domain exceptions, and `<= 1,000` lines/file.
 
 3. **Verify with 5 Anti-Tautological TDD Rules**:
-   - **Full-App Router Graph**: Hit endpoints through `app.main:app` (never an isolated sub-router).
+   - **Full-App Router Graph & Middleware Penetration**: Hit endpoints through `app.main:app` (never an isolated sub-router). Every core write workflow (`create -> update -> complete`) MUST exercise at least one real HTTP write endpoint (`POST`/`PATCH`/`PUT`/`DELETE`) through `app.main:app` (including `APIPermissionMiddleware`), never bypassing all write endpoints with ORM `db_session.add()`.
    - **Real DB & Document Sinks**: Keep archival/import enabled and `SELECT` target DB rows asserting non-null FKs and row counts `> 0`.
    - **No Mock Hallucinations & Adversarial Negative Cases**: Never use `SimpleNamespace` to fake `User` or core ORM models (instantiate real ORM models or `MagicMock(spec=User)` so missing attributes fail immediately). Every security/routing guard MUST have at least one adversarial negative test covering empty config, omitted parameter, cross-entity misuse, and unique-constraint conflict.
    - **Frozen External Spec Fixtures**: Test parsers/solvers against hand-verified third-party fixtures (including edge cases like symmetric half-planes, negated `!C` booleans, function pointers)—never `parse(serialize(x))` self-checks.
-   - **Real Subprocess & Exit Gates**: Run `dev_turbo.py verify` (or repo-native test/lint) + `verify_seams_and_gates.py` + domain regression suites until exit `0`.
+   - **Real Subprocess & Exit Gates**: Run `dev_turbo.py verify` (or repo-native `pytest` + `./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile /tmp/plm-tsc.tsbuildinfo`) + `verify_seams_and_gates.py` + domain regression suites until exit `0`.
 
 ## Gotchas
 

@@ -13,9 +13,10 @@ Trigger on `/plan`, feature/architecture design, module gap audits, performance 
 ## Core Invariants
 
 - **Single-Volume Scope Cap (`<= 20` Source Files)**: Never design cross-volume big-bang waves. Complete and audit foundation volume `00` (`Must fix == 0`) before domain volumes `01..N`, and split `> 15`-file single volumes into Wave A (DB/SDK/Core) + Wave B (Routes/UI/Hooks).
-- **Zero Guessed Facts**: Line counts (`<= 1,000L`), `api_permission_map.py` rules (`ENFORCE_RULES` + `SENSITIVE_READ_RULES`), imported Services, upstream callers, and affected test files MUST come from `design_preflight.py` and disk reads.
+- **Zero Guessed Facts**: Line counts (`<= 1,000L` and `scripts/monolith_line_baseline.json` `file_growth` caps), `api_permission_map.py` rules (`ENFORCE_RULES` + `SENSITIVE_READ_RULES`), imported Services, upstream callers, and affected test files MUST come from `design_preflight.py` and disk reads.
 - **In-Place Iteration**: Append post-audit remediations directly to existing `docs/design/*.md` files (never `*-v2.md`).
 - **Authoritative Spine & Zero Orphans**: Extend active routers/hubs/compliance gates instead of creating shadowed paths, and name the exact parent `frontend/src/pages/*.tsx` mount for every UI component.
+- **Cross-Stack Parity Checklist**: Whenever a feature shares constants across backend and frontend (prefixes, enums, `extAttrMap` keys, tab/section IDs, status codes), list the exact SSOT table in the blueprint and verify both sides match 1:1 before Stage 2 exit.
 
 ## Steps
 

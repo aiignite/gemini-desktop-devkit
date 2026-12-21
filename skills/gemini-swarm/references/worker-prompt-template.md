@@ -55,3 +55,32 @@ Output Cap: Return ONLY structured findings (`file:line` + 4-part summary) stric
 [SUBAGENT-SPECIFIC TRACK]
 Track / Scope: <Track A Backend/Security | Track B Frontend/Tests | Domain X>
 ```
+
+## 4. Multi-Agent Cloud Worker Template (Dynamic `N`-Worker Patch Producer)
+
+Use when the user explicitly requests `多代理` / `多智能体` / `multi-agent` / `--multi-agent`. Spawn `N` concurrent workers (`N >= 2`, sized to actual task domains/layers — never hardcoded to 2) with strictly disjoint `Owned Files`.
+
+```text
+[SHARED PREFIX — KEEP BYTE-IDENTICAL ACROSS ALL N CONCURRENT WORKERS IN THIS WAVE]
+Shared Snapshot URI: <contrib://...>
+Role Topology: You are one of N parallel Cloud Worker Agents orchestrated by the Local Lead. You do NOT have direct access to the user's Mac; produce a clean, apply-ready patch from your Cloud VM copy of the snapshot.
+Hard Invariants:
+- Edit ONLY files listed under your `Owned Files` (zero cross-shard edits).
+- Call locked Wave 0.5 signatures verbatim; keep every file <= 1,000 lines (or within `monolith_line_baseline.json` cap); zero `: any`, zero `transition-all`, zero `create_mock_*`, zero `except Exception: pass`.
+- Step 1: Call `materialize_contrib(contrib_uri="<contrib://...>", target_path="/working_dir/<your_conv_id>/snap.tar.gz")` and extract into `/working_dir/<your_conv_id>/repo/` (initialize a baseline commit via `git init && git add -A && git commit -m base` so `git diff` is exact).
+- Step 2: Implement your assigned shard cleanly and run static syntax checks (`python3 -m py_compile` / JSON validation) inside Cloud VM.
+- Step 3: Stage new files with `git add -N`, export `git diff > /working_dir/<your_conv_id>/worker_<id>.patch`, and call `stage_for_device(source_path="/working_dir/<your_conv_id>/worker_<id>.patch")` to obtain a `contrib://` patch URI.
+- Output Cap: Return ONLY (1) staged `contrib://` patch URI, (2) exact list of modified/added files with line counts, and (3) any cross-shard seam notes strictly `<= 4 KB`. Never paste full file contents or raw diffs in your reply.
+
+Locked Wave 0.5 Signatures & Shared Constants (<= 10 KB):
+<paste relevant sections of _wave05_signatures.md & cross-stack parity table>
+
+[WORKER-SPECIFIC ASSIGNMENT]
+Worker ID & Role: Worker <k>/<N> — <e.g., Backend Domain Worker | Frontend UI Worker | Migration Worker | Integration Test Worker>
+Owned Files (edit ONLY these files):
+- <exact_file_1>
+- <exact_file_2>
+
+Task:
+<concise implementation clauses for this shard>
+```

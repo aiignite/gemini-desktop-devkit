@@ -354,6 +354,7 @@ def run_delta_repo_gates_and_routes(
     all_gates: bool = False,
     real_app_probe: bool = False,
     cache: Any | None = None,
+    gate_timeout: int = 8,
 ) -> tuple[list[str], dict[str, int], dict[str, str]]:
     """Run domain-routed `scripts/check_*.py` AND conditional route probe in parallel (with L3 per-gate cache)."""
     import hashlib
@@ -399,10 +400,10 @@ def run_delta_repo_gates_and_routes(
         if not sp.is_file():
             return script_name, 0, "", gkey
         try:
-            r = subprocess.run([py, str(sp), *extra_args], cwd=repo, capture_output=True, text=True, check=False, timeout=15)
+            r = subprocess.run([py, str(sp), *extra_args], cwd=repo, capture_output=True, text=True, check=False, timeout=gate_timeout)
             return script_name, r.returncode, (r.stdout or "") + "\n" + (r.stderr or ""), gkey
         except subprocess.TimeoutExpired:
-            return script_name, 124, f"TIMEOUT (>15s): {script_name}", gkey
+            return script_name, 124, f"TIMEOUT (>{gate_timeout}s): {script_name}", gkey
 
     all_gate_outputs: list[tuple[str, int, str]] = list(cached_results)
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
@@ -665,6 +666,7 @@ def main() -> int:
     ap.add_argument("--base", default="", help="Optional git diff range (e.g. HEAD~1..HEAD)")
     ap.add_argument("--files", nargs="*", default=[], help="Optional explicit relative file list")
     ap.add_argument("--all-gates", action="store_true", help="Run full-repo check_*.py radar instead of domain-routed fast mode")
+    ap.add_argument("--gate-timeout", type=int, default=8, help="Per-script timeout in seconds for repo check_*.py gates (default: 8)")
     ap.add_argument("--real-app-probe", action="store_true", help="Force real `from app.main import app` import probe")
     ap.add_argument("--no-cache", action="store_true", help="Disable L1/L2/L3 out-of-repo cache")
     ap.add_argument("--stable-output", action="store_true", help="Omit volatile elapsed_sec from stdout header for KV-cache stability")
@@ -718,6 +720,7 @@ def main() -> int:
                 all_gates=ns.all_gates,
                 real_app_probe=ns.real_app_probe,
                 cache=cache,
+                gate_timeout=ns.gate_timeout,
             )
             ast_sec_issues = scan_python_ast_and_security(
                 repo,

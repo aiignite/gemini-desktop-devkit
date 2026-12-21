@@ -23,7 +23,7 @@ Audit a target module, subsystem, or entire repository like the senior developer
 3. **Enforce Four-Point Penetration Gate (Before Marking Any Module "Complete")**:
    1. *Production Entry Wired*: Routes, middleware hooks, schedulers, and workers are registered and active under production defaults (not `observe`-only, `False`-by-default, or broken on standalone worker startup).
    2. *Function Body Real*: Read actual implementation bodies (not filenames/imports) to rule out ignored-`db` constant-dict stubs, single-arg `require_permission("a:b")`, and `Query(default=True)` gate params.
-   3. *Consumer & UI Reachable*: Non-test runtime callers, active event subscribers (`0` dead publishes), and reachable UI pages.
+   3. *Consumer & UI Reachable*: Non-test runtime callers, active event subscribers (`0` dead publishes), and reachable UI pages. **Cross-Page Deep-Link 3-Hop Check**: For every newly added `navigate('/...?tab=...&section=...')` button or link, trace all 3 hops on the target page: (1) URL param -> lifecycle/profile resolver, (2) section/tab helper & merge logic, and (3) sidebar `moduleConfig.groups` / visibility filter across both legacy persisted configs and newly introduced prefixes/asset types.
    4. *Anti-Fake-Green Spot-Check*: Inspect at least 1 test/eval harness per domain to verify real DB/business assertions rather than regex self-checks or mock tautologies.
 
 4. **Verify Findings on Disk & Emit Report**:

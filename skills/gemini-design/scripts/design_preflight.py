@@ -118,6 +118,26 @@ def _load_boundary_baseline(repo: pathlib.Path, cache=None, sha_fn=None) -> set[
     return hits
 
 
+def _load_file_growth_baseline(repo: pathlib.Path, cache=None, sha_fn=None) -> dict[str, int]:
+    gp = repo / "scripts/monolith_line_baseline.json"
+    if not gp.is_file():
+        return {}
+    ckey = f"file_growth:{sha_fn(gp)[:16]}" if (cache is not None and sha_fn is not None) else ""
+    if cache is not None and ckey:
+        cached = cache.get_kv("l2_file_growth_baseline", ckey)
+        if isinstance(cached, dict):
+            return {str(k): int(v) for k, v in cached.items()}
+    try:
+        raw = json.loads(gp.read_text("utf-8", errors="replace"))
+    except Exception:
+        return {}
+    files = raw.get("files") if isinstance(raw, dict) else {}
+    out = {str(k): int(v) for k, v in (files or {}).items()}
+    if cache is not None and ckey:
+        cache.set_kv("l2_file_growth_baseline", ckey, out)
+    return out
+
+
 def _git_grep_refs(repo: pathlib.Path, rel: str) -> tuple[list[str], list[str]]:
     """Return (non_test_callers[:8], test_files[:8]) referencing this file's stem/module."""
     p = pathlib.Path(rel)
@@ -229,6 +249,7 @@ def main() -> int:
     try:
         perm_map = _parse_api_permission_map(repo, cache=cache, sha_fn=sha_fn)
         boundary_set = _load_boundary_baseline(repo, cache=cache, sha_fn=sha_fn)
+        growth_map = _load_file_growth_baseline(repo, cache=cache, sha_fn=sha_fn)
     finally:
         if cache is not None:
             cache.close()
@@ -255,7 +276,16 @@ def main() -> int:
             continue
 
         line_cnt = len(fp.read_text("utf-8", errors="replace").splitlines())
-        if line_cnt > 1000:
+        cap = growth_map.get(rel)
+        if cap is not None:
+            left = cap - line_cnt
+            if left <= 0:
+                budget = f"FILE_GROWTH CAP {cap}L ({left}L left — extract helper)"
+            elif left <= 50:
+                budget = f"NEAR GROWTH CAP {cap}L ({left}L left)"
+            else:
+                budget = f"GROWTH CAP {cap}L ({left}L left)"
+        elif line_cnt > 1000:
             budget = f"OVER 1000L (+{line_cnt - 1000}L)"
         elif line_cnt >= 850:
             budget = "NEAR 1000L"
