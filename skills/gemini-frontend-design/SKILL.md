@@ -1,27 +1,20 @@
 ---
 name: gemini-frontend-design
-description: Build high-craft web UIs, dashboards, and engineering workbenches respecting repo design systems, theming, and typography.
+description: >-
+  Visual direction, typography, and motion craft for greenfield web UIs, bespoke dashboards, visual canvases/editors, and custom engineering workbenches. Skip ONLY on standard CRUD list/form tabs inside repos that already enforce a local UI design system (e.g. plm-ui-design-system / check-code-reuse.mjs).
 ---
-
 # gemini-frontend-design
 
-Establish a cohesive, purposeful visual direction up front, sustain craft from header to footer, and verify rendered layout integrity before shipping.
+Establish cohesive visual hierarchy, dual-theme parity, and crisp numerical typography for bespoke web UIs and engineering workbenches.
 
-## When to Use
+## Trigger Boundary
 
-- Creating new web pages, dashboards, portals, interactive workbenches, or landing pages
-- Upgrading the visual polish, information hierarchy, or interaction quality of existing UI screens
+- **Load**: Greenfield web UIs, bespoke dashboards, visual canvases/flow editors, and custom multi-pane engineering workbenches—even inside repos with a local design system (pair repo design tokens with workbench craft).
+- **Skip**: Standard CRUD list/form tabs inside repos that already enforce a local UI design system (`plm-ui-design-system` / `check-code-reuse.mjs`).
 
-## Core Design Principles
+## Core Principles
 
-1. **Respect Local Design Systems First**: If the repository defines shared UI components, tokens, or reuse gates (check via `gemini-domain-router`), reuse them verbatim—never invent duplicate tables, modals, or selects.
-2. **Deliberate Palette & Dual-Theme Parity**: Commit to a crisp, domain-appropriate palette with intentional contrast and full light/dark theme parity. Avoid generic washed-out cards or decorative clutter in high-density engineering tools.
-3. **Typography & Numerical Discipline**:
-   - Limit to at most 2 complementary font families.
-   - Apply `tabular-nums` (`font-variant-numeric: tabular-nums`) to all KPIs, counters, timestamps, prices, percentages, and numerical table columns.
-   - Keep prose line length comfortable (`<= 65ch`) with clear heading-to-body contrast.
-4. **Restrained, Performant Motion**:
-   - Keep UI transitions brisk (`140ms–240ms`, `cubic-bezier(0.22, 1, 0.36, 1)`).
-   - Animate only compositor-friendly properties (`transform`, `opacity`). Never use `transition: all`.
-5. **Pre-Delivery Layout Audit**:
-   - Verify single-line navigation without awkward wrapping, zero unintended horizontal overflow, no clipped labels, accessible focus states, and clean empty/loading/error states.
+1. **Local Design System First**: Always reuse existing repo shared components, tokens, and layout modes (`DataTable`, `Modal`, `StatusBadge`, `ProjectSectionHeader`) verbatim before inventing custom chrome.
+2. **Dual-Theme Contrast & Density**: Maintain deliberate light/dark parity and clean visual hierarchy without washed-out decorative clutter in high-density engineering tools.
+3. **Typography & Tabular Numerals**: Use at most 2 font families, apply `tabular-nums` to all KPIs, counters, timestamps, and numeric columns, and cap body prose at `<= 65ch`.
+4. **Compositor-Only Motion & Layout Check**: Keep transitions `140ms–240ms` on `transform`/`opacity` only (**never** `transition-all`), and verify zero horizontal overflow, clean empty/loading states, and single-line navigation before shipping.

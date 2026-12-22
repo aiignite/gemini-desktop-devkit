@@ -47,8 +47,8 @@ Target Test File: <test_file>
 
 ```text
 [SHARED PREFIX — KEEP BYTE-IDENTICAL ACROSS CONCURRENT SUBAGENTS]
-Shared Snapshot URI: <contrib://...>
-Step 1: Call `materialize_contrib(contrib_uri="<contrib://...>", target_path="/working_dir/<your_conv_id>/snap.tar.gz")` and extract via `tar -xzf` in your own `/working_dir/` (never assume parent `/working_dir/` is readable).
+Shared Extracted Snapshot Dir (world-readable, prepared by parent via `materialize_contrib` + `chmod -R a+rX`): `/working_dir/<parent_conv_id>/repo_snapshot/`
+Step 1: Read directly from `/working_dir/<parent_conv_id>/repo_snapshot/` (fallback: if a `contrib://` URI is passed and `materialize_contrib` is available, extract it into `/working_dir/<your_conv_id>/`).
 Step 2: Run read-only analysis scripts (`_ast_probes.py`, Python grep/AST) inside your Cloud VM within `<= 15` steps. Never paste raw files or long logs into your final reply.
 Output Cap: Return ONLY structured findings (`file:line` + 4-part summary) strictly `<= 4 KB` (`<= 1,500` words). Parent reads your reply via `conversations:read(only_user_visible_turns=true)`.
 
@@ -67,7 +67,7 @@ Role Topology: You are one of N parallel Cloud Worker Agents orchestrated by the
 Hard Invariants:
 - Edit ONLY files listed under your `Owned Files` (zero cross-shard edits).
 - Call locked Wave 0.5 signatures verbatim; keep every file <= 1,000 lines (or within `monolith_line_baseline.json` cap); zero `: any`, zero `transition-all`, zero `create_mock_*`, zero `except Exception: pass`.
-- Step 1: Call `materialize_contrib(contrib_uri="<contrib://...>", target_path="/working_dir/<your_conv_id>/snap.tar.gz")` and extract into `/working_dir/<your_conv_id>/repo/` (initialize a baseline commit via `git init && git add -A && git commit -m base` so `git diff` is exact).
+- Step 1: Copy the parent's pre-extracted read-only snapshot `/working_dir/<parent_conv_id>/repo_snapshot/` into `/working_dir/<your_conv_id>/repo/` (`cp -a`), then initialize a baseline commit (`git init && git add -A && git commit -m base`) so `git diff` is exact.
 - Step 2: Implement your assigned shard cleanly and run static syntax checks (`python3 -m py_compile` / JSON validation) inside Cloud VM.
 - Step 3: Stage new files with `git add -N`, export `git diff > /working_dir/<your_conv_id>/worker_<id>.patch`, and call `stage_for_device(source_path="/working_dir/<your_conv_id>/worker_<id>.patch")` to obtain a `contrib://` patch URI.
 - Output Cap: Return ONLY (1) staged `contrib://` patch URI, (2) exact list of modified/added files with line counts, and (3) any cross-shard seam notes strictly `<= 4 KB`. Never paste full file contents or raw diffs in your reply.

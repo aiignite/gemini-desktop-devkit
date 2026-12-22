@@ -477,11 +477,21 @@ def scan_shell_lines_and_frontend(repo: pathlib.Path, touched: list[str], added:
         if rel.endswith((".py", ".ts", ".tsx")) and lc > 1000 and rel in added:
             issues.append(f"[FILE_OVER_1000L] {rel} ({lc} lines > 1000 cap)")
 
+        if rel.endswith((".test.ts", ".test.tsx")) or ("/__tests__/" in rel and rel.endswith((".ts", ".tsx"))):
+            for m in re.finditer(r"vi\.mock\(\s*['\"]([^'\"]*contexts/AppContext)['\"]\s*,\s*([\s\S]{1,420}?)\)\s*;", txt):
+                factory_body = m.group(2)
+                if not any(tok in factory_body for tok in ("importOriginal", "importActual", "AppContextInstance")):
+                    issues.append(
+                        f"[VITEST_APPCONTEXT_MISSING_IMPORT_ORIGINAL] {rel} mocks `{m.group(1)}` without `importOriginal`/`AppContextInstance`, breaking shared `DataTable` (`useContext(AppContextInstance)`)"
+                    )
+
         if rel.endswith((".ts", ".tsx")) and "/__tests__/" not in rel and not rel.endswith((".test.ts", ".test.tsx")):
             if re.search(r"(:\s*any\b|\bas\s+any\b)", txt):
                 issues.append(f"[TS_ANY_FORBIDDEN] {rel} contains `: any` or `as any`")
             if "transition-all" in txt:
                 issues.append(f"[CSS_TRANSITION_ALL] {rel} contains `transition-all`")
+            if re.search(r"\bwindow\.(?:prompt|confirm|alert)\s*\(", txt):
+                issues.append(f"[FE_BROWSER_DIALOG_FORBIDDEN] {rel} uses blocking `window.prompt/confirm/alert`; replace with controlled Modal")
             for m in re.finditer(r"interface\s+([A-Za-z0-9_]+)\s*\{([^}]+)\}", txt, re.S):
                 iname, ibody = m.group(1), m.group(2)
                 if iname.endswith(("Params", "Query", "QueryParams")):

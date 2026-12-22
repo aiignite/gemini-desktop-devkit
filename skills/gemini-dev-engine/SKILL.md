@@ -1,37 +1,22 @@
 ---
 name: gemini-dev-engine
-description: High-integrity implementation & anti-tautological TDD engine for Gemini App: exact signatures, stateless workers, full-app DB tests.
-allowed-tools: client default_api conversations
+description: >-
+  Phase 2 high-integrity batch implementation & anti-tautological TDD. Load ONLY when: (a) implementing an approved docs/design/*.md spec, (b) executing a direct <=2-file fix, or (c) prompt explicitly says "规划并实施"/"设计并实施"/"plan and implement". Do NOT load during Phase-1-only planning.
 ---
 # gemini-dev-engine
 
-Single source of truth (SSOT) for **production coding integrity** and **anti-tautological TDD** (`1-20` files directly, or per-worker inside `gemini-swarm`). Pair with `gemini-file-ops` for zero-popup tool routing and `verify_seams_and_gates.py` verification.
+Single source of truth (SSOT) for **production coding integrity** and **anti-tautological TDD** (`1–20` files directly, or per-worker inside `gemini-swarm`). Pair with `gemini-file-ops` for batch writes and 1-command verification.
 
-## When to Use
+## Steps (Target `<= 5` Tool Turns in Phase 2)
 
-- Implementing, fixing, or refactoring backend, agent, or frontend code from a user request or `docs/design/` spec.
-- Writing unit, integration, or golden evaluation tests for new or modified features.
-
-## Steps
-
-1. **Track Progress & Lock Signatures Upfront**:
-   - Maintain live hierarchical checkboxes (`- [ ]` / `- [/]` / `- [x]`) in `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (`IsArtifact: true`), checking items off immediately as each step completes.
-   - Read exact signatures and fields of every existing callee (`ModuleAPI`, `*ImportService`, SDK, ORM model such as `User`, shared-prefix router) before writing callers. When touching file uploads, archive extraction, shell/C codegen, subprocesses, or desktop agents, load `references/trust-boundary-and-host-io.md` via `get_skill_resources`.
-
-2. **Implement Without Defensive Fakery, Fail-Open Bypasses, or Seam Drift**:
-   - **Exact Calls**: Never use `inspect.signature` to guess internal kwargs, and never wrap persistence/archival/import calls in `except (Exception, TypeError): pass / None`.
-   - **Fail-Closed Security & No Early-Return Guard Bypass**: Every allowlist, routing override, or lookup fallback (`form_fields`, `button_key`, `definition_key`, approval matrix unresolved fallback) MUST **fail closed** when config is empty or a client parameter is omitted (never silently fall through or allow arbitrary keys/targets). Never `return` early from a branch (e.g., `mode == "matrix"`) ahead of shared tail guards (SoD pre-filtering, incident logging, write-freeze bypass, or sibling-task cleanup).
-   - **Canonical Writes & Concurrency Conflicts**: Normalize aliases (`resolve_entity_type`, canonical codes) BEFORE persisting to DB so unique indexes cannot be bypassed by raw aliases; catch DB `IntegrityError` on unique constraints and raise `ConflictException` (409) instead of 500.
-   - **Single Spine & Real Mounts**: Extend existing route schemas on shared prefixes (zero duplicate shadowed paths), wire checks into the active hub and master compliance gate, delegate duplicate agent code to shared SDK re-exports, and mount every new UI component (`camelCase` props, zero `: any`, zero `transition-all`) into its parent `frontend/src/pages/*.tsx` view.
-   - **Stateless Multi-Worker & ORM Precision**: Store cross-request state in PostgreSQL/Redis with TTL (zero module-level mutable `dict`s in `services/`), modify only ORM columns backed by the active Alembic migration, use `SELECT ... FOR UPDATE` on callbacks/`repair_attempts <= 2`, keep soft-delete filters, timezone-aware timestamps, domain exceptions, and `<= 1,000` lines/file.
-
-3. **Verify with 5 Anti-Tautological TDD Rules**:
-   - **Full-App Router Graph & Middleware Penetration**: Hit endpoints through `app.main:app` (never an isolated sub-router). Every core write workflow (`create -> update -> complete`) MUST exercise at least one real HTTP write endpoint (`POST`/`PATCH`/`PUT`/`DELETE`) through `app.main:app` (including `APIPermissionMiddleware`), never bypassing all write endpoints with ORM `db_session.add()`.
-   - **Real DB & Document Sinks**: Keep archival/import enabled and `SELECT` target DB rows asserting non-null FKs and row counts `> 0`.
-   - **No Mock Hallucinations & Adversarial Negative Cases**: Never use `SimpleNamespace` to fake `User` or core ORM models (instantiate real ORM models or `MagicMock(spec=User)` so missing attributes fail immediately). Every security/routing guard MUST have at least one adversarial negative test covering empty config, omitted parameter, cross-entity misuse, and unique-constraint conflict.
-   - **Frozen External Spec Fixtures**: Test parsers/solvers against hand-verified third-party fixtures (including edge cases like symmetric half-planes, negated `!C` booleans, function pointers)—never `parse(serialize(x))` self-checks.
-   - **Real Subprocess & Exit Gates**: Run `dev_turbo.py verify` (or repo-native `pytest` + `./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile /tmp/plm-tsc.tsbuildinfo`) + `verify_seams_and_gates.py` + domain regression suites until exit `0`.
-
-## Gotchas
-
-- Never place `create_mock_*` fallbacks, synthetic physics formulas, or request-body binary/disk-path overrides (`qacli_bin`, `target_disk_path`, `simulate_converged_on_attempt`) inside production code.
+1. **Lock Signatures & Batch-Write Files**:
+   - Verify exact callee signatures (`ModuleAPI`, ORM models like `User`, shared-prefix routers) before coding; load `references/trust-boundary-and-host-io.md` when touching uploads, archives, subprocesses, or desktop agents.
+   - Write or patch `>= 4` files in **1** local batch script (per `gemini-file-ops`), keeping every file `<= 1,000L` (extract helpers proactively when an existing facade/router is `>= 900L`).
+2. **Enforce Production Integrity & Cross-DB/Test Parity**:
+   - **Fail-Closed & Exact Calls**: Never guess kwargs via `inspect.signature`, never swallow errors with `except Exception: pass/None`, and fail closed on empty allowlists or omitted keys without early-return bypasses ahead of tail guards.
+   - **Stateless Multi-Worker, Typed JSONB & SQLite/PG Parity**: Zero module-level mutable `dict` caches in `services/`; parse typed JSONB via `Model.model_validate(...)` (ban bare `dict.get`); use `.is_distinct_from(...)` instead of `.is_not(<literal>)`; guard dynamic `Decimal` with `.is_finite()`; catch unique `IntegrityError` via `db.begin_nested()` SAVEPOINT -> `ConflictException` (409); and **always pair `postgresql_where=text(...)` with `sqlite_where=text(...)` (`is_deleted = 0`)** on SQLAlchemy unique `Index(...)` definitions so SQLite test DDL never degrades into unconditional `UNIQUE`.
+   - **Bounded Async IO**: Use `read_upload_bounded` (HTTP 413 cap) on `UploadFile` and offload `openpyxl` / `zipfile` / disk reads via `asyncio.to_thread`.
+3. **Verify with Anti-Tautological TDD in One Combined Gate Run**:
+   - Hit real write endpoints (`POST`/`PUT`/`PATCH`/`DELETE`) through `app.main:app` (including `APIPermissionMiddleware` and explicit `require_permission` + `require_project_permission`), `SELECT` real DB rows, include adversarial negative cases (`400`/`403`/`404`/`409`), and test real binary/external fixtures (never `parse(serialize(x))` or `SimpleNamespace` fake `User`).
+   - In frontend Vitest files mocking `AppContext`, always use `vi.mock('.../contexts/AppContext', async (importOriginal) => ({ ...(await importOriginal()), useApp: ... }))` so `AppContextInstance` remains defined for `DataTable`.
+   - Run backend `pytest` (touched + domain regression) + incremental `tsc` + `vitest` + `verify_seams_and_gates.py` in **1** combined offline command until exit `0`, and disclose any unverified runtime gaps under `Not checked`.

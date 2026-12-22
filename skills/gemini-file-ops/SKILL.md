@@ -1,33 +1,27 @@
 ---
 name: gemini-file-ops
-description: Zero-popup Gemini App local/cloud file routing, batch patching, and 8-second deterministic seam/AST/security verification (`verify_seams_and_gates.py` + `_ast_probes.py`).
+description: Base dual-plane local/cloud file routing, file-type-aware batch I/O (bypassing 4-call IPC cap), 1-command verification (verify_seams_and_gates.py + _ast_probes.py), and 0-token md_to_canvas_html.py Canvas preview.
 allowed-tools: client default_api
 ---
 # gemini-file-ops
 
-Single source of truth (SSOT) for **Gemini App dual-plane tool routing** and **deterministic offline verification**.
+Single source of truth (SSOT) for **Gemini App dual-plane tool routing**, **file-type-aware batch I/O**, and **single-command offline verification**.
 
-## Gemini App Dual-Plane Physics (Local Mac vs. Cloud VM)
+## Dual-Plane Physics & Resident Scripts (`DEVKIT_SKILLS="<repo_root>/packages/gemini-desktop-devkit/skills"`)
 
-- **Local Mac (`client:*`, Connected Folders)**: Holds real repo, Git, and `.venv`. Hard constraints: `<= 4` concurrent `client:*` calls/turn, `RequiresNetworkAccess: false` for zero popups, and a **10s sync timeout** (keep routine commands **`< 8s`** to avoid extra LLM polling turns). Never invoke unrequested external MCP tools.
-- **Cloud VM (`execute_bash`, `invoke_subagent`)**: Isolated Linux container with no 4-concurrency cap and full HTML/PDF/Python analysis stack. Use zero-token transfer (`client:view_file(AsUri=true)` -> `materialize_contrib` for local->cloud; `stage_for_device` -> `client:write_to_file(ContribUri=...)` for cloud->local).
-- **Resident Local Scripts (Zero `get_skill_resources` Waste)**:
-  - `DEVKIT_SKILLS="<repo_root>/packages/gemini-desktop-devkit/skills"`
-  - `verify_seams_and_gates.py` (domain-routed fast gate) & `_ast_probes.py` (pure-stdlib, runnable both locally and on Cloud VM snapshots): `$DEVKIT_SKILLS/gemini-file-ops/scripts/`
+- **Local Mac (`client:*`)**: `<= 4` concurrent `client:*` calls/turn, `RequiresNetworkAccess: false` (zero popups), **10s sync timeout** (commands `> 10s` background and cost an extra `command_status` turn). Never invoke unrequested external MCP tools.
+- **Cloud VM (`execute_bash`, `invoke_subagent`)**: Transfer binary/HTML files zero-token via `client:view_file(AsUri=true)` -> `materialize_contrib` (local->cloud) or `stage_for_device` -> `client:write_to_file(ContribUri=...)` (cloud->local).
+- **Resident Scripts**: `$DEVKIT_SKILLS/gemini-file-ops/scripts/{verify_seams_and_gates.py,_ast_probes.py,md_to_canvas_html.py}`.
 
-## Steps
+## High-Throughput Execution Rules
 
-1. **Slice-First Read, Fast Search & Batch Patch (`RequiresNetworkAccess: false`)**:
-   - **No Full-File Reads `> 400L`**: Never call `client:view_file` without line bounds on local files `> 400` lines; use `nl -ba <file> | sed -n 'a,bp'` via `client:run_command` (prints exact line numbers while cutting ~85% tokens). For `10+` files, use `python3 engine/dev_turbo.py pack --slices` or `trace "<symbol>"`.
-   - **Anchor Before Edit**: Before calling `client:replace_file_content` on large files, run `grep -n` to lock exact start/end line numbers and avoid blind line-range retries.
-   - **Fast Cross-Module Search**: Restrict `client:grep_search` to single files or small subfolders; for cross-module search, use `rg -n` (or `grep -rn --exclude-dir=.venv --exclude-dir=node_modules --exclude-dir=__pycache__`) via `client:run_command` to avoid 25s timeouts.
-   - Apply `1-3` edits via `client:replace_file_content` / `write_to_file`; apply `4+` edits via a single local batch script (`dev_turbo.py patch` or Python) to bypass the 4-call IPC ceiling. Store scratch files in `$GEMINI_WORKSPACE_DIR` (`IsArtifact: true`).
-
-2. **Two-Tier Deterministic Exit Gate (`RequiresNetworkAccess: false`)**:
-   - **Command 1 (Tests, Incremental Typecheck & Line Caps)**: Run repo-native tests (`pytest -q --tb=short` / `dev_turbo.py verify --strict-lines`), preserving full `passed/failed/skipped` counts and the first failure traceback. For frontend TypeScript checks, use `./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile /tmp/plm-tsc.tsbuildinfo` (repeat runs `< 2s`).
-   - **Command 2 (Seam, AST & Delta Repo Gates)**:
-     - **Iteration / Stage 2 (Default Fast Mode, target `1-6s` sync)**:
-       `python3 "$DEVKIT_SKILLS/gemini-file-ops/scripts/verify_seams_and_gates.py" --repo <repo_root>`
-       Uses directory-routed `scripts/check_*.py` (per-script timeout `8s` default, configurable via `--gate-timeout`), AST static route-shadowing (upgrading to real `app.main` import when `main.py`/`modules/` change or `--real-app-probe`), diff-scoped `MISSING_REQUIRE_PERMISSION`, pure-stdlib `_ast_probes.py`, and out-of-repo SQLite WAL cache (`_cache_store.py`; pass `--no-cache` or `DEVKIT_DISABLE_CACHE=1` to bypass) with `[P0-BLOCKER]` findings sorted first.
-     - **Pre-Commit / Full Audit (`--all-gates`)**: Append `--all-gates` to run the full-repo `scripts/check_*.py` radar.
-   - Fix every reported violation until both commands exit `0`. Flip `task.md` checkboxes via targeted `replace_file_content` (not full-file overwrites) to preserve Prompt KV-Cache efficiency.
+1. **Aggregated Slice Reads & File-Type-Aware Batch Writes (`RequiresNetworkAccess: false`)**:
+   - **Ban Large `client:view_file`**: Never call `client:view_file` without narrow line bounds on files `> 300L` (especially `docs/spec-design-index.md` or large ORM/facade files). Combine multi-file searches and line-numbered slices (`rg -n`, `nl -ba <file> | sed -n 'a,bp'`) into **1** fast `< 5s` `client:run_command`.
+   - **File-Type-Aware Batch Write**: Lock exact line numbers via `grep -n` before `replace_file_content`. When creating or patching `>= 4` files, route by file type:
+     - **`.py` / configs / tests / small scripts (`.json`, `.yaml`, `.md`)**: execute **1** local offline Python batch script (or `dev_turbo.py patch`) instead of splitting across 3–5 LLM turns.
+     - **Complex `.tsx` / `.jsx` / nested HTML templates**: prefer clean `client:write_to_file` or `client:replace_file_content` to avoid multi-layer quote-escaping bugs and broken JSX indentation.
+   - **Milestone-Only `task.md`**: Update `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (`IsArtifact: true`) only at major phase transitions (`2–4` times total), piggybacked onto substantive turns—never burn 25% of `client:*` slots per micro-step.
+2. **Single Combined Verification Command**:
+   - Merge backend `pytest -q --tb=short`, incremental frontend `./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile /tmp/plm-tsc.tsbuildinfo`, `vitest run`, and `python3 "$DEVKIT_SKILLS/gemini-file-ops/scripts/verify_seams_and_gates.py" --repo <repo_root>` into **1** combined offline `client:run_command` (poll once with `WaitDurationSeconds: 45` if backgrounded) until exit `0`. Always run `verify_seams_and_gates.py` against the full touched diff (append `--all-gates` before commit/audit).
+3. **0-Token Canvas Preview (`md_to_canvas_html.py`)**:
+   - For design blueprints (`docs/design/*.md`) and feature implementations, convert `.md` locally in `< 0.5s` and `0` generation tokens via `python3 "$DEVKIT_SKILLS/gemini-file-ops/scripts/md_to_canvas_html.py" <file.md> --out "$GEMINI_WORKSPACE_DIR/preview.html"`, transfer zero-token to Cloud VM `artifacts/file_generation/ttl=63d/output/`, and call `google:show_file`. Reserve hand-crafted editorial `html-report` strictly for standalone non-coding analysis/research reports.

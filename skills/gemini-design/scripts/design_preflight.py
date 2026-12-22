@@ -215,11 +215,73 @@ def _inspect_ts_file(fp: pathlib.Path) -> tuple[set[str], list[str]]:
     return prefixes, hints[:6]
 
 
+
+
+def _derive_keywords(targets: list[str], explicit_kw: list[str]) -> list[str]:
+    stop = {
+        "backend", "frontend", "src", "app", "pages", "services", "routers", "models",
+        "components", "modules", "tests", "test", "index", "main", "utils", "types", "shared",
+    }
+    kws: list[str] = []
+    seen: set[str] = set()
+    for raw in explicit_kw:
+        for tok in re.split(r"[,\s/._-]+", raw.strip().lower()):
+            if len(tok) >= 2 and tok not in stop and tok not in seen:
+                seen.add(tok)
+                kws.append(tok)
+    for rel in targets:
+        for part in re.split(r"[/._-]+", pathlib.Path(rel).with_suffix("").as_posix().lower()):
+            if len(part) >= 3 and part not in stop and part not in seen:
+                seen.add(part)
+                kws.append(part)
+    return kws[:12]
+
+
+def _discover_local_skills_and_spec_index(
+    repo: pathlib.Path, keywords: list[str]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    if not keywords:
+        return [], []
+    skill_hits: list[tuple[int, str, str]] = []
+    for root_rel in (".claude/skills", ".cursor/skills", ".agents/skills"):
+        sroot = repo / root_rel
+        if not sroot.is_dir():
+            continue
+        for smd in sorted(sroot.glob("*/SKILL.md")):
+            sname = smd.parent.name
+            if sname.startswith("gemini-"):
+                continue
+            head = "\n".join(smd.read_text("utf-8", errors="replace").splitlines()[:30])
+            hay = f"{sname} {head}".lower()
+            score = sum(3 if kw in sname.lower() else (1 if kw in hay else 0) for kw in keywords)
+            if score > 0:
+                desc_m = re.search(r"^description:\s*(.+)$", head, re.M)
+                desc = (desc_m.group(1).strip().strip("'\"") if desc_m else head.splitlines()[0])[:120]
+                skill_hits.append((score, str(smd.relative_to(repo)), desc))
+    skill_hits.sort(key=lambda x: (-x[0], x[1]))
+    top_skills = [(rel, desc) for _, rel, desc in skill_hits[:5]]
+
+    idx_hits: list[tuple[int, int, str]] = []
+    idx_file = repo / "docs/spec-design-index.md"
+    if idx_file.is_file():
+        for lineno, ln in enumerate(idx_file.read_text("utf-8", errors="replace").splitlines(), 1):
+            if "design/" not in ln and "plans/" not in ln and "analysis/" not in ln:
+                continue
+            low = ln.lower()
+            score = sum(1 for kw in keywords if kw in low)
+            if score > 0:
+                idx_hits.append((score, lineno, ln.strip()[:180]))
+    idx_hits.sort(key=lambda x: (-x[0], -x[1]))
+    top_idx = [f"L{lineno}: {snippet}" for _, lineno, snippet in idx_hits[:8]]
+    return top_skills, top_idx
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate deterministic design preflight fact table.")
     ap.add_argument("--repo", default=".", help="Repository root")
     ap.add_argument("--files", nargs="*", default=[], help="Explicit repo-relative file paths")
     ap.add_argument("--spec", default="", help="Optional blueprint .md file or directory to extract referenced files")
+    ap.add_argument("--keywords", nargs="*", default=[], help="Optional domain keywords to auto-match local skills and spec-design-index lines")
     ap.add_argument("--no-cache", action="store_true", help="Disable out-of-repo L2 preflight cache")
     ap.add_argument("--out", default="", help="Optional output markdown file")
     ns = ap.parse_args()
@@ -322,7 +384,21 @@ def main() -> int:
     if missing:
         out.extend(["", f"> Missing files ({len(missing)}): " + ", ".join(f"`{m}`" for m in missing)])
 
-    rendered = "\n".join(out + [""] + detail_blocks).rstrip() + "\n"
+    kws = _derive_keywords(targets, ns.keywords)
+    local_skills, spec_lines = _discover_local_skills_and_spec_index(repo, kws)
+    discovery_blocks: list[str] = []
+    if local_skills:
+        discovery_blocks.extend(["## 3. Matched Repo-Local SSOT Skills (Read Only Relevant 1-2)", ""])
+        for srel, sdesc in local_skills:
+            discovery_blocks.append(f"- `{srel}` — {sdesc}")
+        discovery_blocks.append("")
+    if spec_lines:
+        discovery_blocks.extend(["## 4. Matched `docs/spec-design-index.md` Slices (Never Read Full 800L+ Index)", ""])
+        for sln in spec_lines:
+            discovery_blocks.append(f"- {sln}")
+        discovery_blocks.append("")
+
+    rendered = "\n".join(out + [""] + detail_blocks + discovery_blocks).rstrip() + "\n"
     if ns.out:
         op = pathlib.Path(ns.out).expanduser().resolve()
         op.parent.mkdir(parents=True, exist_ok=True)

@@ -68,6 +68,36 @@ PYTHON_BUILTINS = frozenset(dir(builtins)) | {
     "__class__",
 }
 
+FILTER_SCOPE_PARAMS = frozenset({
+    "plant",
+    "plant_code",
+    "warehouse_type",
+    "tenant_id",
+    "org_id",
+    "department_id",
+    "factory_code",
+})
+
+QUERY_FN_PREFIXES = (
+    "get_",
+    "list_",
+    "query_",
+    "search_",
+    "fetch_",
+    "count_",
+    "calc_",
+    "compute_",
+    "load_",
+    "find_",
+)
+
+EXEMPT_PUBLIC_ROUTER_NAMES = frozenset({
+    "auth.py",
+    "health.py",
+    "public.py",
+    "login.py",
+})
+
 P0_BLOCKER_PREFIXES = (
     "[SYNTAX_ERROR]",
     "[UNDEFINED_NAME]",
@@ -84,6 +114,14 @@ P0_BLOCKER_PREFIXES = (
     "[ZIPSLIP_RISK]",
     "[PATH_PREFIX_BYPASS]",
     "[STUB_ENRICHER_OR_ADAPTER]",
+    "[UNBOUNDED_UPLOAD_READ]",
+    "[BYTES_REGEX_UNICODE_ESCAPE]",
+    "[PG_IS_NOT_LITERAL]",
+    "[UNSAFE_MODEL_FILE_READ]",
+    "[AI_TOOL_SCHEMA_PARAM_DRIFT]",
+    "[EVALUATE_ONLY_GATE]",
+    "[ALEMBIC_UNTRACKED_PARENT]",
+    "[ALEMBIC_REVISION_TOO_LONG]",
 )
 
 
@@ -354,29 +392,426 @@ def _is_stub_ignored_db_fn(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return bool(returns) and all(isinstance(r, (ast.Dict, ast.DictComp)) for r in returns)
 
 
+def _iter_direct_body_nodes(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
+    """Walk AST nodes in `fn.body` without descending into nested def/async def/class scopes."""
+    out: list[ast.AST] = []
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        cur = stack.pop()
+        out.append(cur)
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for ch in ast.iter_child_nodes(cur):
+            stack.append(ch)
+    return out
+
+
+def _find_unbounded_upload_reads(fn: ast.FunctionDef | ast.AsyncFunctionDef, rel: str) -> list[str]:
+    """Flag `await file.read()` with no byte limit on UploadFile parameters."""
+    upload_params: set[str] = set()
+    pos_args = list(fn.args.args)
+    pos_defaults = [None] * (len(pos_args) - len(fn.args.defaults)) + list(fn.args.defaults)
+    for arg, default_node in list(zip(pos_args, pos_defaults)) + list(zip(fn.args.kwonlyargs, fn.args.kw_defaults)):
+        ann = ast.unparse(arg.annotation) if arg.annotation else ""
+        d_str = ast.unparse(default_node) if default_node is not None else ""
+        if "UploadFile" in ann or d_str.startswith("File("):
+            upload_params.add(arg.arg)
+    if not upload_params:
+        return []
+    hits: list[str] = []
+    for node in _iter_direct_body_nodes(fn):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "read" or not isinstance(node.func.value, ast.Name):
+            continue
+        if node.func.value.id not in upload_params:
+            continue
+        unbounded = False
+        if not node.args and not node.keywords:
+            unbounded = True
+        elif len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and node.args[0].value in (None, -1):
+            unbounded = True
+        else:
+            for kw in node.keywords:
+                if kw.arg == "size" and isinstance(kw.value, ast.Constant) and kw.value.value in (None, -1):
+                    unbounded = True
+        if unbounded:
+            hits.append(
+                f"[UNBOUNDED_UPLOAD_READ] {rel}:L{node.lineno} `{node.func.value.id}.read()` reads entire UploadFile into memory without size cap; use chunked bounded read (`_read_bounded_upload`) and return HTTP 413"
+            )
+    return hits
+
+
+def _find_sync_io_in_async(fn: ast.AsyncFunctionDef, rel: str) -> list[str]:
+    """Flag blocking ZipFile/tarfile/read_bytes/subprocess.run/time.sleep directly inside async def (ignoring nested sync helpers offloaded to asyncio.to_thread)."""
+    hits: list[str] = []
+    for node in _iter_direct_body_nodes(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        fn_s = ast.unparse(node.func)
+        tail = fn_s.rsplit(".", 1)[-1]
+        is_blocking = (
+            fn_s in ("zipfile.ZipFile", "ZipFile", "tarfile.open", "subprocess.run", "time.sleep")
+            or tail in ("read_bytes", "write_bytes")
+        )
+        if is_blocking:
+            hits.append(
+                f"[SYNC_IO_IN_ASYNC] {rel}:L{node.lineno} async `{fn.name}` executes blocking `{fn_s}(...)` on event loop; offload via `asyncio.to_thread(...)`"
+            )
+    return hits
+
+
+def _expr_uses_any_name(node: ast.AST, names: set[str]) -> bool:
+    return any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in names for n in ast.walk(node))
+
+
+def _find_unused_filter_params(fn: ast.FunctionDef | ast.AsyncFunctionDef, rel: str) -> list[str]:
+    """Flag DB query functions that accept filter params (`plant`, `warehouse_type`, `tenant_id`, etc.) yet only echo them in dicts/logs or never use them in query logic."""
+    if not fn.name.startswith(QUERY_FN_PREFIXES):
+        return []
+    all_args = [a.arg for a in fn.args.args + fn.args.kwonlyargs]
+    has_db = any(a in ("db", "session") or a.endswith("_db") for a in all_args)
+    if not has_db:
+        return []
+    candidate_params = [a for a in all_args if a in FILTER_SCOPE_PARAMS]
+    if not candidate_params:
+        return []
+
+    alias_map: dict[str, set[str]] = {p: {p} for p in candidate_params}
+
+    def _collect_aliases(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Dict)):
+            return
+        if isinstance(node, ast.Assign) and not isinstance(node.value, ast.Dict):
+            for p in candidate_params:
+                if _expr_uses_any_name(node.value, alias_map[p]):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            alias_map[p].add(t.id)
+            return
+        if isinstance(node, ast.AnnAssign) and node.value is not None and not isinstance(node.value, ast.Dict):
+            for p in candidate_params:
+                if _expr_uses_any_name(node.value, alias_map[p]):
+                    if isinstance(node.target, ast.Name):
+                        alias_map[p].add(node.target.id)
+            return
+        for ch in ast.iter_child_nodes(node):
+            _collect_aliases(ch)
+
+    for st in fn.body:
+        _collect_aliases(st)
+
+    hits: list[str] = []
+    for p in candidate_params:
+        aliases = alias_map[p]
+        used_in_logic = False
+        for st in fn.body:
+            for n in ast.walk(st):
+                if isinstance(n, (ast.If, ast.IfExp)) and _expr_uses_any_name(n.test, aliases):
+                    used_in_logic = True
+                    break
+                if isinstance(n, ast.Compare) and _expr_uses_any_name(n, aliases):
+                    used_in_logic = True
+                    break
+                if isinstance(n, ast.Call):
+                    fn_s = ast.unparse(n.func)
+                    if fn_s.startswith(("logger.", "logging.", "log.")) or fn_s.endswith((".strip", ".lower", ".upper")):
+                        continue
+                    if any(_expr_uses_any_name(a, aliases) for a in n.args) or any(_expr_uses_any_name(kw.value, aliases) for kw in n.keywords):
+                        used_in_logic = True
+                        break
+            if used_in_logic:
+                break
+        if not used_in_logic:
+            hits.append(
+                f"[UNUSED_FILTER_PARAM] {rel}:L{fn.lineno} `{fn.name}` accepts filter param `{p}` but never applies it in query logic"
+            )
+    return hits
+
+
+_RE_BYTES_METHODS = frozenset({"compile", "search", "match", "fullmatch", "findall", "finditer", "sub", "subn", "split"})
+_SCENE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+_GATE_DELEGATE_RE = re.compile(r"^(?:check_|assert_|has_).+|.+(?:_complete|_ok|_blockers|_allowed)$")
+_AI_TOOL_IGNORED_PARAMS = frozenset({"self", "cls", "db", "session", "user_id", "current_user", "actor_id", "ctx", "context"})
+_EVAL_GATE_WARN_MARKERS = ("warn", "不阻断", "只做提示", "只读提示", "advisory", "informational")
+
+
+def _find_bytes_regex_errors(tree: ast.Module, rel: str) -> list[str]:
+    """Flag bytes regex literals (e.g. `rb'\u4e00'`) that raise `re.error` at runtime on Python 3.12+."""
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn_s = ast.unparse(node.func)
+        if not (fn_s.startswith("re.") and fn_s.split(".", 1)[1] in _RE_BYTES_METHODS):
+            continue
+        pat_node = node.args[0] if node.args else None
+        if pat_node is None:
+            for kw in node.keywords:
+                if kw.arg == "pattern":
+                    pat_node = kw.value
+                    break
+        if isinstance(pat_node, ast.Constant) and isinstance(pat_node.value, bytes):
+            try:
+                re.compile(pat_node.value)
+            except re.error as exc:
+                hits.append(
+                    f"[BYTES_REGEX_UNICODE_ESCAPE] {rel}:L{node.lineno} bytes regex in `{fn_s}(...)` fails `re.compile()` ({exc}); decode UTF-16LE/UTF-8 or use valid byte escapes"
+                )
+    return hits
+
+
+def _find_pg_is_not_literals(tree: ast.Module, rel: str) -> list[str]:
+    """Flag SQLAlchemy `.is_not(<non-None/non-bool literal>)` which compiles to illegal PostgreSQL `IS NOT $1`."""
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "is_not" or len(node.args) != 1 or node.keywords:
+            continue
+        arg = node.args[0]
+        if isinstance(arg, ast.Constant) and arg.value is not None and not isinstance(arg.value, bool):
+            hits.append(
+                f"[PG_IS_NOT_LITERAL] {rel}:L{node.lineno} `.is_not({arg.value!r})` compiles to illegal PostgreSQL `IS NOT $1`; use `.is_distinct_from({arg.value!r})`"
+            )
+    return hits
+
+
+def _find_unsafe_model_file_reads(func_nodes: list[ast.AST], rel: str) -> list[str]:
+    """Flag non-document backend functions reading `.file_path` directly from disk without `.is_relative_to(...)` root guard."""
+    if rel.startswith(("backend/app/services/document/", "backend/app/modules/document/", "backend/app/routers/document/")):
+        return []
+    hits: list[str] = []
+    for fn in func_nodes:
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        has_file_path_access = False
+        has_direct_disk_read = False
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Attribute) and n.attr == "file_path":
+                has_file_path_access = True
+            elif isinstance(n, ast.Call):
+                fn_s = ast.unparse(n.func)
+                tail = fn_s.rsplit(".", 1)[-1]
+                if fn_s == "getattr" and len(n.args) >= 2 and isinstance(n.args[1], ast.Constant) and n.args[1].value == "file_path":
+                    has_file_path_access = True
+                if tail in ("read_bytes", "read_text") or fn_s in ("open", "builtins.open", "io.open"):
+                    has_direct_disk_read = True
+        if has_file_path_access and has_direct_disk_read and ".is_relative_to(" not in ast.unparse(fn):
+            hits.append(
+                f"[UNSAFE_MODEL_FILE_READ] {rel}:L{fn.lineno} `{fn.name}` reads `.file_path` directly from disk without `Path.resolve().is_relative_to(...)` root guard; use `DocumentModuleAPI` or validate `upload_roots` + size cap"
+            )
+    return hits
+
+
+def _dict_get_ast(d: ast.Dict, key: str) -> ast.AST | None:
+    for k, v in zip(d.keys, d.values):
+        if isinstance(k, ast.Constant) and k.value == key:
+            return v
+    return None
+
+
+def _find_ai_tool_schema_param_drift(tree: ast.Module, rel: str) -> list[str]:
+    """Flag drift between `ToolRegistry.register` JSON schema properties and the handler function parameters."""
+    fn_map: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {
+        n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn_s = ast.unparse(node.func)
+        if not (fn_s == "ToolRegistry.register" or fn_s.endswith(".ToolRegistry.register") or fn_s == "registry.register"):
+            continue
+        schema_node: ast.AST | None = None
+        handler_node: ast.AST | None = None
+        for kw in node.keywords:
+            if kw.arg in ("parameters", "schema", "input_schema"):
+                schema_node = kw.value
+            elif kw.arg in ("handler", "func", "callback"):
+                handler_node = kw.value
+        for arg in node.args:
+            if schema_node is None and isinstance(arg, ast.Dict):
+                schema_node = arg
+            elif handler_node is None and isinstance(arg, ast.Name) and arg.id in fn_map:
+                handler_node = arg
+        if not isinstance(schema_node, ast.Dict) or not isinstance(handler_node, ast.Name):
+            continue
+        handler_fn = fn_map.get(handler_node.id)
+        if handler_fn is None or handler_fn.args.kwarg is not None:
+            continue
+        props_node = _dict_get_ast(schema_node, "properties")
+        if props_node is None:
+            params_sub = _dict_get_ast(schema_node, "parameters")
+            if isinstance(params_sub, ast.Dict):
+                props_node = _dict_get_ast(params_sub, "properties")
+        if not isinstance(props_node, ast.Dict):
+            continue
+        schema_keys = {k.value for k in props_node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+        handler_params = {
+            a.arg
+            for a in list(handler_fn.args.posonlyargs) + list(handler_fn.args.args) + list(handler_fn.args.kwonlyargs)
+        } - _AI_TOOL_IGNORED_PARAMS
+        missing_in_schema = sorted(handler_params - schema_keys)
+        missing_in_handler = sorted(schema_keys - handler_params)
+        if missing_in_schema or missing_in_handler:
+            hits.append(
+                f"[AI_TOOL_SCHEMA_PARAM_DRIFT] {rel}:L{node.lineno} ToolRegistry handler `{handler_node.id}` drifts from schema properties (missing_in_schema={missing_in_schema}, missing_in_handler={missing_in_handler})"
+            )
+    return hits
+
+
+def _extract_evaluate_only_gates(tree: ast.Module) -> list[list[object]]:
+    """Extract non-warning `_check_*` helpers from `*_gates.py` files that define `evaluate_gates`."""
+    fns = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    if not any(f.name == "evaluate_gates" for f in fns):
+        return []
+    candidates: list[list[object]] = []
+    for fn in fns:
+        if not fn.name.startswith("_check_"):
+            continue
+        doc = (ast.get_docstring(fn) or "").lower()
+        if any(m in doc for m in _EVAL_GATE_WARN_MARKERS):
+            continue
+        delegated: set[str] = set()
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Call):
+                tail = ast.unparse(n.func).rsplit(".", 1)[-1]
+                if tail != fn.name and _GATE_DELEGATE_RE.match(tail):
+                    delegated.add(tail)
+        candidates.append([fn.lineno, fn.name, sorted(delegated)])
+    return candidates
+
+
+def _extract_template_scenes(tree: ast.Module) -> list[list[object]]:
+    """Extract `(lineno, scene_key)` arguments passed to `render_by_scene(...)`."""
+    var_scenes: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            vals: list[str] = []
+            for sub in ast.walk(node.value):
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and _SCENE_KEY_RE.match(sub.value):
+                    vals.append(sub.value)
+            if vals:
+                var_scenes.setdefault(node.targets[0].id, set()).update(vals)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            vals = [
+                sub.value
+                for sub in ast.walk(node.value)
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and _SCENE_KEY_RE.match(sub.value)
+            ]
+            if vals:
+                var_scenes.setdefault(node.target.id, set()).update(vals)
+
+    found: list[list[object]] = []
+    seen: set[tuple[int, str]] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn_s = ast.unparse(node.func)
+        if not (fn_s == "render_by_scene" or fn_s.endswith(".render_by_scene")):
+            continue
+        scene_nodes: list[ast.AST] = list(node.args)
+        for kw in node.keywords:
+            if kw.arg in ("scene_key", "scene", "scene_code"):
+                scene_nodes.append(kw.value)
+        for sn in scene_nodes:
+            if isinstance(sn, ast.Constant) and isinstance(sn.value, str) and _SCENE_KEY_RE.match(sn.value):
+                key = (node.lineno, sn.value)
+                if key not in seen:
+                    seen.add(key)
+                    found.append([node.lineno, sn.value])
+            elif isinstance(sn, ast.Name) and sn.id in var_scenes:
+                for sval in sorted(var_scenes[sn.id]):
+                    key = (node.lineno, sval)
+                    if key not in seen:
+                        seen.add(key)
+                        found.append([node.lineno, sval])
+    return found
+
+
+def _find_decimal_non_finite(func_nodes: list[ast.AST], rel: str) -> list[str]:
+    """Flag `Decimal(<dynamic>)` inside `import`/`parse` functions lacking `.is_finite()` guard."""
+    hits: list[str] = []
+    for fn in func_nodes:
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        lname = fn.name.lower()
+        if "import" not in lname and "parse" not in lname:
+            continue
+        if ".is_finite(" in ast.unparse(fn):
+            continue
+        for node in _iter_direct_body_nodes(fn):
+            if not isinstance(node, ast.Call):
+                continue
+            fn_s = ast.unparse(node.func)
+            if (fn_s == "Decimal" or fn_s.endswith(".Decimal")) and node.args and not isinstance(node.args[0], ast.Constant):
+                hits.append(
+                    f"[DECIMAL_NON_FINITE] {rel}:L{node.lineno} `{fn.name}` constructs `Decimal(...)` from dynamic input without `.is_finite()` check (NaN/Infinity risk)"
+                )
+                break
+    return hits
+
+
 def check_alembic_single_head(repo: pathlib.Path, touched: list[str]) -> list[str]:
-    """Pure-Python <30ms Alembic single-head graph check when migrations are touched."""
-    if not any(f.startswith("backend/alembic/versions/") and f.endswith(".py") for f in touched):
+    """Pure-Python <30ms Alembic single-head, revision-length, and untracked-parent check."""
+    touched_migs = [f for f in touched if f.startswith("backend/alembic/versions/") and f.endswith(".py")]
+    if not touched_migs:
         return []
     mig_dir = repo / "backend/alembic/versions"
     if not mig_dir.is_dir():
         return []
+    issues: list[str] = []
     revs: set[str] = set()
     parents: set[str] = set()
+    rev_to_rel: dict[str, str] = {}
+    rel_to_meta: dict[str, tuple[str, list[str]]] = {}
     for mf in mig_dir.glob("*.py"):
+        rel = str(mf.relative_to(repo))
         txt = mf.read_text("utf-8", errors="replace")
         rm = re.search(r'^revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', txt, re.M)
         if not rm:
             continue
-        revs.add(rm.group(1))
+        rev = rm.group(1)
+        revs.add(rev)
+        rev_to_rel[rev] = rel
+        down_list: list[str] = []
         dm = re.search(r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*(.+)$', txt, re.M)
         if dm:
             for p in re.findall(r'["\']([^"\']+)["\']', dm.group(1)):
                 parents.add(p)
+                down_list.append(p)
+        rel_to_meta[rel] = (rev, down_list)
+
+    untracked_revs: set[str] = set()
+    if (repo / ".git").exists():
+        r = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "backend/alembic/versions/"],
+            cwd=repo, capture_output=True, text=True, check=False,
+        )
+        if r.returncode == 0:
+            untracked_paths = {ln.strip() for ln in r.stdout.splitlines() if ln.strip()}
+            untracked_revs = {rev for rev, rpath in rev_to_rel.items() if rpath in untracked_paths}
+
+    for trel in touched_migs:
+        meta = rel_to_meta.get(trel)
+        if not meta:
+            continue
+        rev, down_list = meta
+        if len(rev) > 32:
+            issues.append(
+                f"[ALEMBIC_REVISION_TOO_LONG] {trel} revision `{rev}` is {len(rev)} chars (>32; overflows PostgreSQL alembic_version.version_num VARCHAR(32))"
+            )
+        for p in down_list:
+            if p in untracked_revs:
+                issues.append(
+                    f"[ALEMBIC_UNTRACKED_PARENT] {trel} down_revision `{p}` points to untracked migration `{rev_to_rel[p]}` (breaks clean checkout/CI)"
+                )
+
     heads = sorted(revs - parents)
     if len(heads) > 1:
-        return [f"[ALEMBIC_MULTI_HEAD] backend/alembic/versions/ has {len(heads)} heads (expected 1): {heads[:5]}"]
-    return []
+        issues.append(f"[ALEMBIC_MULTI_HEAD] backend/alembic/versions/ has {len(heads)} heads (expected 1): {heads[:5]}")
+    return issues
 
 
 def _fast_grep_backend(repo: pathlib.Path, needle: str) -> list[tuple[str, str]]:
@@ -407,6 +842,31 @@ def _fast_grep_backend(repo: pathlib.Path, needle: str) -> list[tuple[str, str]]
     return hits
 
 
+
+
+def _find_sqlite_partial_index_missing_where(tree: ast.AST, rel: str) -> list[str]:
+    """Flag SQLAlchemy unique Index(..., postgresql_where=...) lacking sqlite_where=... in ORM models."""
+    findings: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn_name = ast.unparse(node.func).rsplit(".", 1)[-1]
+        if fn_name != "Index":
+            continue
+        kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+        is_unique = isinstance(kw_map.get("unique"), ast.Constant) and kw_map["unique"].value is True
+        if is_unique and "postgresql_where" in kw_map and "sqlite_where" not in kw_map:
+            idx_name = (
+                node.args[0].value
+                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
+                else "Index"
+            )
+            findings.append(
+                f"[SQLITE_PARTIAL_INDEX_MISSING_WHERE] {rel}:L{node.lineno} unique `Index({idx_name!r})` defines `postgresql_where` without `sqlite_where`; SQLite test DDL drops WHERE and enforces unconditional UNIQUE"
+            )
+    return findings
+
+
 def _scan_single_python_file(fp: pathlib.Path, rel: str) -> dict[str, object]:
     """Pure single-file AST & security probe (cacheable in L1 by mtime+size+sha256)."""
     src = fp.read_text("utf-8", errors="replace")
@@ -417,19 +877,37 @@ def _scan_single_python_file(fp: pathlib.Path, rel: str) -> dict[str, object]:
             "issues": [f"[SYNTAX_ERROR] {rel}:L{exc.lineno} {exc.msg}"],
             "missing_perm": [],
             "published_events": [],
+            "evaluate_only_gates": [],
+            "template_scenes": [],
             "is_orphan_candidate": False,
         }
 
     issues: list[str] = list(check_undefined_names(tree, rel))
+    issues.extend(_find_bytes_regex_errors(tree, rel))
     missing_perm: list[list[object]] = []
     published_events: list[list[object]] = []
+    evaluate_only_gates: list[list[object]] = []
+    template_scenes: list[list[object]] = []
     broad_exc = {"Exception", "BaseException", "TypeError", "KeyError", "AttributeError"}
 
     is_backend = rel.startswith("backend/app/")
     is_service = rel.startswith("backend/app/services/")
+    is_module_api = rel.startswith("backend/app/modules/") and fp.name.endswith("module_api.py")
     is_router = rel.startswith("backend/app/routers/")
     is_ai_tool = rel.startswith("backend/app/services/ai_tools/")
     func_nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+    if is_backend:
+        issues.extend(_find_pg_is_not_literals(tree, rel))
+        if rel.startswith("backend/app/models/"):
+            issues.extend(_find_sqlite_partial_index_missing_where(tree, rel))
+        issues.extend(_find_unsafe_model_file_reads(func_nodes, rel))
+        issues.extend(_find_decimal_non_finite(func_nodes, rel))
+        template_scenes = _extract_template_scenes(tree)
+        if fp.name.endswith("_gates.py"):
+            evaluate_only_gates = _extract_evaluate_only_gates(tree)
+    if is_ai_tool:
+        issues.extend(_find_ai_tool_schema_param_drift(tree, rel))
 
     # ARQ WorkerSettings `redis_settings` defined as @staticmethod/def instead of RedisSettings attribute
     if is_backend:
@@ -466,6 +944,16 @@ def _scan_single_python_file(fp: pathlib.Path, rel: str) -> dict[str, object]:
                 issues.append(
                     f"[STUB_ENRICHER_OR_ADAPTER] {rel}:L{fn.lineno} `{fn.name}` accepts `db`/`session` but never uses it or awaits, returning a constant dict"
                 )
+            issues.extend(_find_unused_filter_params(fn, rel))
+            if isinstance(fn, ast.AsyncFunctionDef):
+                issues.extend(_find_sync_io_in_async(fn, rel))
+            issues.extend(_find_unbounded_upload_reads(fn, rel))
+
+    if is_module_api:
+        for fn in func_nodes:
+            issues.extend(_find_unused_filter_params(fn, rel))
+            if isinstance(fn, ast.AsyncFunctionDef):
+                issues.extend(_find_sync_io_in_async(fn, rel))
 
     if is_router:
         protected_routers = _router_has_module_permission(tree)
@@ -493,10 +981,14 @@ def _scan_single_python_file(fp: pathlib.Path, rel: str) -> dict[str, object]:
             router_protected = any(d.startswith(f"{rn}.") for rn in protected_routers for d in route_decos)
             endpoint_protected = router_protected or ("require_permission" in args_str) or ("require_permission" in deco_text)
             if not is_token_or_cb and "get_current_user" in args_str and not endpoint_protected:
-                missing_perm.append([
-                    node.lineno,
-                    f"[MISSING_REQUIRE_PERMISSION] {rel}:L{node.lineno} route `{node.name}` uses `get_current_user` without `require_permission(...)`",
-                ])
+                if fp.name not in EXEMPT_PUBLIC_ROUTER_NAMES and not fp.name.startswith("public_"):
+                    missing_perm.append([
+                        node.lineno,
+                        f"[MISSING_REQUIRE_PERMISSION] {rel}:L{node.lineno} route `{node.name}` uses `get_current_user` without `require_permission(...)`",
+                    ])
+            issues.extend(_find_unbounded_upload_reads(node, rel))
+            if isinstance(node, ast.AsyncFunctionDef):
+                issues.extend(_find_sync_io_in_async(node, rel))
 
     for node in ast.walk(tree):
         if isinstance(node, (ast.ImportFrom, ast.Import)):
@@ -541,6 +1033,8 @@ def _scan_single_python_file(fp: pathlib.Path, rel: str) -> dict[str, object]:
         "issues": issues,
         "missing_perm": missing_perm,
         "published_events": published_events,
+        "evaluate_only_gates": evaluate_only_gates,
+        "template_scenes": template_scenes,
         "is_orphan_candidate": is_orphan_candidate,
     }
 
@@ -555,6 +1049,8 @@ def scan_python_ast_and_security(
     issues: list[str] = []
     added_set = added or set()
     published_events: list[tuple[str, int, str]] = []
+    evaluate_only_gates: list[tuple[str, int, str, list[str]]] = []
+    template_scenes: list[tuple[str, int, str]] = []
     orphan_candidates: list[str] = []
 
     cache = None
@@ -587,13 +1083,15 @@ def scan_python_ast_and_security(
                     new_cache_entries.append((fp, rel, rec))
 
             issues.extend(rec.get("issues", []))
-            file_added_lines = (diff_added_lines or {}).get(rel)
-            for lineno, msg in rec.get("missing_perm", []):
-                in_diff = (file_added_lines is None) or (rel in added_set) or (int(lineno) in file_added_lines)
-                if in_diff:
-                    issues.append(str(msg))
+            # Full-file RBAC check on any touched router file (no diff-line bypass for bare get_current_user routes)
+            for _lineno, msg in rec.get("missing_perm", []):
+                issues.append(str(msg))
             for lineno, ev_name in rec.get("published_events", []):
                 published_events.append((rel, int(lineno), str(ev_name)))
+            for lineno, fn_name, delegated in rec.get("evaluate_only_gates", []):
+                evaluate_only_gates.append((rel, int(lineno), str(fn_name), [str(d) for d in delegated]))
+            for lineno, scene_key in rec.get("template_scenes", []):
+                template_scenes.append((rel, int(lineno), str(scene_key)))
             if rec.get("is_orphan_candidate") and (rel in added_set or not diff_added_lines):
                 orphan_candidates.append(rel)
 
@@ -612,6 +1110,30 @@ def scan_python_ast_and_security(
         if not has_listener:
             issues.append(
                 f"[DEAD_EVENT_PUBLISH] {rel}:L{lineno} publishes `{ev_name}` with 0 non-test subscribers/handlers in `backend/app/`"
+            )
+
+    for rel, lineno, fn_name, delegated in evaluate_only_gates:
+        symbols = [fn_name] + delegated
+        has_external_caller = False
+        for sym in symbols:
+            hits = _fast_grep_backend(repo, sym)
+            if any(brel != rel and not brel.endswith("_gates.py") for brel, _ in hits):
+                has_external_caller = True
+                break
+        if not has_external_caller:
+            issues.append(
+                f"[EVALUATE_ONLY_GATE] {rel}:L{lineno} gate check `{fn_name}` is only evaluated in `*_gates.py` with 0 external enforcement callers in `backend/app/`; wire into write-side assert/transition"
+            )
+
+    for rel, lineno, scene_key in template_scenes:
+        hits = _fast_grep_backend(repo, scene_key)
+        is_registered = any(
+            brel.startswith(("backend/app/seeds/", "backend/app/services/template/"))
+            for brel, _ in hits
+        )
+        if not is_registered:
+            issues.append(
+                f"[UNREGISTERED_TEMPLATE_SCENE] {rel}:L{lineno} calls `render_by_scene({scene_key!r})` but `{scene_key}` is not registered in `backend/app/seeds/` or `backend/app/services/template/`"
             )
 
     for orel in orphan_candidates:

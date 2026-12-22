@@ -61,8 +61,8 @@ When dispatching `>= 2` concurrent Cloud read-only audit/review tracks, keep the
 
 ```text
 [SHARED PREFIX — KEEP BYTE-IDENTICAL ACROSS CONCURRENT TRACKS]
-Shared Snapshot URI: <contrib://...>
-Step 1: Call `materialize_contrib(contrib_uri="<contrib://...>", target_path="/working_dir/<your_conv_id>/snap.tar.gz")` and extract via `tar -xzf` in your own `/working_dir/`.
+Shared Extracted Snapshot Dir (world-readable, prepared by parent via `materialize_contrib` + `chmod -R a+rX`): `/working_dir/<parent_conv_id>/audit_src/`
+Step 1: Inspect files directly under `/working_dir/<parent_conv_id>/audit_src/` (fallback: if a `contrib://` URI is passed and `materialize_contrib` is declared, extract via `tar -xzf` in `/working_dir/<your_conv_id>/`).
 Step 2: Hunt all 6 failure classes (Broken Seams/F821, Security/RBAC/Fail-Open, Production Fakery/Stubs, DB Schema/Multi-Worker, Scale/Event-Loop, Fake-Green Tests) within `<= 15` steps.
 Output Cap: Return ONLY ranked findings (`file:line` + 4-part summary) strictly `<= 4 KB` (`<= 1,500` words).
 
