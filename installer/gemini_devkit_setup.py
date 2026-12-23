@@ -47,7 +47,7 @@ description: End-to-end zero-popup Contract-First Design -> Wave A/B Swarm -> Ga
 ---
 # Ponytail Swarm Delivery Loop
 
-1. **Wave 0 — Fast Design & Contract Lock (`gemini-design`)**
+1. **Wave 0 — Fast Design & Contract Lock (`gemini-plan`)**
    - Run `dev_turbo.py ctx <keywords...>` (with `RequiresNetworkAccess: false`) to harvest local skills, symbol outlines, and existing indexes/constraints in `<0.5s`.
    - Trace all callers (`dev_turbo.py trace <symbol> --callers-only`) and sibling UI event handlers (`pointermove`/`pointerup`/keyboard) before changing default arguments or shared helpers.
    - Split deliverables exceeding 4 epics or 25 files into **Wave A** (core contracts + P0 path) and **Wave B** (secondary adapters + P1/P2 polish).

@@ -189,7 +189,102 @@ def _inspect_python_file(fp: pathlib.Path, target_set: set[str]) -> tuple[set[st
     except SyntaxError:
         hints.append("SYNTAX ERROR")
 
+    # Lock / editable status constants (avoid state-machine drift in blueprints)
+    for m in re.finditer(r"^\s*((?:EDITABLE|LOCKED)_STATUSES\b[^\n]{0,100})", src, re.M):
+        hints.append(f"lock_const: `{m.group(1).strip()}`")
+
     return prefixes, unowned_services[:8], hints
+
+
+def _extract_model_tables_and_classes(fp: pathlib.Path) -> tuple[list[str], list[str]]:
+    src = fp.read_text("utf-8", errors="replace")
+    tables = list(dict.fromkeys(re.findall(r'__tablename__\s*=\s*["\']([a-z0-9_]+)["\']', src)))
+    classes = list(dict.fromkeys(re.findall(r"^class\s+([A-Z][A-Za-z0-9_]*)\s*\([^)]*Base[^)]*\)", src, re.M)))
+    return tables, classes
+
+
+def _find_reverse_fk_refs(repo: pathlib.Path, tables: list[str], self_rel: str, keywords: list[str] | None = None) -> list[str]:
+    """Find models/migrations holding ForeignKey references to target __tablename__s (balanced per table)."""
+    kws = [k.lower() for k in (keywords or []) if len(k) >= 3]
+    ordered = sorted(
+        tables,
+        key=lambda t: (-sum(1 for k in kws if k in t.lower()), t),
+    )
+    hits: list[str] = []
+    seen: set[str] = set()
+    for tbl in ordered[:16]:
+        r = subprocess.run(
+            ["git", "grep", "-n", "-F", f"{tbl}.", "--", "backend/app/models/", "backend/alembic/versions/"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        per_tbl = 0
+        # Prefer model files before migrations so ORM FKs always surface first
+        lines = sorted(
+            r.stdout.splitlines(),
+            key=lambda s: (0 if s.startswith("backend/app/models/") else 1, s),
+        )
+        for ln in lines:
+            if "ForeignKey" not in ln and "create_foreign_key" not in ln and ".id" not in ln:
+                continue
+            parts = ln.split(":", 2)
+            if len(parts) < 3:
+                continue
+            ref_file, lno = parts[0].strip(), parts[1].strip()
+            tag = f"`{tbl}` self-FK ({ref_file}:L{lno})" if ref_file == self_rel else f"`{tbl}` <- `{ref_file}:L{lno}`"
+            if tag not in seen:
+                seen.add(tag)
+                hits.append(tag)
+                per_tbl += 1
+            if per_tbl >= 3 or len(hits) >= 16:
+                break
+        if len(hits) >= 16:
+            break
+    return hits
+
+
+def _find_module_api_consumers(repo: pathlib.Path, tables: list[str], classes: list[str]) -> list[str]:
+    """Find backend/app/modules/*/module_api.py methods touching target ORM classes/tables and their downstream callers."""
+    tokens = [c for c in classes if len(c) >= 4][:10] + [t for t in tables if len(t) >= 5][:10]
+    if not tokens:
+        return []
+    hits: list[str] = []
+    seen: set[str] = set()
+    mod_root = repo / "backend/app/modules"
+    if not mod_root.is_dir():
+        return []
+    for api_file in sorted(mod_root.glob("*/module_api.py")):
+        src = api_file.read_text("utf-8", errors="replace")
+        if not any(tok in src for tok in tokens):
+            continue
+        rel_api = str(api_file.relative_to(repo))
+        cur_fn = ""
+        matched_fns: list[str] = []
+        for ln in src.splitlines():
+            fm = re.match(r"^\s*(?:async\s+)?def\s+([a-zA-Z0-9_]+)\s*\(", ln)
+            if fm:
+                cur_fn = fm.group(1)
+            elif cur_fn and not cur_fn.startswith("_") and any(tok in ln for tok in tokens):
+                if cur_fn not in matched_fns:
+                    matched_fns.append(cur_fn)
+        for fn in matched_fns[:6]:
+            r = subprocess.run(
+                ["git", "grep", "-l", "-F", fn, "--", "backend/app/services/", "backend/app/routers/"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            callers = [c.strip() for c in r.stdout.splitlines() if c.strip() and c.strip() != rel_api][:4]
+            tag = f"`{rel_api}::{fn}`" + (f" -> {', '.join(f'`{c}`' for c in callers)}" if callers else "")
+            if tag not in seen:
+                seen.add(tag)
+                hits.append(tag)
+            if len(hits) >= 8:
+                return hits
+    return hits
 
 
 def _inspect_ts_file(fp: pathlib.Path) -> tuple[set[str], list[str]]:
@@ -212,7 +307,9 @@ def _inspect_ts_file(fp: pathlib.Path) -> tuple[set[str], list[str]]:
             hints.append(f"L{idx} `limit=10000`")
         if "useVirtualizer(" in ln:
             hints.append(f"L{idx} `useVirtualizer` (check `measureElement` & container height)")
-    return prefixes, hints[:6]
+        if "LOCKED_STATUSES" in ln or "EDITABLE_STATUSES" in ln:
+            hints.append(f"L{idx} lock_const: `{ln.strip()[:90]}`")
+    return prefixes, hints[:8]
 
 
 
@@ -276,6 +373,69 @@ def _discover_local_skills_and_spec_index(
     return top_skills, top_idx
 
 
+def _load_devkit_contract_config(repo: pathlib.Path) -> dict[str, object]:
+    cfg_p = repo / ".gemini-devkit.json"
+    if not cfg_p.is_file():
+        return {}
+    try:
+        data = json.loads(cfg_p.read_text("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _match_glob_or_sub(rel: str, pattern: str) -> bool:
+    import fnmatch
+    norm = rel.replace("\\", "/")
+    pat = pattern.replace("\\", "/")
+    if fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch(norm, f"*{pat}*"):
+        return True
+    if "**/" in pat:
+        tail = pat.split("**/", 1)[1]
+        if fnmatch.fnmatch(norm, f"*{tail}") or fnmatch.fnmatch(pathlib.Path(norm).name, tail):
+            return True
+    return False
+
+
+def _evaluate_config_contracts(
+    repo: pathlib.Path,
+    targets: list[str],
+    keywords: list[str],
+) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str], str]]]:
+    """Evaluate repo-agnostic host_contract_cards and companion_rules from .gemini-devkit.json."""
+    cfg = _load_devkit_contract_config(repo)
+    kw_lower = {k.lower() for k in keywords if k}
+    matched_cards: list[tuple[str, list[str]]] = []
+    for card in cfg.get("host_contract_cards", []) or []:
+        if not isinstance(card, dict):
+            continue
+        globs = [str(g) for g in (card.get("when_any_path_glob") or [])]
+        ckws = [str(k).lower() for k in (card.get("when_any_keyword") or [])]
+        hit = any(_match_glob_or_sub(t, g) for t in targets for g in globs) or any(
+            ck in kw or kw in ck for ck in ckws for kw in kw_lower
+        )
+        if hit:
+            title = str(card.get("title") or card.get("id") or "Host Contract")
+            rules = [str(r) for r in (card.get("rules") or [])]
+            if rules:
+                matched_cards.append((title, rules))
+
+    matched_companions: list[tuple[str, list[str], str]] = []
+    for rule in cfg.get("companion_rules", []) or []:
+        if not isinstance(rule, dict):
+            continue
+        pat = str(rule.get("when_path_glob") or "")
+        if not pat:
+            continue
+        hit_files = [t for t in targets if _match_glob_or_sub(t, pat)]
+        if hit_files:
+            reqs = [str(r) for r in (rule.get("required_companions") or [])]
+            note = str(rule.get("note") or "")
+            if reqs:
+                matched_companions.append((", ".join(f"`{f}`" for f in hit_files[:4]), reqs, note))
+    return matched_cards, matched_companions
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate deterministic design preflight fact table.")
     ap.add_argument("--repo", default=".", help="Repository root")
@@ -303,8 +463,8 @@ def main() -> int:
                 seen.add(f)
                 targets.append(f)
 
-    if not targets:
-        raise SystemExit("No target files provided via --files or --spec.")
+    if not targets and not ns.keywords:
+        raise SystemExit("No target files or --keywords provided.")
 
     target_set = set(targets)
     cache, sha_fn = _get_devkit_cache(repo, disabled=ns.no_cache)
@@ -327,8 +487,10 @@ def main() -> int:
         "| :--- | ---: | :--- | :--- |",
     ]
 
-    detail_blocks: list[str] = ["## 2. Per-File 1-Hop Context, Permissions & Reality Hints", ""]
+    kws = _derive_keywords(targets, ns.keywords)
+    detail_blocks: list[str] = ["## 2. Per-File 1-Hop Context, Permissions, Reverse FKs & ModuleAPI Consumers", ""]
     missing: list[str] = []
+    monolith_alerts: list[str] = []
 
     for rel in targets:
         fp = (repo / rel).resolve()
@@ -343,14 +505,18 @@ def main() -> int:
             left = cap - line_cnt
             if left <= 0:
                 budget = f"FILE_GROWTH CAP {cap}L ({left}L left — extract helper)"
+                monolith_alerts.append(f"`{rel}` ({line_cnt}L/{cap}L cap)")
             elif left <= 50:
                 budget = f"NEAR GROWTH CAP {cap}L ({left}L left)"
+                monolith_alerts.append(f"`{rel}` ({line_cnt}L/{cap}L cap)")
             else:
                 budget = f"GROWTH CAP {cap}L ({left}L left)"
         elif line_cnt > 1000:
             budget = f"OVER 1000L (+{line_cnt - 1000}L)"
+            monolith_alerts.append(f"`{rel}` ({line_cnt}L > 1000L)")
         elif line_cnt >= 850:
             budget = "NEAR 1000L"
+            monolith_alerts.append(f"`{rel}` ({line_cnt}L, {1000 - line_cnt}L left)")
         else:
             budget = "OK"
         b_flag = "ADR-001 BASELINE" if rel in boundary_set else "—"
@@ -359,20 +525,31 @@ def main() -> int:
         prefixes: set[str] = set()
         unowned_svcs: list[str] = []
         hints: list[str] = []
+        rev_fks: list[str] = []
+        mod_apis: list[str] = []
         if fp.suffix == ".py":
             prefixes, unowned_svcs, hints = _inspect_python_file(fp, target_set)
+            tables, classes = _extract_model_tables_and_classes(fp)
+            if tables:
+                rev_fks = _find_reverse_fk_refs(repo, tables, rel, keywords=kws)
+            if tables or classes:
+                mod_apis = _find_module_api_consumers(repo, tables, classes)
         elif fp.suffix in {".ts", ".tsx"}:
             prefixes, hints = _inspect_ts_file(fp)
 
         perm_hits = _match_perm_rules(prefixes, perm_map) if prefixes else []
         callers, tests = _git_grep_refs(repo, rel)
 
-        if perm_hits or unowned_svcs or hints or callers or tests:
+        if perm_hits or unowned_svcs or hints or callers or tests or rev_fks or mod_apis:
             detail_blocks.append(f"### `{rel}` ({line_cnt}L)")
             if perm_hits:
                 detail_blocks.append("- **Permission Map**: " + "; ".join(perm_hits))
             if unowned_svcs:
                 detail_blocks.append("- **Unowned Imported Services**: " + ", ".join(f"`{s}`" for s in unowned_svcs))
+            if rev_fks:
+                detail_blocks.append("- **Reverse FK Refs (Guard Soft-Delete/Merge)**: " + "; ".join(rev_fks))
+            if mod_apis:
+                detail_blocks.append("- **Cross-Module `ModuleAPI` Consumers**: " + "; ".join(mod_apis))
             if hints:
                 detail_blocks.append("- **Reality Hints**: " + "; ".join(hints))
             if callers:
@@ -381,10 +558,16 @@ def main() -> int:
                 detail_blocks.append("- **Affected Tests**: " + ", ".join(f"`{t}`" for t in tests))
             detail_blocks.append("")
 
+    if monolith_alerts:
+        out.extend([
+            "",
+            "> **MONOLITH SPLIT REQUIRED** (zero net growth / <= 1000L): " + ", ".join(monolith_alerts) + ". Extract new model/service/router files instead of appending.",
+            "> **ALEMBIC GUARD**: Any new migration MUST set `revision` <= 32 chars (PostgreSQL `alembic_version.version_num VARCHAR(32)`).",
+        ])
+
     if missing:
         out.extend(["", f"> Missing files ({len(missing)}): " + ", ".join(f"`{m}`" for m in missing)])
 
-    kws = _derive_keywords(targets, ns.keywords)
     local_skills, spec_lines = _discover_local_skills_and_spec_index(repo, kws)
     discovery_blocks: list[str] = []
     if local_skills:
@@ -396,6 +579,24 @@ def main() -> int:
         discovery_blocks.extend(["## 4. Matched `docs/spec-design-index.md` Slices (Never Read Full 800L+ Index)", ""])
         for sln in spec_lines:
             discovery_blocks.append(f"- {sln}")
+        discovery_blocks.append("")
+
+    host_cards, companion_hits = _evaluate_config_contracts(repo, targets, kws)
+    if host_cards:
+        discovery_blocks.extend(["## 5. Host Contract Cards (From `.gemini-devkit.json`)", ""])
+        for title, rules in host_cards:
+            discovery_blocks.append(f"### {title}")
+            for r in rules:
+                discovery_blocks.append(f"- {r}")
+            discovery_blocks.append("")
+    if companion_hits:
+        discovery_blocks.extend(["## 6. Mandatory Companion Checklists (From `.gemini-devkit.json`)", ""])
+        for files_str, reqs, note in companion_hits:
+            discovery_blocks.append(f"- Triggered by {files_str}:")
+            for req in reqs:
+                discovery_blocks.append(f"  - [ ] {req}")
+            if note:
+                discovery_blocks.append(f"  - Note: {note}")
         discovery_blocks.append("")
 
     rendered = "\n".join(out + [""] + detail_blocks + discovery_blocks).rstrip() + "\n"

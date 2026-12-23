@@ -1,6 +1,6 @@
 ---
 name: gemini-deep-research
-description: Multi-track deep research on complex standards or architectures using parallel investigation tracks and verified primary sources.
+description: 'Multi-track deep research on external technical standards, RFCs, protocols, or cross-vendor architectures using parallel investigation tracks and verified primary sources. Do NOT load for local repo debugging, script/rendering troubleshooting, code reviews, or inspecting local docs/skill definitions.'
 ---
 
 # gemini-deep-research
@@ -23,3 +23,4 @@ Execute structured, multi-angle investigations where accuracy, primary evidence,
    - Lead with a 2-sentence executive summary and clear recommendation.
    - Present structured comparisons (tables/matrices) with 1-to-1 inline clickable citations.
    - Conclude with an **Unresolved / Open Risks** section listing any conflicting or missing evidence.
+   - In Mac-connected repos, archive the report as pure Markdown (`docs/reports/*.md`) and generate the static `.html` Canvas presentation via `gemini-file-ops/scripts/md_to_canvas_html.py`.

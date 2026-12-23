@@ -10,7 +10,7 @@
 
 | Skill 名称（kebab-case） | 定位与职责 | 核心协作工具 | 典型触发场景 |
 | :--- | :--- | :--- | :--- |
-| **`gemini-design`** | 2 轮输出契约优先可执行架构蓝图（含 Wave A/B 拆分、全调用方/兄弟处理器追踪、索引前导列与非延迟外键审计、3D/清单下限约束） | `dev_turbo.py ctx`、`trace --callers-only`、`check-docs` | 需求分析、架构设计、编写/原位更新 `docs/design/*.md` |
+| **`gemini-plan`** | 2 轮输出契约优先可执行架构蓝图（含 Wave A/B 拆分、全调用方/兄弟处理器追踪、索引前导列与非延迟外键审计、3D/清单下限约束） | `dev_turbo.py ctx`、`trace --callers-only`、`check-docs` | 需求分析、架构设计、编写/原位更新 `docs/design/*.md` |
 | **`gemini-workflow`** | 零弹窗多阶段可复用工作流编排器（`.agent/workflows/*.md` + 内置 `ponytail-swarm-loop` 等预设） | `lookup_skills`、`invoke_subagent`、`dev_turbo.py verify` | `/gemini-workflow`、多阶段流水线自动化执行与保存 |
 | **`gemini-dev-engine`** | 极速分析、契约锁死、`/fast` 并行改码与 `hooks.gate_cmds` 全门禁并发验收总控 | 内置 `client:*`、`dev_turbo.py`、`artifacts/planner/task.md` | 跨栈新功能开发、算法优化落地、复杂排障 |
 | **`gemini-swarm`** | 多智能体并行蜂群开发、Wave 0/0.5 全调用方与边界锁契约、`>=15` 文件冷启动 `@verifier` 验收 | `swarm_ctl.py`、`dev_swarm_dispatch`、`invoke_subagent` | `7+` 文件跨模块并行开发、`>25` 文件双波次交付 |

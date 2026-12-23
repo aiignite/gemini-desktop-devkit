@@ -426,26 +426,81 @@ def run_delta_repo_gates_and_routes(
             violations.append(f"[REPO_GATE:check_docs_stats.py] {' | '.join(err_lines[:4]) or f'exit {rc}'}")
             continue
         pre_cnt = 0
+        matched_any = False
+        has_repo_path_line = False
+        err_lines_all: list[str] = []
         for ln in out.splitlines():
             s = ln.strip()
-            if not s or s.startswith(("FAIL:", "OK:", "Hint:", "(run with")):
+            if not s or s.startswith(("OK:", "Hint:", "(run with")):
                 continue
+            err_lines_all.append(s)
+            if s.startswith("FAIL:"):
+                continue
+            if re.search(r"\b(?:backend|frontend|packages|scripts)/[\w./-]+\.(?:py|ts|tsx|json|md)\b", s):
+                has_repo_path_line = True
             matched = False
             for tf in touched_set:
                 if tf in s:
                     violations.append(f"[REPO_GATE:{script_name}] {s}")
                     matched = True
+                    matched_any = True
                     break
             if not matched and alembic_basenames:
                 for ab in alembic_basenames:
                     if ab in s:
                         violations.append(f"[REPO_GATE:{script_name}] {s}")
                         matched = True
+                        matched_any = True
                         break
             if not matched:
                 pre_cnt += 1
+        # Never silently swallow rc != 0 summary/count gates that output no per-file paths
+        if rc != 0 and not matched_any and not has_repo_path_line:
+            domain_prefixes = CORE_CHECK_DOMAINS.get(script_name)
+            domain_hit = bool(all_gates) or (domain_prefixes is None) or any(
+                tf.startswith(domain_prefixes) for tf in touched_set
+            )
+            if domain_hit:
+                tail = " | ".join(err_lines_all[:4]) or f"exit {rc}"
+                violations.append(f"[P0-BLOCKER][REPO_GATE:{script_name}] {tail}")
+                pre_cnt = 0
         if pre_cnt:
             pre_existing_counts[script_name] = pre_cnt
+
+    # Config-driven repo gate commands from .gemini-devkit.json (hooks.gate_cmds)
+    cfg_p = repo / ".gemini-devkit.json"
+    if cfg_p.is_file():
+        try:
+            cfg_obj = json.loads(cfg_p.read_text("utf-8"))
+            gate_cmds = (cfg_obj.get("hooks") or {}).get("gate_cmds") or []
+            for gitem in gate_cmds:
+                if not isinstance(gitem, dict):
+                    continue
+                gname = str(gitem.get("name") or "").strip()
+                gcmd = str(gitem.get("cmd") or "").strip()
+                prefixes = tuple(str(p) for p in (gitem.get("when_prefix") or []))
+                if not gname or not gcmd:
+                    continue
+                # Skip if already covered as a scripts/check_*.py run above
+                if any(gcmd.endswith(sn) for sn in gate_summary):
+                    continue
+                hit = bool(all_gates) or (not prefixes) or any(
+                    any(tf.startswith(px) or px in tf for px in prefixes) for tf in touched_set
+                )
+                if not hit:
+                    continue
+                try:
+                    gr = subprocess.run(gcmd, shell=True, cwd=repo, capture_output=True, text=True, check=False, timeout=gate_timeout)
+                    gout = ((gr.stdout or "") + "\n" + (gr.stderr or "")).strip()
+                    gate_summary[f"cfg:{gname}"] = "PASS" if gr.returncode == 0 else f"FAIL (exit {gr.returncode})"
+                    if gr.returncode != 0:
+                        g_lines = [l.strip() for l in gout.splitlines() if l.strip()][:4]
+                        violations.append(f"[P0-BLOCKER][CONFIG_GATE:{gname}] {' | '.join(g_lines) or f'exit {gr.returncode}'}")
+                except subprocess.TimeoutExpired:
+                    gate_summary[f"cfg:{gname}"] = f"FAIL (timeout >{gate_timeout}s)"
+                    violations.append(f"[P0-BLOCKER][CONFIG_GATE:{gname}] TIMEOUT (>{gate_timeout}s)")
+        except Exception:
+            pass
 
     return sorted(violations), dict(sorted(pre_existing_counts.items())), dict(sorted(gate_summary.items()))
 

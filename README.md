@@ -12,7 +12,7 @@
 | 维度 | 包含组件 | 解决的痛点 |
 | :--- | :--- | :--- |
 | **本地极速引擎 + 9 工具零弹窗 MCP** | `engine/dev_turbo.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py`、`dev_turbo_mcp.py` | 单轮 `<0.5s` 设计/审计探针（含 3 跳拓扑 + Python AST/大位集循环 + Three.js 3D 材质/剖切着色器雷达）、`trace --callers-only` 全调用方扫描、`debt` 技术债账本、`check-docs` 文档路径真实性校验，以及 `hooks.gate_cmds` 与 `verify_cmd` 联动门禁 |
-| **13 大通用全局 Skill 全家桶** | `gemini-design`、`gemini-workflow`、`gemini-dev-engine`、`gemini-swarm`、`gemini-file-ops`、`gemini-ponytail`、`gemini-ponytail-review`、`gemini-ponytail-audit`、`gemini-ponytail-debt`、`gemini-domain-router`、`gemini-frontend-design`、`gemini-media-intake`、`gemini-deep-research` | 完整闭环 `/plan → /fast → /swarm → /gemini-workflow → /gemini-ponytail-review`，统一内置免确认工具 + `RequiresNetworkAccess: false` 离线脚本优先策略，固化 6 大架构防漏契约 |
+| **13 大通用全局 Skill 全家桶** | `gemini-plan`、`gemini-workflow`、`gemini-dev-engine`、`gemini-swarm`、`gemini-file-ops`、`gemini-ponytail`、`gemini-ponytail-review`、`gemini-ponytail-audit`、`gemini-ponytail-debt`、`gemini-domain-router`、`gemini-frontend-design`、`gemini-media-intake`、`gemini-deep-research` | 完整闭环 `/plan → /fast → /swarm → /gemini-workflow → /gemini-ponytail-review`，统一内置免确认工具 + `RequiresNetworkAccess: false` 离线脚本优先策略，固化 6 大架构防漏契约 |
 | **新项目一键脚手架与技能镜像** | `gemini_devkit_setup.py init-config` / `sync-local-skills` | 自动探测目标仓库技术栈生成 `.gemini-devkit.json` + `.agent/workflows/ponytail-swarm-loop.md`，并将 13 个通用技能一键镜像到 `<repo>/.claude/skills/` |
 | **CUA 自动化 / 纯手工双模装配器** | `installer/gemini_devkit_setup.py` + `cua_automator.py` + `skill_packager.py` | SQLite `mode=ro` 只读幂等 Diff + `cua-driver` 无障碍树自动填表，或零依赖 `manual-guide --interactive` 剪贴板向导 |
 
@@ -38,7 +38,7 @@ gemini-desktop-devkit/
 │   ├── gemini-dev-engine/SKILL.md
 │   ├── gemini-swarm/SKILL.md
 │   ├── gemini-deep-research/SKILL.md
-│   ├── gemini-design/SKILL.md
+│   ├── gemini-plan/SKILL.md
 │   ├── gemini-file-ops/SKILL.md
 │   ├── gemini-frontend-design/SKILL.md
 │   ├── gemini-media-intake/SKILL.md

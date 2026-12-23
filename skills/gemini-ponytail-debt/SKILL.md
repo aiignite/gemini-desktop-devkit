@@ -1,6 +1,6 @@
 ---
 name: gemini-ponytail-debt
-description: Collect shortcuts and gemini-ponytail comments across the repo into a debt ledger and flag entries missing upgrade triggers.
+description: 'Collect shortcuts and gemini-ponytail comments across the repo into a debt ledger and flag entries missing upgrade triggers. Load ONLY when user asks to audit/list technical debt or ponytail shortcuts; do NOT load for general coding, reviews, or debugging.'
 ---
 
 # gemini-ponytail-debt

@@ -1,6 +1,6 @@
 ---
 name: gemini-media-intake
-description: Auto-intake downloaded AI images, TTS audio, or videos from outputs/inbox/ into project deliverables and verify integrity.
+description: 'Auto-intake downloaded AI images, TTS audio, or videos from outputs/inbox/ into project deliverables and verify integrity. Load ONLY when ingesting media assets from outputs/inbox/; do NOT load for general coding, docs, or debugging.'
 ---
 
 # gemini-media-intake

@@ -1,11 +1,11 @@
 ---
 name: gemini-domain-router
 description: >-
-  Fallback discovery router for unfamiliar repos when NOT running gemini-design. Do NOT co-load alongside gemini-design (design_preflight.py --keywords already auto-discovers repo-local .claude/.cursor/.agents skills and spec-design-index slices in 15ms).
+  Fallback discovery router for unfamiliar repos when NOT running gemini-plan. Do NOT co-load alongside gemini-plan (design_preflight.py --keywords already auto-discovers repo-local .claude/.cursor/.agents skills and spec-design-index slices in 15ms).
 ---
 # gemini-domain-router
 
-Lightweight fallback bridge to a repository's local conventions (`AGENTS.md`, `CLAUDE.md`, `.gemini-devkit.json`, `.claude/skills/`) when exploring an unfamiliar repo outside `gemini-design`.
+Lightweight fallback bridge to a repository's local conventions (`AGENTS.md`, `CLAUDE.md`, `.gemini-devkit.json`, `.claude/skills/`) when exploring an unfamiliar repo outside `gemini-plan`.
 
 ## Selective Discovery Steps
 

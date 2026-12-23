@@ -1,6 +1,6 @@
 ---
 name: gemini-ponytail
-description: Lazy senior dev mode: smallest change that solves the task + crisp plain-language reply. Supports lite, full, and ultra levels.
+description: 'Lazy senior dev mode: smallest change that solves the task + crisp plain-language reply (lite, full, ultra). Load ONLY when user explicitly invokes /ponytail or requests minimal/lazy senior-dev mode; do NOT auto-load on standard feature builds or routine <=2-file fixes (use gemini-dev-engine + gemini-file-ops instead).'
 ---
 
 # gemini-ponytail

@@ -20,7 +20,7 @@ def test_all_thirteen_universal_skills_validate_and_package(tmp_path: pathlib.Pa
         "gemini-dev-engine",
         "gemini-swarm",
         "gemini-deep-research",
-        "gemini-design",
+        "gemini-plan",
         "gemini-file-ops",
         "gemini-frontend-design",
         "gemini-media-intake",
@@ -35,11 +35,11 @@ def test_all_thirteen_universal_skills_validate_and_package(tmp_path: pathlib.Pa
 
     expected_multifile = {
         "gemini-file-ops": ["gemini-file-ops/scripts/verify_seams_and_gates.py"],
-        "gemini-design": [
-            "gemini-design/scripts/design_preflight.py",
-            "gemini-design/scripts/freeze_signatures.py",
-            "gemini-design/references/blueprint-9section-spec.md",
-            "gemini-design/references/host-agent-and-3d-rules.md",
+        "gemini-plan": [
+            "gemini-plan/scripts/design_preflight.py",
+            "gemini-plan/scripts/freeze_signatures.py",
+            "gemini-plan/references/blueprint-9section-spec.md",
+            "gemini-plan/references/host-agent-and-3d-rules.md",
         ],
         "gemini-dev-engine": ["gemini-dev-engine/references/trust-boundary-and-host-io.md"],
         "gemini-swarm": ["gemini-swarm/references/worker-prompt-template.md"],
@@ -109,10 +109,10 @@ def test_init_config_and_sync_local_skills_cli(tmp_path: pathlib.Path) -> None:
 
     # Sync subset of skills, then verify idempotent skip without --force
     rc_sync = gemini_devkit_setup.main(
-        ["sync-local-skills", "--repo", str(repo), "--only", "gemini-design,gemini-ponytail-review"]
+        ["sync-local-skills", "--repo", str(repo), "--only", "gemini-plan,gemini-ponytail-review"]
     )
     assert rc_sync == 0
-    assert (repo / ".claude" / "skills" / "gemini-design" / "SKILL.md").is_file()
+    assert (repo / ".claude" / "skills" / "gemini-plan" / "SKILL.md").is_file()
     assert (repo / ".claude" / "skills" / "gemini-ponytail-review" / "SKILL.md").is_file()
 
 

@@ -1,0 +1,164 @@
+{
+  "project_name": "AIIgnitePLM",
+  "map_output": "docs/AI_MAP.md",
+  "skill_roots": [
+    ".claude/skills",
+    ".cursor/skills",
+    ".trae/skills"
+  ],
+  "doc_roots": [
+    "docs",
+    "AGENTS.md"
+  ],
+  "ignore_dirs": [
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    "__pycache__",
+    "backups",
+    "outputs",
+    "offline-packages",
+    "platform",
+    ".tmp_agent"
+  ],
+  "hooks": {
+    "design_pack_cmd": "python3 scripts/plm_turbo.py design-pack {keywords} {files_flag}",
+    "audit_pack_cmd": "python3 scripts/plm_turbo.py audit-pack {targets}",
+    "verify_cmd": "python3 scripts/plm_turbo.py verify --strict-lines {files} {pytest_flag} {vitest_flag}",
+    "gate_cmds": [
+      {
+        "name": "service_module_boundary",
+        "cmd": "python3 scripts/check_service_module_boundary.py",
+        "when_prefix": [
+          "backend/app/services/"
+        ]
+      },
+      {
+        "name": "deps_unpinned",
+        "cmd": "python3 scripts/check_deps_unpinned.py",
+        "when_prefix": [
+          "backend/requirements",
+          "frontend/package.json"
+        ]
+      },
+      {
+        "name": "backend_antipatterns",
+        "cmd": "python3 scripts/check_backend_antipatterns.py",
+        "when_prefix": [
+          "backend/app/"
+        ]
+      },
+      {
+        "name": "glb_bounds",
+        "cmd": "python3 scripts/check_glb_bounds.py",
+        "when_prefix": [
+          "frontend/src/components/DigitalTwin3D/"
+        ]
+      },
+      {
+        "name": "manuals_check",
+        "cmd": "npm --prefix frontend run manuals:check",
+        "when_prefix": [
+          "frontend/src/pages/"
+        ]
+      },
+      {
+        "name": "skill_manifest_v1_count",
+        "cmd": "python3 scripts/check_skill_manifest_v1_count.py",
+        "when_prefix": [
+          "backend/app/services/ai_skills/",
+          "skills_content/"
+        ]
+      }
+    ]
+  },
+  "guardrails": {
+    "max_new_file_lines": 1000,
+    "monolith_baseline": "scripts/monolith_line_baseline.json",
+    "forbid_ts_any": true,
+    "check_ts_relative_imports": true,
+    "check_doc_code_paths": true
+  },
+  "host_contract_cards": [
+    {
+      "id": "workflow_host_contracts",
+      "title": "Workflow Engine & Template Host Contracts",
+      "when_any_path_glob": [
+        "*workflow*",
+        "*builtin_templates*",
+        "*callback*"
+      ],
+      "when_any_keyword": [
+        "workflow",
+        "工作流",
+        "审批",
+        "template",
+        "sod"
+      ],
+      "rules": [
+        "SoD (Segregation of Duties): 同一用户禁止连续审批相邻节点，集成测试必须使用不同审批人账号跑完完整多级节点。",
+        "审批上下文变量名必须严格使用宿主约定的 `last_approver_id` / `last_approver_name`。",
+        "所有模板节点角色必须在 `backend/app/seeds/seed_enterprise_role_matrix.py` 合法角色集合内。"
+      ]
+    },
+    {
+      "id": "tool_registry_contracts",
+      "title": "AI ToolRegistry Settlement & Read/Write Separation",
+      "when_any_path_glob": [
+        "*ai_tools*",
+        "*tool_registry*",
+        "*skill*"
+      ],
+      "when_any_keyword": [
+        "tool_registry",
+        "toolregistry",
+        "writes_db",
+        "settle",
+        "ai_tools",
+        "授权",
+        "借用"
+      ],
+      "rules": [
+        "`_settle_after_tool` 对 `success=False` 会触发外层事务回滚；安全拦截/审计日志必须保证独立持久化或防回滚，且测试须在 `ToolRegistry.execute` 返回后查库断言审计记录留存。",
+        "严守 `writes_db` 读写分离红线：`writes_db=False` 工具及其 1-Hop 调用的 `app.services.*` 函数禁止执行 `db.commit()` / `db.flush()` / 写库 `execute(update/insert/delete)`。",
+        "聊天授权/借用测试必须经 `_resolve_turn_skills` -> `ToolRegistry.execute` 完整入口执行，并对称覆盖 REST 与 AI Tool 双入口。"
+      ]
+    }
+  ],
+  "companion_rules": [
+    {
+      "id": "frontend_page_manual",
+      "when_path_glob": "frontend/src/pages/**/*.tsx",
+      "required_companions": [
+        "frontend/src/manuals/data/<key>.json（新增页面配套操作手册）",
+        "运行 `npm --prefix frontend run manuals:check` 通过"
+      ],
+      "note": "新增前端业务页面必须同步注册手册条目与导航路由。"
+    },
+    {
+      "id": "ai_skill_content",
+      "when_path_glob": "**/skills_content/*/SKILL.md",
+      "required_companions": [
+        "更新 `manifest.json` 技能清单与版本计数",
+        "确认 DB 入库/seed 挂载点与 `check_skill_manifest_v1_count.py` 一致"
+      ]
+    },
+    {
+      "id": "backend_seed_wiring",
+      "when_path_glob": "backend/app/seeds/**/seed_*.py",
+      "required_companions": [
+        "挂载到 `init_db` / `seed_data` 调用链（禁止 0 调用方孤岛种子脚本）"
+      ]
+    },
+    {
+      "id": "frontend_service_export",
+      "when_path_glob": "frontend/src/services/**/*.ts",
+      "required_companions": [
+        "在 `frontend/src/services/index.ts` 汇总导出新增服务模块"
+      ]
+    }
+  ]
+}

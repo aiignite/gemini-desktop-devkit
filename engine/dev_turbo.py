@@ -593,8 +593,9 @@ def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> di
     rg_bin = _find_rg_bin()
     candidates: list[tuple[str, int, str]] = []
 
+    debt_exts = CODE_EXTENSIONS | {".sh", ".yaml", ".yml", ".toml"}
     if rg_bin:
-        cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|gemini-ponytail)\s*:"]
+        cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|gemini-ponytail)\s*:", "--glob", "!*.md"]
         for ig in _ignore_set(cfg):
             cmd.extend(["--glob", f"!{ig}/**"])
         if scoped:
@@ -605,7 +606,10 @@ def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> di
         for ln in res.stdout.splitlines():
             parts = ln.split(":", 2)
             if len(parts) == 3 and parts[1].isdigit():
-                candidates.append((parts[0].removeprefix("./"), int(parts[1]), parts[2]))
+                rel_p = parts[0].removeprefix("./")
+                if pathlib.Path(rel_p).suffix.lower() not in debt_exts:
+                    continue
+                candidates.append((rel_p, int(parts[1]), parts[2]))
     else:
         for f in list_repo_files(repo, cfg):
             rel_p = str(f.relative_to(repo))
@@ -621,7 +625,10 @@ def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> di
                 continue
 
     items: list[dict[str, Any]] = []
+    quoted_marker_re = re.compile(r"['\"`]\s*(?:#|//|/\*+)\s*(?:shortcut|gemini-ponytail)\s*:", re.I)
     for rel_p, lno, ln in candidates:
+        if quoted_marker_re.search(ln):
+            continue
         m = SHORTCUT_RE.search(ln)
         if not m:
             continue

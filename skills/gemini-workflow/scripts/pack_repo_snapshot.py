@@ -116,6 +116,77 @@ def _shard_path(base_out: pathlib.Path, idx: int, total: int) -> pathlib.Path:
     return base_out.with_name(f"{base_out.stem}.part{idx:02d}{base_out.suffix}")
 
 
+
+def _extract_2hop_callee_bodies(
+    repo: pathlib.Path,
+    selected: list[tuple[str, pathlib.Path, int]],
+    max_fn_lines: int = 120,
+    max_total_bytes: int = 150 * 1024,
+) -> str:
+    """Extract bounded 1-2 hop imported Python callee function bodies for Cloud subagent visibility."""
+    import ast as _ast
+    selected_set = {rel for rel, _, _ in selected}
+    blocks: list[str] = []
+    seen_keys: set[tuple[str, str]] = set()
+    total_bytes = 0
+
+    for rel, fp, _ in selected:
+        if not rel.endswith(".py"):
+            continue
+        try:
+            tree = _ast.parse(fp.read_text("utf-8", errors="replace"), filename=rel)
+        except SyntaxError:
+            continue
+        for node in _ast.walk(tree):
+            if not isinstance(node, _ast.ImportFrom) or not node.module:
+                continue
+            mod_rel = node.module.replace(".", "/")
+            cand = next(
+                (
+                    c
+                    for c in (
+                        repo / f"{mod_rel}.py",
+                        repo / f"backend/{mod_rel}.py",
+                        repo / f"{mod_rel}/__init__.py",
+                        repo / f"backend/{mod_rel}/__init__.py",
+                    )
+                    if c.is_file()
+                ),
+                None,
+            )
+            if cand is None:
+                continue
+            crel = str(cand.relative_to(repo))
+            if crel in selected_set:
+                continue
+            try:
+                clines = cand.read_text("utf-8", errors="replace").splitlines()
+                ctree = _ast.parse("\n".join(clines), filename=crel)
+            except SyntaxError:
+                continue
+            wanted = {a.name for a in node.names}
+            for cn in ctree.body:
+                if isinstance(cn, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)) and cn.name in wanted:
+                    key = (crel, cn.name)
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    s_ln = max(1, getattr(cn, "lineno", 1))
+                    e_ln = min(len(clines), getattr(cn, "end_lineno", s_ln + 40))
+                    if e_ln - s_ln + 1 > max_fn_lines:
+                        e_ln = s_ln + max_fn_lines - 1
+                        trunc = "\n# ... (truncated to 120L cap)"
+                    else:
+                        trunc = ""
+                    snippet = f"### `{crel}:{s_ln}-{e_ln}` (`{cn.name}`)\n```python\n" + "\n".join(clines[s_ln - 1 : e_ln]) + trunc + "\n```\n"
+                    b_sz = len(snippet.encode("utf-8"))
+                    if total_bytes + b_sz > max_total_bytes:
+                        return "\n".join(blocks)
+                    blocks.append(snippet)
+                    total_bytes += b_sz
+    return "\n".join(blocks)
+
+
 def _discover_auto_3hop_scope(repo: pathlib.Path, base_ref: str, max_files: int = 250) -> tuple[list[str], int]:
     """Resolve priority-ordered touched files + core contracts + 1-hop Python imports + domain tests."""
     touched: set[str] = set()
@@ -133,6 +204,9 @@ def _discover_auto_3hop_scope(repo: pathlib.Path, base_ref: str, max_files: int 
                 touched.add(rel)
 
     core_refs: list[str] = []
+    agents_md = repo / "AGENTS.md"
+    if agents_md.is_file() and agents_md.stat().st_size <= 128 * 1024:
+        core_refs.append("AGENTS.md")
     if any(f.startswith("backend/app/") for f in touched):
         for core_ref in (
             "backend/app/shared/api_permission_map.py",
@@ -183,10 +257,11 @@ def _compute_snapshot_input_hash(
     diff_bytes: bytes,
     extra_files: list[str],
     max_part_mb: float,
+    out_format: str = "tar.gz",
 ) -> str:
     import hashlib
     h = hashlib.sha256()
-    h.update(f"snap_v1|part={max_part_mb}".encode("utf-8"))
+    h.update(f"snap_v2|fmt={out_format}|part={max_part_mb}".encode("utf-8"))
     for rel, fp, sz in selected:
         try:
             st = fp.stat()
@@ -209,7 +284,8 @@ def _compute_snapshot_input_hash(
 def main() -> int:
     ap = argparse.ArgumentParser(description="Pack auto-sharded source snapshot (.tar.gz) for Cloud sandbox subagents.")
     ap.add_argument("--repo", default=".", help="Path to git repository root")
-    ap.add_argument("--out", required=True, help="Output .tar.gz path (sharded as .part01.tar.gz if needed)")
+    ap.add_argument("--out", required=True, help="Output path (.md/.txt for zero-popup plain-text bundle, or .tar.gz)")
+    ap.add_argument("--format", choices=("auto", "bundle-md", "tar.gz"), default="auto", help="Output format: auto detects .md/.txt as bundle-md (zero-popup plain text), else tar.gz")
     ap.add_argument("--scope", nargs="*", default=[], help="Optional repo-relative subdirectories/files to limit snapshot")
     ap.add_argument("--auto-3hop", action="store_true", help="Auto-pack touched files + 1-hop Python imports + core auth/config contracts")
     ap.add_argument("--max-files", type=int, default=0, help="Max files in --auto-3hop closure (default: 250 when --auto-3hop is set, 0 = unlimited)")
@@ -289,7 +365,10 @@ def main() -> int:
         if df.returncode == 0:
             diff_bytes = df.stdout[: 512 * 1024]
 
-    snap_hash = _compute_snapshot_input_hash(selected, status_bytes, diff_bytes, ns.extra_file, ns.max_part_mb)
+    out_format = ns.format
+    if out_format == "auto":
+        out_format = "bundle-md" if out_p.suffix.lower() in {".md", ".txt"} else "tar.gz"
+    snap_hash = _compute_snapshot_input_hash(selected, status_bytes, diff_bytes, ns.extra_file, ns.max_part_mb, out_format)
     cache_hit = False
     archive_records: list[dict[str, object]] = []
     total_shards = len(shards)
@@ -313,20 +392,45 @@ def main() -> int:
         import gzip
         for idx, items in enumerate(shards, 1):
             sp = _shard_path(out_p, idx, total_shards)
-            with sp.open("wb") as raw_fh, gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, compresslevel=6, mtime=0) as gz:
-                with tarfile.open(fileobj=gz, mode="w") as tf:
-                    for rel, fp, _ in items:
-                        tf.add(fp, arcname=rel, recursive=False, filter=_normalize_tarinfo)
+            if out_format == "bundle-md":
+                with sp.open("w", encoding="utf-8", newline="\n") as out_fh:
+                    out_fh.write(f"# Repo Snapshot Bundle (Shard {idx}/{total_shards})\n\n")
                     if idx == 1:
                         if not ns.no_diff_meta:
                             if status_bytes:
-                                _add_bytes(tf, ".snapshot_meta/git_status.txt", status_bytes)
+                                out_fh.write("=== FILE: .snapshot_meta/git_status.txt ===\n")
+                                out_fh.write(status_bytes.decode("utf-8", "replace").rstrip("\n") + "\n\n")
                             if diff_bytes:
-                                _add_bytes(tf, ".snapshot_meta/git_diff.patch", diff_bytes)
+                                out_fh.write("=== FILE: .snapshot_meta/git_diff.patch ===\n")
+                                out_fh.write(diff_bytes.decode("utf-8", "replace").rstrip("\n") + "\n\n")
                         for ef in sorted(ns.extra_file):
                             ep = pathlib.Path(ef).expanduser().resolve()
                             if ep.is_file():
-                                tf.add(ep, arcname=f".snapshot_meta/{ep.name}", recursive=False, filter=_normalize_tarinfo)
+                                out_fh.write(f"=== FILE: .snapshot_meta/{ep.name} ===\n")
+                                out_fh.write(ep.read_text("utf-8", errors="replace").rstrip("\n") + "\n\n")
+                        if ns.auto_3hop:
+                            callee_md = _extract_2hop_callee_bodies(repo, selected)
+                            if callee_md.strip():
+                                out_fh.write("=== FILE: .snapshot_meta/callee_bodies_2hop.md ===\n")
+                                out_fh.write(callee_md.rstrip("\n") + "\n\n")
+                    for rel, fp, _ in items:
+                        out_fh.write(f"=== FILE: {rel} ===\n")
+                        out_fh.write(fp.read_text("utf-8", errors="replace").rstrip("\n") + "\n\n")
+            else:
+                with sp.open("wb") as raw_fh, gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, compresslevel=6, mtime=0) as gz:
+                    with tarfile.open(fileobj=gz, mode="w") as tf:
+                        for rel, fp, _ in items:
+                            tf.add(fp, arcname=rel, recursive=False, filter=_normalize_tarinfo)
+                        if idx == 1:
+                            if not ns.no_diff_meta:
+                                if status_bytes:
+                                    _add_bytes(tf, ".snapshot_meta/git_status.txt", status_bytes)
+                                if diff_bytes:
+                                    _add_bytes(tf, ".snapshot_meta/git_diff.patch", diff_bytes)
+                            for ef in sorted(ns.extra_file):
+                                ep = pathlib.Path(ef).expanduser().resolve()
+                                if ep.is_file():
+                                    tf.add(ep, arcname=f".snapshot_meta/{ep.name}", recursive=False, filter=_normalize_tarinfo)
             archive_records.append({
                 "path": str(sp),
                 "files": len(items),

@@ -776,11 +776,26 @@ def check_alembic_single_head(repo: pathlib.Path, touched: list[str]) -> list[st
         revs.add(rev)
         rev_to_rel[rev] = rel
         down_list: list[str] = []
-        dm = re.search(r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*(.+)$', txt, re.M)
-        if dm:
-            for p in re.findall(r'["\']([^"\']+)["\']', dm.group(1)):
-                parents.add(p)
-                down_list.append(p)
+        try:
+            tree = ast.parse(txt)
+            for node in tree.body:
+                tname, vnode = None, None
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    tname, vnode = node.targets[0].id, node.value
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    tname, vnode = node.target.id, node.value
+                if tname == "down_revision" and vnode is not None:
+                    if isinstance(vnode, ast.Constant) and isinstance(vnode.value, str):
+                        parents.add(vnode.value); down_list.append(vnode.value)
+                    elif isinstance(vnode, (ast.Tuple, ast.List, ast.Set)):
+                        for elt in vnode.elts:
+                            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                parents.add(elt.value); down_list.append(elt.value)
+        except SyntaxError:
+            dm = re.search(r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*(.+)$', txt, re.M)
+            if dm:
+                for p in re.findall(r'["\']([^"\']+)["\']', dm.group(1)):
+                    parents.add(p); down_list.append(p)
         rel_to_meta[rel] = (rev, down_list)
 
     untracked_revs: set[str] = set()
@@ -1143,8 +1158,157 @@ def scan_python_ast_and_security(
         if ref_cnt == 0:
             issues.append(f"[ORPHAN_BACKEND_MODULE] {orel} (`{stem}`) has 0 non-test runtime imports in `backend/app/`")
 
+    issues.extend(_probe_readonly_tool_1hop_db_write(repo, touched))
+    issues.extend(_probe_seed_orphan_modules(repo, touched, added_set))
     issues.extend(check_alembic_single_head(repo, touched))
     return issues
+
+
+
+def _probe_readonly_tool_1hop_db_write(repo: pathlib.Path, touched: list[str]) -> list[str]:
+    """Detect writes_db=False tools whose 1-hop imported service callee performs DB writes."""
+    findings: list[str] = []
+    write_methods = {"commit", "flush"}
+    write_sql_calls = {"update", "insert", "delete"}
+    for rel in touched:
+        if not rel.endswith(".py") or "/tests/" in f"/{rel}" or pathlib.Path(rel).name.startswith("test_"):
+            continue
+        fp = repo / rel
+        if not fp.is_file():
+            continue
+        src = fp.read_text("utf-8", errors="replace")
+        if "writes_db" not in src:
+            continue
+        try:
+            tree = ast.parse(src, filename=rel)
+        except SyntaxError:
+            continue
+
+        # Collect imported symbols -> candidate repo .py paths
+        sym_to_mod: dict[str, tuple[str, str]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                mod = node.module
+                for alias in node.names:
+                    local_name = alias.asname or alias.name
+                    sym_to_mod[local_name] = (mod, alias.name)
+
+        # Find functions/classes/calls explicitly marked writes_db=False
+        readonly_funcs: list[tuple[str, int, ast.AST]] = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call):
+                        for kw in dec.keywords:
+                            if kw.arg == "writes_db" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+                                readonly_funcs.append((node.name, node.lineno, node))
+            elif isinstance(node, ast.Call):
+                has_ro = any(
+                    kw.arg == "writes_db" and isinstance(kw.value, ast.Constant) and kw.value.value is False
+                    for kw in node.keywords
+                )
+                if has_ro:
+                    for kw in node.keywords:
+                        if kw.arg in {"handler", "func", "fn"} and isinstance(kw.value, ast.Name):
+                            target_fn_name = kw.value.id
+                            for fn_node in tree.body:
+                                if isinstance(fn_node, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn_node.name == target_fn_name:
+                                    readonly_funcs.append((fn_node.name, fn_node.lineno, fn_node))
+
+        if not readonly_funcs:
+            continue
+
+        for fn_name, fn_line, fn_node in readonly_funcs:
+            called_syms: set[str] = set()
+            for sub in ast.walk(fn_node):
+                if isinstance(sub, ast.Call):
+                    if isinstance(sub.func, ast.Name):
+                        called_syms.add(sub.func.id)
+                    elif isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name):
+                        called_syms.add(sub.func.value.id)
+            for sym in sorted(called_syms):
+                if sym not in sym_to_mod:
+                    continue
+                mod, orig_name = sym_to_mod[sym]
+                if "service" not in mod and "repo" not in mod:
+                    continue
+                mod_rel = mod.replace(".", "/")
+                cand_paths = [
+                    repo / f"{mod_rel}.py",
+                    repo / f"backend/{mod_rel}.py",
+                    repo / f"{mod_rel}/__init__.py",
+                    repo / f"backend/{mod_rel}/__init__.py",
+                ]
+                target_fp = next((c for c in cand_paths if c.is_file()), None)
+                if target_fp is None:
+                    continue
+                try:
+                    t_tree = ast.parse(target_fp.read_text("utf-8", errors="replace"), filename=str(target_fp))
+                except SyntaxError:
+                    continue
+                for tnode in ast.walk(t_tree):
+                    if isinstance(tnode, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and tnode.name == orig_name:
+                        for inner in ast.walk(tnode):
+                            if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute):
+                                attr = inner.func.attr
+                                if attr in write_methods:
+                                    findings.append(
+                                        f"[TOOL_READONLY_1HOP_DB_WRITE] {rel}:L{fn_line} (`{fn_name}`, writes_db=False) calls `{mod}.{orig_name}` which executes `.{attr}()` at {target_fp.relative_to(repo)}:L{inner.lineno}"
+                                    )
+                                    break
+                                if attr == "execute" and inner.args:
+                                    a0 = inner.args[0]
+                                    if isinstance(a0, ast.Call) and isinstance(a0.func, ast.Name) and a0.func.id in write_sql_calls:
+                                        findings.append(
+                                            f"[TOOL_READONLY_1HOP_DB_WRITE] {rel}:L{fn_line} (`{fn_name}`, writes_db=False) calls `{mod}.{orig_name}` which executes `{a0.func.id}(...)` at {target_fp.relative_to(repo)}:L{inner.lineno}"
+                                        )
+                                        break
+    return findings
+
+
+def _probe_seed_orphan_modules(repo: pathlib.Path, touched: list[str], added_set: set[str]) -> list[str]:
+    """Detect newly added seeds/**/seed_*.py files with 0 non-test callers."""
+    findings: list[str] = []
+    for rel in touched:
+        norm = rel.replace("\\", "/")
+        p = pathlib.Path(norm)
+        if not (p.name.startswith("seed_") and p.suffix == ".py" and "/seeds/" in f"/{norm}"):
+            continue
+        if added_set and rel not in added_set:
+            continue
+        fp = repo / rel
+        if not fp.is_file():
+            continue
+        stem = p.stem
+        # Collect top-level seed_* functions in this file
+        syms = [stem]
+        try:
+            tree = ast.parse(fp.read_text("utf-8", errors="replace"), filename=rel)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("seed_"):
+                    syms.append(node.name)
+        except SyntaxError:
+            pass
+        # Search parent app tree (e.g. backend/app or parent of seeds/)
+        parts = p.parts
+        seed_idx = parts.index("seeds")
+        search_root = repo.joinpath(*parts[:seed_idx]) if seed_idx > 0 else repo
+        has_caller = False
+        for pyf in search_root.rglob("*.py"):
+            if pyf.resolve() == fp.resolve():
+                continue
+            rstr = str(pyf.relative_to(repo))
+            if "/tests/" in f"/{rstr}" or pyf.name.startswith("test_") or "/__pycache__/" in f"/{rstr}":
+                continue
+            txt = pyf.read_text("utf-8", errors="replace")
+            if any(re.search(rf"\b{re.escape(sym)}\b", txt) for sym in syms):
+                has_caller = True
+                break
+        if not has_caller:
+            findings.append(
+                f"[SEED_ORPHAN_NO_CALLER] {rel} (`{stem}`) has 0 non-test callers under `{search_root.relative_to(repo)}`; wire into init_db/seed_data"
+            )
+    return findings
 
 
 def main() -> int:

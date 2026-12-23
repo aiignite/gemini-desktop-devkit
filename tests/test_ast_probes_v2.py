@@ -475,7 +475,7 @@ vi.mock('../contexts/AppContext', async (importOriginal) => {
 
 def test_design_preflight_auto_discovers_local_skills_and_spec_index(tmp_path: pathlib.Path) -> None:
     import subprocess
-    preflight_script = DEVKIT_ROOT / "skills/gemini-design/scripts/design_preflight.py"
+    preflight_script = DEVKIT_ROOT / "skills/gemini-plan/scripts/design_preflight.py"
     _write(tmp_path, "backend/app/routers/project/sample_router.py", "router = None\n")
     _write(
         tmp_path,

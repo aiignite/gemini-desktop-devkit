@@ -1,6 +1,6 @@
 ---
 name: gemini-swarm
-description: 'Orchestrate Gemini App dual-plane multi-volume execution (5-20 files/volume): Wave 0.5 AST signature freeze, local batch writes, parallel Cloud VM read-only audit/review subagents, and explicit multi-agent 3-role (Orchestrator + dynamic N Workers + Verifier) mode.'
+description: 'Orchestrate explicit multi-agent 3-role execution (Orchestrator + dynamic N Workers + Verifier) or multi-volume suites (5-20 files/volume) with Wave 0.5 AST signature freeze and parallel Cloud VM read-only audits. Load ONLY when prompt explicitly requests 多代理/多智能体/multi-agent or multi-volume swarm execution; do NOT load for single-volume features, <=15-file edits, or read-only debugging.'
 allowed-tools: client default_api conversations
 ---
 # gemini-swarm
@@ -33,7 +33,7 @@ Because `invoke_subagent` runs on the **Cloud VM** and cannot directly write to 
 
 3. **Implementation (Default Local Batch OR Explicit `N`-Worker Multi-Agent)**:
    - **Default Mode**: Apply production code edits locally in clean batches (zero mock generators in production code), write full-`app.main:app` + real-DB + external-fixture tests, and run existing domain regression suites locally.
-   - **Multi-Agent Mode (`多代理` / `多智能体` / `multi-agent`)**: Pack 1 repo snapshot (`pack_repo_snapshot.py --repo <repo_root> --extra-file "$GEMINI_WORKSPACE_DIR/_wave05_signatures.md" --out "$GEMINI_WORKSPACE_DIR/swarm_snap.tar.gz" --json`), obtain 1 shared `contrib://` URI (`client:view_file(AsUri=true)`), launch `N` parallel Worker Agents (`invoke_subagent` with template §4), then atomically merge all staged patches locally and run local tests.
+   - **Multi-Agent Mode (`多代理` / `多智能体` / `multi-agent`)**: Pack 1 repo snapshot (`pack_repo_snapshot.py --repo <repo_root> --extra-file "$GEMINI_WORKSPACE_DIR/_wave05_signatures.md" --out "$GEMINI_WORKSPACE_DIR/swarm_snap.md" --json`), obtain 1 shared `contrib://` URI (`client:view_file(AsUri=true)`), launch `N` parallel Worker Agents (`invoke_subagent` with template §4), then atomically merge all staged patches locally and run local tests.
 
 4. **Deterministic Seam Gate + Independent Cloud Verifier(s)**:
    - Run local tests (`pytest` + `./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile /tmp/plm-tsc.tsbuildinfo`) AND `verify_seams_and_gates.py --repo <repo_root>` until both exit `0`.

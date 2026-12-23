@@ -54,3 +54,18 @@ Write in plain, direct language matching the user's query language:
    - **Verdict**: Ship or hold + ordered remediation sequence (and whether spec status must stay `ready`/`in-progress`).
    - **Lean**: Estimated lines / duplicate files removable without new dependencies.
    - **Not checked**: Hardware, OS, or live-DB gates that could not be executed locally.
+
+## 3. Concurrent Audit/Review Subagent KV-Cache Shared-Prefix Template
+
+When dispatching `>= 2` concurrent Cloud read-only audit/review tracks, keep the leading block **byte-identical** across all sibling prompts and place Track/Scope differences at the **bottom** so sibling subagents share Prompt Prefix KV-Cache:
+
+```text
+[SHARED PREFIX — KEEP BYTE-IDENTICAL ACROSS CONCURRENT TRACKS]
+Shared Extracted Snapshot Dir (world-readable, prepared by parent via `materialize_contrib` + `chmod -R a+rX`): `/working_dir/<parent_conv_id>/audit_src/`
+Step 1: Inspect files directly under `/working_dir/<parent_conv_id>/audit_src/` (fallback: if a `contrib://` URI is passed and `materialize_contrib` is declared, extract via `tar -xzf` in `/working_dir/<your_conv_id>/`).
+Step 2: Hunt all 6 failure classes (Broken Seams/F821, Security/RBAC/Fail-Open, Production Fakery/Stubs, DB Schema/Multi-Worker, Scale/Event-Loop, Fake-Green Tests) within `<= 15` steps.
+Output Cap: Return ONLY ranked findings (`file:line` + 4-part summary) strictly `<= 4 KB` (`<= 1,500` words).
+
+[TRACK-SPECIFIC ASSIGNMENT]
+Track / Scope: <Track A Backend/Security | Track B Frontend/Tests | Domain X>
+```

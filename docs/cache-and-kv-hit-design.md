@@ -73,7 +73,7 @@
 | 技能 | 接入层级 | 变更文件 | 无冲突保证 |
 | :--- | :--- | :--- | :--- |
 | `gemini-file-ops` | L1 + L2 + L3 + L4 | `_cache_store.py`、`_ast_probes.py`、`verify_seams_and_gates.py`、`SKILL.md` | CLI 100% 向后兼容；`SKILL.md` 维持精简；支持 `--no-cache` |
-| `gemini-design` | L2 | `design_preflight.py` | 权限表与基线严格按文件 `sha256` 校验，零猜测事实不变 |
+| `gemini-plan` | L2 | `design_preflight.py` | 权限表与基线严格按文件 `sha256` 校验，零猜测事实不变 |
 | `gemini-ponytail-review` | L2 + L3 | `build_3hop_review_pack.py` | 仅复用确定性门禁雷达与权限表，绝不缓存 LLM 审查结论 |
 | `gemini-ponytail-audit` | L1 + L4 | `references/redteam-6classes-and-format.md` | 只读审计不变，并发 Track 共享前缀提升 KV 命中率 |
 | `gemini-workflow` | L3 + L4 | `pack_repo_snapshot.py`、`SKILL.md` | 单卷串行、`--strict` 与 Honest `implemented` 阈值不变 |

@@ -1,6 +1,6 @@
 ---
 name: gemini-ponytail-review
-description: 'Read-only 3-hop code & spec quality review (correctness, security, load, tests, lean). Uses local 3-hop packs + AST probes, with optional Cloud VM subagent escalation for strict/high-risk changes.'
+description: 'Read-only 3-hop code & spec quality review (correctness, security, load, tests, lean) for a specific PR, diff, or design spec using local 3-hop packs + AST probes (optional Cloud VM escalation). Do NOT load for single-script rendering/format debugging or full-repo audits (use gemini-ponytail-audit for module/repo-wide red-team audits).'
 ---
 # gemini-ponytail-review
 
@@ -28,7 +28,7 @@ Review uncommitted changes, a commit, a PR, or a `docs/design/` blueprint (Stage
 3. **Routing & Cloud Subagent Escalation**:
    - **Local Default (`<= 15` files, single-volume, non-P0)**: Inspect `review_3hop.md` + targeted `dev_turbo.py pack --slices` locally; no cloud upload needed.
    - **Cloud Escalation (`--strict`, P0 security/auth/migration, or multi-volume)**: Bundle touched files, 1-hop imports, core auth/config contracts, and `review_3hop.md` in one shot:
-     `python3 <repo_root>/packages/gemini-desktop-devkit/skills/gemini-workflow/scripts/pack_repo_snapshot.py --repo <repo_root> --auto-3hop --extra-file "$GEMINI_WORKSPACE_DIR/review_3hop.md" --out "$GEMINI_WORKSPACE_DIR/review_snap.tar.gz"`
+     `python3 <repo_root>/packages/gemini-desktop-devkit/skills/gemini-workflow/scripts/pack_repo_snapshot.py --repo <repo_root> --auto-3hop --extra-file "$GEMINI_WORKSPACE_DIR/review_3hop.md" --out "$GEMINI_WORKSPACE_DIR/review_snap.md"`
      Upload once via `client:view_file(AsUri=true)` and pass the `contrib://` URI directly to the read-only Cloud subagent (**`<= 15` steps**, `<= 4 KB` reply) so it calls `materialize_contrib` into its own `/working_dir/` (never paste `review_3hop.md` into the prompt). Read results with `conversations:read(only_user_visible_turns=true)`.
    - **Fresh Delta Re-Verify (`<= 8` steps)**: After fixing Round-1 blockers and passing local gates, spawn a **new** lightweight subagent with only `delta.patch`, Round-1 findings, and local test output. Never `send_message` onto a `50+`-step review subagent.
 

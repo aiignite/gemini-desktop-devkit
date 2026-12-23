@@ -1,6 +1,6 @@
 ---
 name: gemini-ponytail-audit
-description: Read-only module or full-repo red-team quality audit for Gemini App: full-repo gate radar, Four-Point Penetration Rubric, Cloud VM parallel subagent sweeps, and ranked plain-language findings.
+description: 'Read-only module or full-repo red-team quality audit: full-repo gate radar, Four-Point Penetration Rubric, Cloud VM parallel subagent sweeps, and ranked plain-language findings. Load ONLY for explicit module/full-repo audits or pre-release red-team sweeps; do NOT load for single-file bugfixes, diff reviews, or script/doc formatting checks.'
 allowed-tools: client default_api
 ---
 # gemini-ponytail-audit
@@ -16,9 +16,9 @@ Audit a target module, subsystem, or entire repository like the senior developer
 2. **Choose Execution Plane by Scope Size**:
    - **Small/Single-Module Scope (`< 5,000` LOC)**: Run `dev_turbo.py audit-pack <targets...>` locally and perform 3-Hop Dual-Track sweep via `client:*`.
    - **Large/Full-Repo Scope (`>= 5,000` LOC — Gemini App Cloud Parallel Mode)**:
-     1. Pack source snapshot once locally via `pack_repo_snapshot.py --repo <repo_root> --out "$GEMINI_WORKSPACE_DIR/audit_snap.tar.gz" --json` and upload once via `client:view_file(AsUri=true)` to obtain a single `contrib://` URI (0 Token).
-     2. Parent agent materializes once on Cloud VM (`materialize_contrib`), extracts to `/working_dir/<parent_conv_id>/audit_src/` with `chmod -R a+rX`, and runs pure-stdlib `_ast_probes.py` across all Python files (`< 2s`).
-     3. **Zero-Token Broadcast**: Dispatch **2-4 parallel read-only Cloud subagents** (`invoke_subagent`) passing that world-readable `/working_dir/<parent_conv_id>/audit_src/` path directly (Cloud subagents may not have `materialize_contrib` declared; never paste source into prompts). Cap each subagent reply at `<= 4 KB` and read results with `conversations:read(only_user_visible_turns=true)`. When auditing completion against a master spec (`docs/analysis/*.html`), include extracted spec text in the snapshot and verify every requirement against the master spec—not downgraded volume summaries.
+     1. Run `_ast_probes.py` locally offline into `$GEMINI_WORKSPACE_DIR/ast_probes.txt`, then pack a zero-popup plain-text snapshot via `pack_repo_snapshot.py --repo <repo_root> --extra-file "$GEMINI_WORKSPACE_DIR/ast_probes.txt" --out "$GEMINI_WORKSPACE_DIR/audit_bundle.md" --json` and upload once via `client:view_file(AsUri=true)` to obtain a single `contrib://` URI (0 Token).
+     2. Parent agent materializes once on Cloud VM (`materialize_contrib`) directly to `/working_dir/<parent_conv_id>/audit_bundle.md` (zero Cloud VM `execute_bash`, no `.tar.gz` unpack or `chmod`).
+     3. **Zero-Token Broadcast**: Dispatch **2-4 parallel read-only Cloud subagents** (`invoke_subagent`) passing that `/working_dir/<parent_conv_id>/audit_bundle.md` path directly (Cloud subagents may not have `materialize_contrib` declared; never paste source into prompts). Cap each subagent reply at `<= 4 KB` and read results with `conversations:read(only_user_visible_turns=true)`. When auditing completion against a master spec (`docs/analysis/*.html`), include extracted spec text in the snapshot and verify every requirement against the master spec—not downgraded volume summaries.
 
 3. **Enforce Four-Point Penetration Gate & Master-Spec Parity Matrix (Before Marking Any Module "Complete")**:
    1. *Production Entry Wired*: Routes, middleware hooks, schedulers, workers, write-side gate enforcement (not evaluate-only `_check_*` in `*_gates.py`), registered template scenes (`backend/app/seeds/` or `backend/app/services/template/`), and tracked Alembic `down_revision` parents are wired under production defaults (not `observe`-only or `False`-by-default).
@@ -27,4 +27,4 @@ Audit a target module, subsystem, or entire repository like the senior developer
    4. *Anti-Fake-Green Spot-Check*: Inspect at least 1 test/eval harness per domain to verify real DB/business assertions, write-endpoint gate `400`/`409` assertions, and real binary/deep-branch fixtures rather than regex self-checks or mock tautologies.
 
 4. **Verify Findings on Disk & Emit Report**:
-   - Confirm exact `file:line` triggers, respect explicit `shortcut: <limit>, <upgrade trigger>` comments unless $N_{\text{target}}$ crosses `<limit>`, and emit the ranked `Must fix / Should fix / Nice to have / Verdict / Lean / Not checked` report (always populating `Not checked` honestly for any untested runtime such as live PostgreSQL, real ActiveX binary samples, or live browser; or emit a static HTML report on Cloud VM via `google:show_file` for large multi-domain audits).
+   - Confirm exact `file:line` triggers, respect explicit `shortcut: <limit>, <upgrade trigger>` comments unless $N_{\text{target}}$ crosses `<limit>`, and emit the ranked `Must fix / Should fix / Nice to have / Verdict / Lean / Not checked` report (always populating `Not checked` honestly for any untested runtime such as live PostgreSQL, real ActiveX binary samples, or live browser; for large multi-domain audits in Mac-connected sessions, store pure `.md` under `docs/audit/*.md` and generate the static `.html` Canvas presentation via `md_to_canvas_html.py` -> `google:show_file`).
