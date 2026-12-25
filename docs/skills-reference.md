@@ -1,6 +1,6 @@
 # 9 大正交通用全局 Skill 文档与打包规范手册
 
-> 版本: 2.1.2 | 更新日期: 2026-12-25  
+> 版本: 2.2.0 | 更新日期: 2026-12-26  
 > 对应源码目录：`packages/gemini-desktop-devkit/skills/`（9 大正交技能，按 `${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}` 三级可移植寻址，100% 剥离特定业务硬编码）  
 > 打包校验器：`packages/gemini-desktop-devkit/installer/skill_packager.py`（自动排除 `__pycache__` / `*.pyc`）
 

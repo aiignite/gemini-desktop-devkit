@@ -202,7 +202,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.1.2" in txt, f"{rel} missing v2.1.2 version marker"
+        assert "2.2.0" in txt, f"{rel} missing v2.2.0 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -408,14 +408,27 @@ def test_v21_swarm_board_lifecycle_and_watchdog_stall_detection(tmp_path: pathli
     assert "`@planner`" in board_md and "`@worker-fe`" in board_md
 
 
-def test_v21_gemini_swarm_five_roles_and_templates() -> None:
+def test_v220_gemini_swarm_native_roster_and_four_templates() -> None:
     swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
     tpl_md = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
-    for token in ("@lead", "@planner", "@worker-*", "@monitor", "@reviewer", "CONTRACT_GAP", "swarm-board", "--allowed-files"):
+    for token in (
+        "@lead",
+        "@planner",
+        "@worker-*",
+        "@tester",
+        "@reviewer",
+        "Mandatory (Wave 3)",
+        "Why No Standalone `@monitor` Subagent",
+        "CONTRACT_GAP",
+        "swarm-board",
+        "--allowed-files",
+    ):
         assert token in swarm_md, f"gemini-swarm/SKILL.md missing `{token}`"
-    for tpl_hdr in ("Template 1", "Template 2", "Template 3", "Template 4", "Template 5"):
+    for tpl_hdr in ("Template 1 — `@planner`", "Template 2 — `@worker-*`", "Template 3 — `@tester`", "Template 4 — `@reviewer`"):
         assert tpl_hdr in tpl_md, f"worker-prompt-template.md missing `{tpl_hdr}`"
-    assert tpl_md.count("[SHARED PREFIX") >= 5
+    assert "Template 5" not in tpl_md, "Legacy standalone @monitor Template 5 should be removed in v2.2.0"
+    assert tpl_md.count("[SHARED PREFIX") >= 4
+    assert "Cross-Shard Contract Parity" in tpl_md
 
 
 def test_v211_swarm_board_retry_circuit_breaker_and_partial_quorum(tmp_path: pathlib.Path) -> None:
@@ -513,7 +526,7 @@ def test_v211_anti_deadlock_guardrails_present_across_parallel_skills() -> None:
 
     for tok in ("<= 3", "timeout 45", "FAST_FAIL", "Partial Quorum", "fallback_local_lead", "abandoned"):
         assert tok in swarm_md, f"gemini-swarm/SKILL.md missing `{tok}`"
-    for tok in ("timeout 45", "STATUS: BLOCKED", "materialize_contrib", "fallback_local_lead"):
+    for tok in ("timeout 45", "STATUS: BLOCKED", "materialize_contrib", "Cross-Shard Contract Parity"):
         assert tok in tpl_md, f"worker-prompt-template.md missing `{tok}`"
     for tok in ("timeout 45", "STATUS: BLOCKED", "Partial Quorum"):
         assert tok in review_md, f"gemini-review/SKILL.md missing `{tok}`"
@@ -573,9 +586,39 @@ def test_v212_swarm_board_syncs_planner_task_md_and_renders_canvas_html(tmp_path
     assert r_close["ok"] is True
     closed_txt = task_fp.read_text("utf-8")
     assert closed_txt.count("<!-- SWARM_PROGRESS_START -->") == 1
-    assert "- [x] Wave 3 — Local Full Gates & Cold-Start Review" in closed_txt
+    assert "- [x] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`)" in closed_txt
 
     # Verify gemini-swarm/SKILL.md documents right-side Overview sync
     swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
     for tok in ("SWARM_PROGRESS_START", "artifacts/planner/task.md", "BOARD.html", "IsArtifact: true", "render_artifact"):
         assert tok in swarm_md, f"gemini-swarm/SKILL.md missing `{tok}`"
+
+
+def test_v220_swarm_board_groups_wave3_dual_redteam_agents_under_wave3(tmp_path: pathlib.Path) -> None:
+    ws = tmp_path / "ws220"
+    bdir = ws / "artifacts" / "swarm"
+    task_fp = ws / "artifacts" / "planner" / "task.md"
+
+    dev_turbo_v2.update_swarm_board("init", bdir, goal="Wave 3 Dual Red-Team", wave="Wave 1", now_epoch=100.0)
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 1", agent="@worker-be", role="worker", state="done",
+        artifact="contrib://be.patch", now_epoch=120.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 3", agent="@tester", role="tester", state="done",
+        artifact="contrib://redteam_tests.patch", note="18 integration tests passed", now_epoch=200.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 3", agent="@reviewer", role="reviewer", state="running",
+        note="Auditing 6 classes + cross-shard parity", now_epoch=210.0,
+    )
+
+    txt = task_fp.read_text("utf-8")
+    w1_pos = txt.index("- [x] Wave 1 — Parallel Cloud Workers (`1/1` done)")
+    w2_pos = txt.index("- [x] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring")
+    w3_pos = txt.index("- [/] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`) (`1/2` done)")
+    worker_pos = txt.index("`@worker-be` (`worker`): done")
+    tester_pos = txt.index("`@tester` (`tester`): done")
+    reviewer_pos = txt.index("`@reviewer` (`reviewer`): running")
+    assert w1_pos < worker_pos < w2_pos < w3_pos < tester_pos
+    assert w3_pos < reviewer_pos

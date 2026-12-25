@@ -2,6 +2,17 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.2.0] - 2026-12-26
+
+### Changed — Gemini-Native Swarm Roster ("3 Mandatory Core + 1 On-Demand") & Mandatory Wave-3 Dual Red-Team Gate
+- **Eliminated Non-Functional Standalone `@monitor` Subagent (`skills/gemini-swarm/SKILL.md` + `references/worker-prompt-template.md`)**:
+  - Aligned the Swarm roster strictly with `Gemini.app`'s isolated one-shot Cloud VM topology: removed the standalone `@monitor` subagent (which cannot run background polling against live peers and wasted Wave-1 concurrency slots), folding runtime stall/circuit-breaker monitoring into **`@lead` + `swarm-board`**, write-scope guards into **`apply-patch --allowed-files`**, and cross-shard contract parity auditing into **Wave-3 `@reviewer`**.
+- **Promoted Dual Red-Team (`@tester` + `@reviewer`) to Mandatory Wave 3 (`Author != Tester/Reviewer`)**:
+  - Moved **`@tester`** from optional Wave 1 to **Mandatory Wave 3**, running in parallel with cold-start **`@reviewer`** (2 concurrent Cloud subagents sharing one byte-identical **post-Wave-2 merged snapshot `[SHARED PREFIX]`**). Both inspect the real merged & root-wired codebase (`<= 15` steps each), exporting anti-tautological integration/adversarial test `.patch` + 6-class & cross-shard parity review until `Must fix == 0`.
+  - Streamlined `worker-prompt-template.md` to **4 lean, high-signal templates**: Template 1 (`@planner`, on-demand), Template 2 (`@worker-*`, Wave 1 `<= 3`/wave), Template 3 (`@tester`, mandatory Wave 3), and Template 4 (`@reviewer`, mandatory Wave 3).
+- **Wave-3 Red-Team Sidebar Grouping (`engine/dev_turbo_v2.py`)**:
+  - Updated `_render_swarm_task_block` so `@tester` and `@reviewer` render directly under **`Wave 3 — Mandatory Red-Team Dual Gate (@tester + @reviewer)`** in `artifacts/planner/task.md` (`Gemini.app` right-side Overview -> Progress), cleanly separated from Wave-1 feature workers.
+
 ## [2.1.2] - 2026-12-25
 
 ### Added — Gemini.app Right-Side Overview Sidebar Live Sync (`Progress` + `Generated`)

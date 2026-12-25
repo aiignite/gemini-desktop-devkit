@@ -554,33 +554,46 @@ def _render_swarm_task_block(
     w1_agents = [
         (k, v)
         for k, v in sorted(agents.items())
-        if v.get("role") in ("worker", "tester", "monitor", "planner")
+        if v.get("role") in ("worker", "planner", "monitor")
     ]
-    done_cnt = sum(1 for _, v in w1_agents if v.get("state") == "done")
-    stall_cnt = sum(1 for _, v in w1_agents if v.get("state") in ("stalled", "abandoned", "blocked", "failed"))
-    w1_suffix = f" (`{done_cnt}/{len(w1_agents)}` done" + (f", `{stall_cnt}` alert)" if stall_cnt else ")") if w1_agents else ""
+    w3_agents = [
+        (k, v)
+        for k, v in sorted(agents.items())
+        if v.get("role") in ("tester", "reviewer")
+    ]
+
+    def _summary_suffix(items: list[tuple[str, dict[str, Any]]]) -> str:
+        if not items:
+            return ""
+        d_cnt = sum(1 for _, v in items if v.get("state") == "done")
+        s_cnt = sum(1 for _, v in items if v.get("state") in ("stalled", "abandoned", "blocked", "failed"))
+        return f" (`{d_cnt}/{len(items)}` done" + (f", `{s_cnt}` alert)" if s_cnt else ")")
+
+    def _append_agent_rows(out: list[str], items: list[tuple[str, dict[str, Any]]]) -> None:
+        for ag_name, ag in items:
+            st = str(ag.get("state", "queued"))
+            cb = "x" if st == "done" else ("/" if st in ("running", "rework", "fallback_local") else " ")
+            detail = st
+            if ag_name in stalled_map:
+                detail = f"**STALLED** -> `{stalled_map[ag_name]['recommended_action']}`"
+            elif st in ("abandoned", "fallback_local", "blocked", "failed"):
+                detail = f"**{st.upper()}**"
+            note_tail = f" — {ag['note']}" if ag.get("note") else ""
+            out.append(f"  - [{cb}] `{ag_name}` (`{ag.get('role', 'worker')}`): {detail}{note_tail}")
 
     lines = [
         SWARM_TASK_START,
-        f"## Swarm Live Progress — {data.get('goal', 'Multi-Role Swarm')}",
+        f"## Swarm Live Progress — {data.get('goal', 'Gemini-Native Swarm')}",
         f"- [{_wmark(0.5)}] Wave 0.5 — Contract Freeze, Snapshot & Board Init",
-        f"- [{_wmark(1.0)}] Wave 1 — Parallel Cloud Workers{w1_suffix}",
+        f"- [{_wmark(1.0)}] Wave 1 — Parallel Cloud Workers{_summary_suffix(w1_agents)}",
     ]
-    for ag_name, ag in w1_agents:
-        st = str(ag.get("state", "queued"))
-        cb = "x" if st == "done" else ("/" if st in ("running", "rework", "fallback_local") else " ")
-        detail = st
-        if ag_name in stalled_map:
-            detail = f"**STALLED** -> `{stalled_map[ag_name]['recommended_action']}`"
-        elif st in ("abandoned", "fallback_local", "blocked", "failed"):
-            detail = f"**{st.upper()}**"
-        note_tail = f" — {ag['note']}" if ag.get("note") else ""
-        lines.append(f"  - [{cb}] `{ag_name}` (`{ag.get('role', 'worker')}`): {detail}{note_tail}")
+    _append_agent_rows(lines, w1_agents)
     lines.extend([
         f"- [{_wmark(2.0)}] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring",
-        f"- [{_wmark(3.0)}] Wave 3 — Local Full Gates & Cold-Start Review",
-        SWARM_TASK_END,
+        f"- [{_wmark(3.0)}] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`){_summary_suffix(w3_agents)}",
     ])
+    _append_agent_rows(lines, w3_agents)
+    lines.append(SWARM_TASK_END)
     return "\n".join(lines)
 
 
