@@ -18,7 +18,8 @@ Multi-role Cloud VM swarm orchestrator inspired by Antigravity Swarm and enginee
 ## 2. Dynamic Sizing, `CONTRACT_GAP` & Overview Pane (`BOARD.md`)
 - Trigger when: `> 10` source files, `>= 2` weakly-coupled tiers (`Agent`/`Backend`/`Frontend`/`Tests`), or explicit `multi-agent` / `多代理` / `蜂群` request.
 - Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>/packages/gemini-desktop-devkit`).
-- Track swarm state via `dev_turbo.py swarm-board` (`dev_swarm_board` MCP) -> `$GEMINI_WORKSPACE_DIR/artifacts/swarm/BOARD.md` (renderable to Canvas HTML via `md_to_canvas_html.py`).
+- Track swarm state via `dev_turbo.py swarm-board` (`dev_swarm_board` MCP) -> automatically updates `$GEMINI_WORKSPACE_DIR/artifacts/swarm/BOARD.md`, offline Canvas `BOARD.html`, AND the managed `<!-- SWARM_PROGRESS_START -->` checklist inside `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (preserving existing top-level phases).
+- **Right-Side Overview Live Sync (Zero Popups)**: After `swarm-board` updates at Wave 0.5, Wave 1 (dispatch / stall alert), Wave 2, and Wave 3 (`close`), mirror `artifacts/planner/task.md` via Gemini's built-in artifact write (`IsArtifact: true`, NEVER Cloud `execute_bash`) so Gemini.app's right-side **Overview -> Progress** refreshes live; at Wave 0.5, stall alerts, and Wave 3, push `BOARD.html` via `client:view_file(AbsolutePath=<board_html>, AsUri=true)` -> `render_artifact` so the live Swarm dashboard appears under **Overview -> Files and folders -> Generated**.
 - **Hard Boundary**: Workers NEVER edit files outside `Owned Files`; if a shared signature/file is missing, they emit `CONTRACT_GAP: <file:symbol> — <needed change>` and continue/stop cleanly so `@planner` + `@lead` resolve it in Wave 2.
 
 ## 3. Anti-Deadlock & Zombie-Subagent Circuit Breaker (Mandatory)
@@ -29,7 +30,7 @@ Prevent disconnected or approval-stalled subagents from spinning forever and blo
 
 ## 4. 4-Wave Multi-Role Pipeline
 1. **Wave 0.5 — Contract Freeze, Board Init & Testable Snapshot (`@lead` + optional `@planner`)**:
-   - Init overview pane: `python3 "$DEVKIT/engine/dev_turbo.py" swarm-board init --goal "<goal>" --wave "Wave 0.5"`.
+   - Init overview pane & right-side sidebar sync: `python3 "$DEVKIT/engine/dev_turbo.py" swarm-board init --goal "<goal>" --wave "Wave 0.5"` (mirror updated `artifacts/planner/task.md` with `IsArtifact: true` and push `BOARD.html` via `client:view_file(AsUri=true)` -> `render_artifact`).
    - Freeze contracts (`freeze_signatures.py` + `dev_turbo.py domain-pack <core> --budget-kb 60` -> `_wave05_contracts.md`) and pack Cloud-testable snapshot:
      `python3 "$DEVKIT/skills/gemini-workflow/scripts/pack_repo_snapshot.py" --repo . --auto-3hop --cloud-testable --extra-file "$GEMINI_WORKSPACE_DIR/_wave05_contracts.md" --out "$GEMINI_WORKSPACE_DIR/swarm_snapshot.tar.gz"`
    - Upload zero-token once via `client:view_file(AbsolutePath=..., AsUri=true)` -> `contrib://...`.
@@ -44,5 +45,5 @@ Prevent disconnected or approval-stalled subagents from spinning forever and blo
    - Complete any `fallback_local` shards via `gemini-code` plus shared root wiring (`main.py`, `routers/__init__.py`, `App.tsx`, migrations) locally.
 4. **Wave 3 — Local Full Gates & Cold-Start Review (`@lead` + `@reviewer`)**:
    - Run 1 combined local verify command (`pytest` + `tsc` + `vitest` + `verify_seams_and_gates.py --repo . --stable-output`).
-   - Dispatch cold-start `@reviewer` (Template 5, `Author != Reviewer`, `<= 15` steps) until `Must fix == 0`, then close board via `swarm-board close`.
+   - Dispatch cold-start `@reviewer` (Template 5, `Author != Reviewer`, `<= 15` steps) until `Must fix == 0`, then close board via `swarm-board close` and sync final `artifacts/planner/task.md` (`IsArtifact: true`) + `BOARD.html` (`render_artifact`) to Gemini.app's Overview sidebar.
    - *Zero-Subagent Local API Mode (Fastest, Anti-Hang)*: Use `dev_swarm_dispatch` MCP (`per_worker_timeout_sec=150`) or `python3 "$DEVKIT/engine/swarm_ctl.py" dispatch --repo . --spec-json <workers.json>`.

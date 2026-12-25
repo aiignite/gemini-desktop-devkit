@@ -504,12 +504,118 @@ VALID_SWARM_STATES = (
     "failed",
 )
 
+SWARM_TASK_START = "<!-- SWARM_PROGRESS_START -->"
+SWARM_TASK_END = "<!-- SWARM_PROGRESS_END -->"
+
 
 def _default_swarm_board_dir() -> pathlib.Path:
     ws = os.environ.get("GEMINI_WORKSPACE_DIR", "").strip()
     if ws:
         return pathlib.Path(ws).expanduser().resolve() / "artifacts" / "swarm"
     return pathlib.Path("/tmp/gemini-devkit-swarm")
+
+
+def _resolve_sync_task_path(sync_task: str, board_dir: pathlib.Path) -> pathlib.Path | None:
+    val = (sync_task or "").strip()
+    if val.lower() in {"none", "off", "false", "0"}:
+        return None
+    if val and val.lower() != "auto":
+        return pathlib.Path(val).expanduser().resolve()
+    ws = os.environ.get("GEMINI_WORKSPACE_DIR", "").strip()
+    if ws:
+        return pathlib.Path(ws).expanduser().resolve() / "artifacts" / "planner" / "task.md"
+    if board_dir.name == "swarm" and board_dir.parent.name == "artifacts":
+        return board_dir.parent / "planner" / "task.md"
+    return None
+
+
+def _wave_order_index(wave: str) -> float:
+    m = re.search(r"(\d+(?:\.\d+)?)", wave or "")
+    return float(m.group(1)) if m else 0.5
+
+
+def _render_swarm_task_block(
+    data: dict[str, Any],
+    stalled_map: dict[str, dict[str, Any]],
+) -> str:
+    status = str(data.get("status", "active"))
+    wave = str(data.get("wave", "Wave 0.5"))
+    w_idx = _wave_order_index(wave)
+    closed = status == "closed"
+
+    def _wmark(target: float) -> str:
+        if closed or w_idx > target:
+            return "x"
+        if abs(w_idx - target) < 0.01:
+            return "/"
+        return " "
+
+    agents = data.get("agents", {})
+    w1_agents = [
+        (k, v)
+        for k, v in sorted(agents.items())
+        if v.get("role") in ("worker", "tester", "monitor", "planner")
+    ]
+    done_cnt = sum(1 for _, v in w1_agents if v.get("state") == "done")
+    stall_cnt = sum(1 for _, v in w1_agents if v.get("state") in ("stalled", "abandoned", "blocked", "failed"))
+    w1_suffix = f" (`{done_cnt}/{len(w1_agents)}` done" + (f", `{stall_cnt}` alert)" if stall_cnt else ")") if w1_agents else ""
+
+    lines = [
+        SWARM_TASK_START,
+        f"## Swarm Live Progress — {data.get('goal', 'Multi-Role Swarm')}",
+        f"- [{_wmark(0.5)}] Wave 0.5 — Contract Freeze, Snapshot & Board Init",
+        f"- [{_wmark(1.0)}] Wave 1 — Parallel Cloud Workers{w1_suffix}",
+    ]
+    for ag_name, ag in w1_agents:
+        st = str(ag.get("state", "queued"))
+        cb = "x" if st == "done" else ("/" if st in ("running", "rework", "fallback_local") else " ")
+        detail = st
+        if ag_name in stalled_map:
+            detail = f"**STALLED** -> `{stalled_map[ag_name]['recommended_action']}`"
+        elif st in ("abandoned", "fallback_local", "blocked", "failed"):
+            detail = f"**{st.upper()}**"
+        note_tail = f" — {ag['note']}" if ag.get("note") else ""
+        lines.append(f"  - [{cb}] `{ag_name}` (`{ag.get('role', 'worker')}`): {detail}{note_tail}")
+    lines.extend([
+        f"- [{_wmark(2.0)}] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring",
+        f"- [{_wmark(3.0)}] Wave 3 — Local Full Gates & Cold-Start Review",
+        SWARM_TASK_END,
+    ])
+    return "\n".join(lines)
+
+
+def _sync_swarm_progress_to_task_md(task_fp: pathlib.Path, goal: str, block: str) -> None:
+    task_fp.parent.mkdir(parents=True, exist_ok=True)
+    if task_fp.is_file():
+        existing = task_fp.read_text("utf-8", errors="ignore")
+        s_idx = existing.find(SWARM_TASK_START)
+        e_idx = existing.find(SWARM_TASK_END)
+        if s_idx != -1 and e_idx != -1 and e_idx >= s_idx:
+            updated = existing[:s_idx] + block + existing[e_idx + len(SWARM_TASK_END):]
+        else:
+            sep = "\n\n" if existing.strip() else ""
+            updated = existing.rstrip() + sep + block + "\n"
+    else:
+        updated = f"# Task Progress — {goal}\n\n{block}\n"
+    task_fp.write_text(updated if updated.endswith("\n") else updated + "\n", encoding="utf-8")
+
+
+def _render_board_html(board_md_fp: pathlib.Path, title: str) -> pathlib.Path | None:
+    import importlib.util
+
+    renderer_fp = pathlib.Path(__file__).resolve().parents[1] / "skills/gemini-workspace/scripts/md_to_canvas_html.py"
+    if not renderer_fp.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("_devkit_md_to_canvas_html", renderer_fp)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    doc = mod.render_file_doc(board_md_fp, 0)
+    html_text = mod.build_html([doc], title)
+    html_fp = board_md_fp.with_suffix(".html")
+    html_fp.write_text(html_text, encoding="utf-8")
+    return html_fp
 
 
 def update_swarm_board(
@@ -527,6 +633,8 @@ def update_swarm_board(
     conv_id: str = "",
     max_retries: int = 1,
     stall_timeout_sec: int = 240,
+    sync_task: str = "auto",
+    render_html: bool = True,
     now_epoch: float | None = None,
 ) -> dict[str, Any]:
     """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Watchdog stall detector."""
@@ -675,11 +783,23 @@ def update_swarm_board(
         md_lines.append(f"- {ev}")
     board_md_fp.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
+    stalled_map = {st_ag["agent"]: st_ag for st_ag in stalled_agents}
+    sidebar_md = _render_swarm_task_block(data, stalled_map)
+    task_fp = _resolve_sync_task_path(sync_task, bdir)
+    if task_fp is not None:
+        _sync_swarm_progress_to_task_md(task_fp, str(data.get("goal", "Multi-Role Swarm")), sidebar_md)
+
+    board_html_fp = _render_board_html(board_md_fp, f"Swarm Overview — {data['goal']}") if render_html else None
+
     return {
         "ok": True,
         "action": action,
         "board_md": str(board_md_fp),
+        "board_html": str(board_html_fp) if board_html_fp else "",
         "state_json": str(state_fp),
+        "task_md": str(task_fp) if task_fp else "",
+        "progress_synced": task_fp is not None,
+        "sidebar_markdown": sidebar_md,
         "agent_count": len(data["agents"]),
         "done_agents": done_agents,
         "stalled_agents": stalled_agents,
@@ -726,6 +846,8 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_brd.add_argument("--conv-id", default="", help="Optional subagent conversation ID for stall cancellation")
     p_brd.add_argument("--max-retries", type=int, default=1, help="Max Cloud respawns before fallback_local_lead (default: 1)")
     p_brd.add_argument("--stall-timeout", type=int, default=240)
+    p_brd.add_argument("--sync-task", default="auto", help="Sync Swarm checklist into planner task.md ('auto'|<path>|'none')")
+    p_brd.add_argument("--no-html", action="store_true", help="Skip rendering offline Canvas BOARD.html")
 
 
 def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | None:
@@ -783,6 +905,8 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
             conv_id=args.conv_id,
             max_retries=args.max_retries,
             stall_timeout_sec=args.stall_timeout,
+            sync_task=args.sync_task,
+            render_html=not args.no_html,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1

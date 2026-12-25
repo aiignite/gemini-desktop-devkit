@@ -2,6 +2,16 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.1.2] - 2026-12-25
+
+### Added — Gemini.app Right-Side Overview Sidebar Live Sync (`Progress` + `Generated`)
+- **Non-Destructive `task.md` Managed Progress Sync (`engine/dev_turbo_v2.py` + `dev_turbo_mcp.py`)**:
+  - `swarm-board` / `dev_swarm_board` now automatically syncs Wave 0.5–Wave 3 and per-agent statuses (`[x]` / `[/]` / `[ ]`, plus `STALLED -> fallback_local_lead` alerts) into a managed `<!-- SWARM_PROGRESS_START --> ... <!-- SWARM_PROGRESS_END -->` block inside `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (`--sync-task auto|<path>|none`), preserving all existing user top-level phases untouched and returning `task_md`, `progress_synced`, and `sidebar_markdown`.
+- **Automatic Offline Canvas `BOARD.html` Rendering (`--no-html` opt-out)**:
+  - `swarm-board` automatically renders `$GEMINI_WORKSPACE_DIR/artifacts/swarm/BOARD.html` in-process via `md_to_canvas_html.py` (pure static HTML/CSS, zero `<script>`) and returns `board_html` for zero-token `client:view_file(AsUri=true)` -> `render_artifact` display in Gemini.app's **Overview -> Files and folders -> Generated**.
+- **Zero-Popup Sidebar Sync Workflow (`skills/gemini-swarm/SKILL.md`)**:
+  - Wired `@lead` to mirror updated `artifacts/planner/task.md` (`IsArtifact: true`, never Cloud `execute_bash`) at Wave 0.5 / Wave 1 / Wave 2 / Wave 3 and push `BOARD.html` via `render_artifact`, keeping Gemini.app's native right-side Overview panel synchronized live with the Swarm board.
+
 ## [2.1.1] - 2026-12-25
 
 ### Fixed & Hardened — Anti-Deadlock & Zombie-Subagent Circuit Breaker

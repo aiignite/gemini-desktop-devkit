@@ -202,7 +202,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.1.1" in txt, f"{rel} missing v2.1.1 version marker"
+        assert "2.1.2" in txt, f"{rel} missing v2.1.2 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -519,3 +519,63 @@ def test_v211_anti_deadlock_guardrails_present_across_parallel_skills() -> None:
         assert tok in review_md, f"gemini-review/SKILL.md missing `{tok}`"
     for tok in ("<= 3", "STATUS: BLOCKED", "Partial Quorum"):
         assert tok in research_md, f"gemini-research/SKILL.md missing `{tok}`"
+
+
+def test_v212_swarm_board_syncs_planner_task_md_and_renders_canvas_html(tmp_path: pathlib.Path) -> None:
+    ws = tmp_path / "ws"
+    bdir = ws / "artifacts" / "swarm"
+    task_fp = ws / "artifacts" / "planner" / "task.md"
+    task_fp.parent.mkdir(parents=True, exist_ok=True)
+    # Existing user top-level phases must NEVER be clobbered by Swarm progress sync
+    task_fp.write_text(
+        "# Project Plan\n"
+        "- [x] Preflight Baseline Probe\n"
+        "- [/] P0 Architecture Refactor\n"
+        "- [ ] P1 Full Verification\n",
+        encoding="utf-8",
+    )
+
+    r1 = dev_turbo_v2.update_swarm_board(
+        "init", bdir, goal="RPA Refactor Swarm", wave="Wave 0.5", sync_task="auto", now_epoch=100.0,
+    )
+    assert r1["ok"] is True
+    assert r1["progress_synced"] is True
+    assert r1["task_md"] == str(task_fp.resolve())
+    assert r1["board_html"] and pathlib.Path(r1["board_html"]).is_file()
+    html_txt = pathlib.Path(r1["board_html"]).read_text("utf-8")
+    assert "<script" not in html_txt.lower()
+    assert "RPA Refactor Swarm" in html_txt
+
+    # Move to Wave 1 with 1 done + 1 stalled worker -> managed block updates in-place, user phases intact
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 1", agent="@worker-a", role="worker", state="done",
+        artifact="contrib://a.patch", now_epoch=110.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, agent="@worker-b", role="worker", state="running",
+        max_retries=0, note="Building backend", now_epoch=120.0,
+    )
+    r_chk = dev_turbo_v2.update_swarm_board("check-stalls", bdir, stall_timeout_sec=240, now_epoch=400.0)
+    assert r_chk["stalled_agents"][0]["recommended_action"] == "fallback_local_lead"
+
+    task_txt = task_fp.read_text("utf-8")
+    assert "- [x] Preflight Baseline Probe" in task_txt
+    assert "- [/] P0 Architecture Refactor" in task_txt
+    assert "- [ ] P1 Full Verification" in task_txt
+    assert task_txt.count("<!-- SWARM_PROGRESS_START -->") == 1
+    assert "- [x] Wave 0.5 — Contract Freeze, Snapshot & Board Init" in task_txt
+    assert "- [/] Wave 1 — Parallel Cloud Workers (`1/2` done, `1` alert)" in task_txt
+    assert "- [x] `@worker-a` (`worker`): done" in task_txt
+    assert "**STALLED** -> `fallback_local_lead`" in task_txt
+
+    # Closing swarm checks off all 4 waves cleanly without duplicating the managed block
+    r_close = dev_turbo_v2.update_swarm_board("close", bdir, note="All merged", now_epoch=500.0)
+    assert r_close["ok"] is True
+    closed_txt = task_fp.read_text("utf-8")
+    assert closed_txt.count("<!-- SWARM_PROGRESS_START -->") == 1
+    assert "- [x] Wave 3 — Local Full Gates & Cold-Start Review" in closed_txt
+
+    # Verify gemini-swarm/SKILL.md documents right-side Overview sync
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    for tok in ("SWARM_PROGRESS_START", "artifacts/planner/task.md", "BOARD.html", "IsArtifact: true", "render_artifact"):
+        assert tok in swarm_md, f"gemini-swarm/SKILL.md missing `{tok}`"

@@ -586,8 +586,8 @@ def dev_task_tick(
 
 @mcp.tool(
     description=(
-        "Multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Anti-Deadlock Watchdog "
-        "(actions: init, upsert, check-stalls, close; states include abandoned/fallback_local with max_retries circuit breaker)."
+        "Multi-role Swarm Overview Pane (`BOARD.md` + `BOARD.html` + `board_state.json`), Gemini.app right-side "
+        "`artifacts/planner/task.md` Progress sync, and Anti-Deadlock Watchdog (actions: init, upsert, check-stalls, close)."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
@@ -605,6 +605,8 @@ def dev_swarm_board(
     conv_id: str = "",
     max_retries: int = 1,
     stall_timeout_sec: int = 240,
+    sync_task: str = "auto",
+    render_html: bool = True,
 ) -> dict[str, Any]:
     v2 = _v2()
     bdir = pathlib.Path(board_dir).expanduser().resolve() if board_dir.strip() else None
@@ -622,6 +624,8 @@ def dev_swarm_board(
         conv_id=conv_id,
         max_retries=max_retries,
         stall_timeout_sec=stall_timeout_sec,
+        sync_task=sync_task,
+        render_html=render_html,
     )
 
 
