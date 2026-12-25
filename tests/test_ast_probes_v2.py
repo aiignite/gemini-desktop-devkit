@@ -506,3 +506,150 @@ def test_design_preflight_auto_discovers_local_skills_and_spec_index(tmp_path: p
     assert "Matched Repo-Local SSOT Skills" in res.stdout
     assert ".claude/skills/plm-document-integration/SKILL.md" in res.stdout
     assert "vmodel-release-archive-platform.md" in res.stdout
+
+
+def test_verify_seams_alembic_untracked_parent_not_suppressed_by_touched_set(tmp_path: pathlib.Path) -> None:
+    import subprocess
+    from verify_seams_and_gates import check_orm_alembic_and_ssot
+
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True, capture_output=True)
+
+    base_rel = _write(tmp_path, "backend/alembic/versions/001_base.py", 'revision = "rev_001"\ndown_revision = None\n')
+    subprocess.run(["git", "add", base_rel], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "base"], cwd=tmp_path, check=True, capture_output=True)
+
+    untracked_parent = _write(
+        tmp_path,
+        "backend/alembic/versions/002_untracked.py",
+        'revision = "mat_ext_attr_v4_idx01"\ndown_revision = "rev_001"\n',
+    )
+    child_mig = _write(
+        tmp_path,
+        "backend/alembic/versions/003_child.py",
+        'revision = "pdd_tessy_v3_01"\ndown_revision = "mat_ext_attr_v4_idx01"\n',
+    )
+    # In working-tree mode both untracked files appear in `touched`; must NOT suppress ALEMBIC_UNTRACKED_PARENT
+    issues = check_orm_alembic_and_ssot(tmp_path, [untracked_parent, child_mig], {untracked_parent, child_mig}, "")
+    assert any("[ALEMBIC_UNTRACKED_PARENT]" in i and "mat_ext_attr_v4_idx01" in i for i in issues), issues
+
+
+def test_ai_tool_missing_metadata_catches_inconsistent_category_or_risk_tier(tmp_path: pathlib.Path) -> None:
+    bad_rel = _write(
+        tmp_path,
+        "backend/app/services/ai_tools/tessy_tools_bad.py",
+        """def _fn_a(db): return {}
+def _fn_b(db): return {}
+
+ToolRegistry.register(
+    "tool_a",
+    {"type": "object", "properties": {}},
+    _fn_a,
+    category="product_dev",
+    risk_tier="L0_READ",
+)
+ToolRegistry.register(
+    "tool_b",
+    {"type": "object", "properties": {}},
+    _fn_b,
+)
+""",
+    )
+    good_rel = _write(
+        tmp_path,
+        "backend/app/services/ai_tools/tessy_tools_ok.py",
+        """def _fn_a(db): return {}
+def _fn_b(db): return {}
+
+ToolRegistry.register(
+    "tool_a",
+    {"type": "object", "properties": {}},
+    _fn_a,
+    category="product_dev",
+    risk_tier="L0_READ",
+)
+ToolRegistry.register(
+    "tool_b",
+    {"type": "object", "properties": {}},
+    _fn_b,
+    category="product_dev",
+    risk_tier="L2_WRITE",
+)
+""",
+    )
+    bad_issues = sort_violations_by_severity(scan_python_ast_and_security(tmp_path, [bad_rel], use_cache=False))
+    assert any("[P0-BLOCKER] [AI_TOOL_MISSING_METADATA]" in i and "tool_b" in i and "category" in i and "risk_tier" in i for i in bad_issues), bad_issues
+
+    good_issues = scan_python_ast_and_security(tmp_path, [good_rel], use_cache=False)
+    assert not any("[AI_TOOL_MISSING_METADATA]" in i for i in good_issues), good_issues
+
+
+def test_dead_agent_helper_no_caller_catches_unwired_edge_functions(tmp_path: pathlib.Path) -> None:
+    edge_rel = _write(
+        tmp_path,
+        "tessy_agent/plm_tessy_agent/dialect_compiler.py",
+        """def build_v6_flags(version: str) -> list[str]:
+    return ["--v6"] if version.startswith("6") else []
+
+def wired_helper(x: str) -> str:
+    return x.strip()
+
+def compile_tbs(name: str) -> str:
+    return wired_helper(name)
+""",
+    )
+    _write(
+        tmp_path,
+        "tessy_agent/plm_tessy_agent/cli.py",
+        """from .dialect_compiler import compile_tbs
+def main():
+    return compile_tbs("demo")
+""",
+    )
+    # Even if a unit test calls build_v6_flags, it must still be flagged as having 0 non-test runtime callers
+    _write(
+        tmp_path,
+        "tessy_agent/tests/test_flags.py",
+        """from plm_tessy_agent.dialect_compiler import build_v6_flags
+assert build_v6_flags("6.0") == ["--v6"]
+""",
+    )
+    issues = scan_python_ast_and_security(
+        tmp_path,
+        [edge_rel],
+        diff_added_lines={edge_rel: {1, 4}},
+        use_cache=False,
+    )
+    assert any("[DEAD_HELPER_NO_CALLER]" in i and "build_v6_flags" in i for i in issues), issues
+    assert not any("wired_helper" in i for i in issues), issues
+
+
+def test_fake_solver_backend_claim_catches_find_spec_only_z3(tmp_path: pathlib.Path) -> None:
+    bad_rel = _write(
+        tmp_path,
+        "backend/app/services/product_dev/mcdc_bad.py",
+        """import importlib.util
+
+def derive():
+    backend = "z3_smt" if importlib.util.find_spec("z3") else "heuristic"
+    return {"solver_backend": backend}
+""",
+    )
+    good_rel = _write(
+        tmp_path,
+        "backend/app/services/product_dev/mcdc_good.py",
+        """import importlib.util
+
+def derive():
+    if importlib.util.find_spec("z3"):
+        import z3  # noqa: F401
+        return {"solver_backend": "z3_smt"}
+    return {"solver_backend": "heuristic"}
+""",
+    )
+    bad_issues = sort_violations_by_severity(scan_python_ast_and_security(tmp_path, [bad_rel], use_cache=False))
+    assert any("[P0-BLOCKER] [FAKE_SOLVER_BACKEND_CLAIM]" in i and "z3_smt" in i for i in bad_issues), bad_issues
+
+    good_issues = scan_python_ast_and_security(tmp_path, [good_rel], use_cache=False)
+    assert not any("[FAKE_SOLVER_BACKEND_CLAIM]" in i for i in good_issues), good_issues

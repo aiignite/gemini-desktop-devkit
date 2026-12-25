@@ -26,10 +26,10 @@ Phase-2 coding engine unifying engineering integrity, real-persistence TDD, and 
    - Multi-worker state: never store locks/caches/sessions in module-level `dict` or `asyncio.Lock` dicts; use DB row locks (`with_for_update()` on PostgreSQL), atomic conditional `UPDATE`, or Redis.
    - Savepoints: wrap optional/catchable sub-writes inside `async with db.begin_nested():`—never call bare `db.rollback()` inside a shared transaction.
    - File cap: keep every new/edited file `<= 1,000` lines (proactively extract cohesive helpers when touching `>= 900L` files).
-3. **Anti-Tautological Tests**:
+3. **Anti-Tautological Tests & Honest Capabilities**:
    - Mount the real app/router (catching middleware, route shadowing, and non-admin `403` negative cases); never test only a mocked service function in isolation.
-   - Assert real persistence (`SELECT` row count `> 0`, non-null FKs) and frozen external spec fixtures—never `parse(serialize(x))` self-checks.
-   - Never fabricate metrics (`100.0` on zero samples -> return `None` + `no_sample`).
+   - Assert real persistence (`SELECT` row count `> 0`, non-null FKs), frozen external spec fixtures, and **negative security/scope guards** (invalid provenance -> HTTP 400 + 0 DB rows; all-empty optional scope filters -> zero cross-project table scan)—never `parse(serialize(x))` self-checks.
+   - Never fabricate metrics (`100.0` on zero samples -> return `None` + `no_sample`), never claim an external solver/backend (e.g., `z3_smt`) solely from `importlib.util.find_spec` without executing it, and never leave new `*_agent/` or service helpers unwired from a real runtime entrypoint.
 
 ## 3. Batched Execution & Gate Loop
 1. Write/patch all wave files in 1 atomic `dev_ast_patch` or Python batch script; update `task.md` via `dev_turbo.py task-tick`.

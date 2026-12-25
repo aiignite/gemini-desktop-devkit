@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gemini-desktop-devkit"
-version = "2.0.0"
-description = "Universal Gemini Desktop DevKit v2.0: 9 orthogonal global skills (dual-plane Mac + Cloud VM testable swarm, Gemini 1M+ domain-pack & KV-cache prefix alignment, multimodal visual self-critique, 3-hop red-team review), 12-tool zero-popup MCP suite, and CUA/manual installer for macOS Gemini.app."
+version = "2.1.0"
+description = "Universal Gemini Desktop DevKit v2.1: 9 orthogonal global skills (5-role Antigravity-inspired Cloud VM swarm with Lead/Planner/Workers/Monitor/Tester/Reviewer + BOARD.md overview pane, Owned-Files patch enforcement, Gemini 1M+ domain-pack & KV-cache prefix alignment, multimodal visual self-critique, 3-hop red-team review), 13-tool zero-popup MCP suite, and CUA/manual installer for macOS Gemini.app."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"

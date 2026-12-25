@@ -1,6 +1,6 @@
 # Gemini App Desktop v2.0 双平面极速开发与 Cloud VM 蜂群架构方案
 
-> 版本: 2.0.0 | 日期: 2026-12-25 | 状态: active  
+> 版本: 2.1.0 | 日期: 2026-12-25 | 状态: active  
 > 适用范围: macOS `Gemini.app`（`com.google.GeminiMacOS`）Task 模式 + Cloud VM 沙箱 + 任意代码仓库（Python / TypeScript / Go / Rust / Monorepo）
 
 ---
@@ -36,7 +36,7 @@ flowchart LR
 | 层级 | 核心资产 | 职责边界 |
 | :--- | :--- | :--- |
 | **L1 本地极速引擎 + Cloud 桥** | `engine/dev_turbo.py`、`dev_turbo_v2.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py` | 1M+ `domain-pack` 确定性打包、原子 `apply-patch`（含语法回滚）、`<10ms` `task-tick`、`<0.3s` 3 跳静态雷达、`trace --callers-only`、`debt` 账本与并发门禁 |
-| **L2 12 工具零弹窗 MCP 层** | `dev-turbo`（12 个 `readOnlyHint=True, destructiveHint=False` 工具）及可选外部 MCP | 日常优先本地离线命令与 12 个免确认 MCP 原语，杜绝中断式确认弹窗 |
+| **L2 13 工具零弹窗 MCP 层** | `dev-turbo`（13 个 `readOnlyHint=True, destructiveHint=False` 工具，含 `dev_swarm_board`）及可选外部 MCP | 日常优先本地离线命令与 13 个免确认 MCP 原语，杜绝中断式确认弹窗 |
 | **L3 9 大正交全局 Skill 层** | `skills/*/SKILL.md`（9 项零重叠） | 完整覆盖 `workspace` / `plan` / `code` / `swarm` / `workflow` / `review` / `frontend` / `multimodal` / `research` |
 | **L4 仓库本地 SSOT 适配层** | `.gemini-devkit.json`、`.agent/workflows/`、`AGENTS.md`、`.claude/skills/` | 通过 `init-config` 与 `sync-local-skills` 一键初始化；业务专属权限映射、巨石基线、镜像规则与门禁均声明式接入 |
 

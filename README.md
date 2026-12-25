@@ -2,8 +2,8 @@
 
 面向 **macOS Google `Gemini.app`（Task 模式）** 与 **Gemini 云端沙箱（Cloud VM）** 的通用化极速开发、双平面并行蜂群、Gemini 原生长上下文/多模态工程化与 **CUA/纯手工双通道装配**独立工具包。
 
-> **当前版本：`v2.0.0`（2026-12-25）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
-> 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill**、**12 工具全免弹窗 `dev-turbo` MCP**、**Cloud VM 可测试并行蜂群补丁桥**与 `~/.gemini-devkit` 跨仓库可移植软链。
+> **当前版本：`v2.1.0`（2026-12-25）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill（含 5 角色多智能体蜂群：`Lead / Planner / Workers / Monitor / Tester & Reviewer`）**、**13 工具全免弹窗 `dev-turbo` MCP**、**Cloud VM 可测试并行蜂群补丁桥与 `BOARD.md` 看门狗看板**与 `~/.gemini-devkit` 跨仓库可移植软链。
 
 ---
 
@@ -11,7 +11,7 @@
 
 | 维度 | 包含组件 | 解决的痛点 |
 | :--- | :--- | :--- |
-| **本地极速引擎 + Cloud 补丁桥 + 12 工具零弹窗 MCP** | `engine/dev_turbo.py`、`dev_turbo_v2.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py`、`dev_turbo_mcp.py` | 面向 Gemini 1M+ 长上下文的 `domain-pack` 全源码确定性打包（Prefix KV-Cache 友好）、`apply-patch` 原子 `.patch` 回合（含 `git apply --check` + AST/JSON 语法失败自动回滚）、`<10ms` `task-tick` 进度打卡、`<0.3s` 3 跳静态审计雷达、`trace --callers-only`、`debt` 账本与并发门禁验证 |
+| **本地极速引擎 + Cloud 补丁桥 + 13 工具零弹窗 MCP** | `engine/dev_turbo.py`、`dev_turbo_v2.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py`、`dev_turbo_mcp.py` | 面向 Gemini 1M+ 长上下文的 `domain-pack` 全源码确定性打包（Prefix KV-Cache 友好）、`apply-patch --allowed-files` 越界拦截与语法回滚、`swarm-board` 多角色看板与卡死看门狗、`<10ms` `task-tick` 进度打卡、`<0.3s` 3 跳静态审计雷达与并发门禁 |
 | **9 大正交通用全局 Skill** | `gemini-workspace`、`gemini-plan`、`gemini-code`、`gemini-swarm`、`gemini-workflow`、`gemini-review`、`gemini-frontend`、`gemini-multimodal`、`gemini-research` | 彻底消除重叠技能与双平面弹窗矛盾：Mac 父代理严格只跑本地离线命令与 `contrib://` 零 Token 传包；纯云端 `invoke_subagent` 自由使用 Cloud VM `execute_bash` 跑 `pytest` + `_ast_probes.py` 并导出可原子回合的 `.patch` |
 | **跨仓库可移植性与零硬编码** | `~/.gemini-devkit` 软链 + `.gemini-devkit.json` + `examples/aiignite-plm.gemini-devkit.example.json` | 全部 9 个技能按 `${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}` 三级自动寻址；权限映射、巨石基线、镜像同步与云端核心文件均由目标项目 `.gemini-devkit.json` 声明 |
 | **CUA 自动化 / 纯手工双模装配器** | `installer/gemini_devkit_setup.py` + `cua_automator.py` + `skill_packager.py` | 一键 `bootstrap` / `init-config` / `sync-local-skills` / `build` / `verify`，支持 `cua-driver` 无障碍树自动填表或零权限 `manual-guide --interactive` 剪贴板向导 |
@@ -108,7 +108,7 @@ python3 installer/gemini_devkit_setup.py install-mcp --repo /path/to/your-repo
 python3 installer/gemini_devkit_setup.py install-skills --skill-mode ui
 ```
 
-### 5. 端到端握手与合规验收（9 技能 + 12 工具 stdio JSON-RPC 握手）
+### 5. 端到端握手与合规验收（9 技能 + 13 工具 stdio JSON-RPC 握手）
 ```bash
 python3 installer/gemini_devkit_setup.py verify --repo /path/to/your-repo
 ```

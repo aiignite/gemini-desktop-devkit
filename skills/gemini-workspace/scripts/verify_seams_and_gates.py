@@ -129,11 +129,14 @@ def _select_python(repo: pathlib.Path) -> str:
 
 def collect_diff_added_lines(repo: pathlib.Path, touched: list[str], diff_base: str) -> dict[str, set[int]]:
     """Collect added/modified line numbers per file for diff-scoped noise filtering."""
-    py_routers = [f for f in touched if f.startswith("backend/app/routers/") and f.endswith(".py")]
-    if not py_routers or not (repo / ".git").exists():
+    py_targets = [
+        f for f in touched
+        if f.endswith(".py") and (f.startswith("backend/app/routers/") or f.split("/", 1)[0].endswith("_agent"))
+    ]
+    if not py_targets or not (repo / ".git").exists():
         return {}
     cmd = ["git", "diff", "-U0", diff_base] if diff_base else ["git", "diff", "HEAD", "-U0"]
-    r = subprocess.run([*cmd, "--", *py_routers], cwd=repo, capture_output=True, text=True, check=False)
+    r = subprocess.run([*cmd, "--", *py_targets], cwd=repo, capture_output=True, text=True, check=False)
     added_lines: dict[str, set[int]] = {}
     cur_file = ""
     for ln in r.stdout.splitlines():
@@ -633,7 +636,7 @@ def check_orm_alembic_and_ssot(repo: pathlib.Path, touched: list[str], added: se
             parent_rel = rev_to_file.get(parent_rev)
             if not parent_rel:
                 issues.append(f"[ALEMBIC_MISSING_PARENT] {tm} references missing down_revision `{parent_rev}`")
-            elif parent_rel not in tracked_migs and parent_rel not in touched_set:
+            elif parent_rel not in tracked_migs:
                 issues.append(f"[ALEMBIC_UNTRACKED_PARENT] {tm} depends on untracked migration `{parent_rel}` (`{parent_rev}`)")
 
     # (c) `current_user.<attr>` existence check (configured via `guardrails.user_model_path` or common fallback)
@@ -723,7 +726,7 @@ def main() -> int:
     ap.add_argument("--base", default="", help="Optional git diff range (e.g. HEAD~1..HEAD)")
     ap.add_argument("--files", nargs="*", default=[], help="Optional explicit relative file list")
     ap.add_argument("--all-gates", action="store_true", help="Run full-repo check_*.py radar instead of domain-routed fast mode")
-    ap.add_argument("--gate-timeout", type=int, default=8, help="Per-script timeout in seconds for repo check_*.py gates (default: 8)")
+    ap.add_argument("--gate-timeout", type=int, default=20, help="Per-script timeout in seconds for repo check_*.py gates (default: 20)")
     ap.add_argument("--real-app-probe", action="store_true", help="Force real `from app.main import app` import probe")
     ap.add_argument("--no-cache", action="store_true", help="Disable L1/L2/L3 out-of-repo cache")
     ap.add_argument("--stable-output", action="store_true", help="Omit volatile elapsed_sec from stdout header for KV-cache stability")
@@ -804,7 +807,7 @@ def main() -> int:
             agent_mirror_issues = check_workstation_agent_mirror_sync(repo, touched)
 
             all_issues = sort_violations_by_severity(
-                delta_gate_issues + ast_sec_issues + fe_shell_issues + orm_ssot_issues + agent_mirror_issues
+                list(dict.fromkeys(delta_gate_issues + ast_sec_issues + fe_shell_issues + orm_ssot_issues + agent_mirror_issues))
             )
             report = {
                 "passed": len(all_issues) == 0,

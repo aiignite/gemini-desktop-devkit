@@ -30,9 +30,11 @@ from _ast_probes_rules import (  # noqa: E402,F401
     _enclosing_has_is_relative_to,
     _extract_evaluate_only_gates,
     _extract_template_scenes,
+    _find_ai_tool_missing_metadata,
     _find_ai_tool_schema_param_drift,
     _find_bytes_regex_errors,
     _find_decimal_non_finite,
+    _find_fake_solver_backend_claim,
     _find_pg_is_not_literals,
     _find_sync_io_in_async,
     _find_unbounded_upload_reads,
@@ -95,8 +97,11 @@ def _scan_single_python_file(fp: pathlib.Path, rel: str) -> dict[str, object]:
         template_scenes = _extract_template_scenes(tree)
         if fp.name.endswith("_gates.py"):
             evaluate_only_gates = _extract_evaluate_only_gates(tree)
+    if is_service and not is_ai_tool:
+        issues.extend(_find_fake_solver_backend_claim(tree, rel))
     if is_ai_tool:
         issues.extend(_find_ai_tool_schema_param_drift(tree, rel))
+        issues.extend(_find_ai_tool_missing_metadata(tree, rel))
 
     # ARQ WorkerSettings `redis_settings` defined as @staticmethod/def instead of RedisSettings attribute
     if is_backend:
@@ -334,6 +339,7 @@ def scan_python_ast_and_security(
 
     issues.extend(_probe_readonly_tool_1hop_db_write(repo, touched))
     issues.extend(_probe_seed_orphan_modules(repo, touched, added_set))
+    issues.extend(_probe_dead_agent_helpers(repo, touched, added_set, diff_added_lines))
     issues.extend(check_alembic_single_head(repo, touched))
     return issues
 
@@ -482,6 +488,64 @@ def _probe_seed_orphan_modules(repo: pathlib.Path, touched: list[str], added_set
             findings.append(
                 f"[SEED_ORPHAN_NO_CALLER] {rel} (`{stem}`) has 0 non-test callers under `{search_root.relative_to(repo)}`; wire into init_db/seed_data"
             )
+    return findings
+
+
+def _probe_dead_agent_helpers(
+    repo: pathlib.Path,
+    touched: list[str],
+    added_set: set[str],
+    diff_added_lines: dict[str, set[int]] | None,
+) -> list[str]:
+    """Detect newly added top-level public functions in `*_agent/` packages that have 0 non-test runtime callers."""
+    findings: list[str] = []
+    skip_names = {"cli.py", "__main__.py", "__init__.py", "main.py", "app.py", "server.py"}
+    for rel in touched:
+        norm = rel.replace("\\", "/")
+        parts = pathlib.Path(norm).parts
+        if not parts or not parts[0].endswith("_agent") or not norm.endswith(".py"):
+            continue
+        if "/tests/" in f"/{norm}" or pathlib.Path(norm).name.startswith("test_") or pathlib.Path(norm).name in skip_names:
+            continue
+        fp = repo / rel
+        if not fp.is_file():
+            continue
+        src = fp.read_text("utf-8", errors="replace")
+        try:
+            tree = ast.parse(src, filename=rel)
+        except SyntaxError:
+            continue
+        file_added_lines = (diff_added_lines or {}).get(rel)
+        is_new_file = (rel in added_set) or (file_added_lines is None)
+        candidates: list[tuple[int, str]] = []
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if node.name.startswith("_") or node.decorator_list:
+                continue
+            if is_new_file or (file_added_lines and node.lineno in file_added_lines):
+                candidates.append((node.lineno, node.name))
+        if not candidates:
+            continue
+        agent_root = repo / parts[0]
+        other_texts: list[str] = []
+        for pyf in agent_root.rglob("*.py"):
+            if pyf.resolve() == fp.resolve():
+                continue
+            rstr = str(pyf.relative_to(repo))
+            if "/tests/" in f"/{rstr}" or pyf.name.startswith("test_") or "/__pycache__/" in f"/{rstr}":
+                continue
+            other_texts.append(pyf.read_text("utf-8", errors="replace"))
+        for lineno, fn_name in candidates:
+            pat = re.compile(rf"\b{re.escape(fn_name)}\b")
+            same_file_refs = len(pat.findall(src))
+            called_elsewhere = any(pat.search(t) for t in other_texts)
+            if same_file_refs <= 1 and not called_elsewhere:
+                backend_hits = _fast_grep_backend(repo, fn_name)
+                if not backend_hits:
+                    findings.append(
+                        f"[DEAD_HELPER_NO_CALLER] {rel}:L{lineno} function `{fn_name}` in `{parts[0]}/` has 0 non-test runtime callers; wire into entrypoint or remove"
+                    )
     return findings
 
 

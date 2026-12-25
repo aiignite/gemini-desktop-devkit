@@ -13,11 +13,12 @@ Tools (all annotated readOnlyHint=True, destructiveHint=False for popup-free Tas
   5. dev_trace_symbol   : denoised symbol call-chain tracer ([DEF] vs [CALL], optional callers_only)
   6. dev_debt_scan      : repository `shortcut:` / `ponytail:` debt ledger & missing-trigger scanner
   7. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
-  8. dev_apply_patch    : atomic unified `.patch` applicator with `git apply --check` + AST/JSON rollback
+  8. dev_apply_patch    : atomic unified `.patch` applicator with Owned-Files gate, `git apply --check` & rollback
   9. dev_task_tick      : <10ms planner checklist updater (`[x]` / `[/]`) for task.md
-  10. dev_fast_verify   : concurrent syntax + lint + guardrails + doc-paths + gate_cmds + tests gate
-  11. dev_swarm_dispatch: local-disk parallel LLM worker dispatcher with Owned-Paths safety
-  12. dev_git_safe_diff : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
+  10. dev_swarm_board   : multi-role Swarm Overview Pane (`BOARD.md`) & Watchdog stall detector
+  11. dev_fast_verify   : concurrent syntax + lint + guardrails + doc-paths + gate_cmds + tests gate
+  12. dev_swarm_dispatch: local-disk parallel LLM worker dispatcher with Owned-Paths safety
+  13. dev_git_safe_diff : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
 """
 from __future__ import annotations
 
@@ -500,8 +501,8 @@ def dev_domain_pack(
 
 @mcp.tool(
     description=(
-        "Atomically apply one or more unified `.patch` files (e.g. from Cloud VM subagents) using `git apply --check`, "
-        "with post-apply Python AST & JSON syntax verification and automatic rollback on failure."
+        "Atomically apply one or more unified `.patch` files (e.g. from Cloud VM subagents) with optional Owned-Files "
+        "scope enforcement, `git apply --check`, post-apply Python AST & JSON syntax verification, and rollback."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
@@ -509,6 +510,7 @@ def dev_apply_patch(
     patches: list[str],
     dry_run: bool = False,
     validate_syntax: bool = True,
+    allowed_files: list[str] | None = None,
     repo_dir: str = "",
 ) -> dict[str, Any]:
     v2 = _v2()
@@ -517,6 +519,7 @@ def dev_apply_patch(
         patch_paths=patches,
         dry_run=dry_run,
         validate_syntax=validate_syntax,
+        allowed_files=allowed_files,
     )
 
 
@@ -538,6 +541,43 @@ def dev_task_tick(
         done_match=done_match,
         active_match=active_match,
         reset_match=reset_match,
+    )
+
+
+@mcp.tool(
+    description=(
+        "Multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Watchdog stall detector "
+        "(actions: init, upsert, check-stalls, close; roles: lead, planner, worker, monitor, tester, reviewer)."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_swarm_board(
+    action: str,
+    board_dir: str = "",
+    goal: str = "",
+    wave: str = "",
+    agent: str = "",
+    role: str = "worker",
+    state: str = "running",
+    owned_files: list[str] | None = None,
+    artifact: str = "",
+    note: str = "",
+    stall_timeout_sec: int = 300,
+) -> dict[str, Any]:
+    v2 = _v2()
+    bdir = pathlib.Path(board_dir).expanduser().resolve() if board_dir.strip() else None
+    return v2.update_swarm_board(
+        action=action,
+        board_dir=bdir,
+        goal=goal,
+        wave=wave,
+        agent=agent,
+        role=role,
+        state=state,
+        owned_files=owned_files,
+        artifact=artifact,
+        note=note,
+        stall_timeout_sec=stall_timeout_sec,
     )
 
 

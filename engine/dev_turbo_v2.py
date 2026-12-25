@@ -278,13 +278,21 @@ def _extract_patch_paths(patch_text: str) -> tuple[list[str], list[str], list[st
     return touched, created, deleted
 
 
+def _path_in_allowed(rel: str, allowed_norm: list[str]) -> bool:
+    for entry in allowed_norm:
+        if rel == entry or rel.startswith(entry.rstrip("/") + "/"):
+            return True
+    return False
+
+
 def apply_unified_patch(
     repo: pathlib.Path,
     patch_paths: list[str],
     dry_run: bool = False,
     validate_syntax: bool = True,
+    allowed_files: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Atomically apply one or more unified `.patch` files with `git apply --check` and full rollback."""
+    """Atomically apply one or more unified `.patch` files with Owned-Files enforcement, `git apply --check`, and rollback."""
     t0 = time.monotonic()
     repo_root = repo.resolve()
     resolved_patches: list[pathlib.Path] = []
@@ -292,6 +300,7 @@ def apply_unified_patch(
     all_created: list[str] = []
     all_deleted: list[str] = []
     errors: list[str] = []
+    allowed_norm = [a.strip().lstrip("/") for a in (allowed_files or []) if a.strip()]
 
     for raw_p in patch_paths:
         p = pathlib.Path(raw_p).expanduser()
@@ -305,6 +314,8 @@ def apply_unified_patch(
         for rel in touched + deleted:
             if rel.startswith("/") or ".." in pathlib.PurePosixPath(rel).parts:
                 errors.append(f"Unsafe path in patch `{p.name}`: {rel}")
+            elif allowed_norm and not _path_in_allowed(rel, allowed_norm):
+                errors.append(f"[OUT_OF_OWNED_SCOPE] Patch `{p.name}` touches `{rel}` outside allowed_files {allowed_norm}")
         all_touched.extend(t for t in touched if t not in all_touched)
         all_created.extend(c for c in created if c not in all_created)
         all_deleted.extend(d for d in deleted if d not in all_deleted)
@@ -480,6 +491,154 @@ def tick_task_file(
     }
 
 
+VALID_SWARM_ROLES = ("lead", "planner", "worker", "monitor", "tester", "reviewer")
+VALID_SWARM_STATES = ("queued", "running", "done", "stalled", "blocked", "rework", "failed")
+
+
+def _default_swarm_board_dir() -> pathlib.Path:
+    ws = os.environ.get("GEMINI_WORKSPACE_DIR", "").strip()
+    if ws:
+        return pathlib.Path(ws).expanduser().resolve() / "artifacts" / "swarm"
+    return pathlib.Path("/tmp/gemini-devkit-swarm")
+
+
+def update_swarm_board(
+    action: str,
+    board_dir: pathlib.Path | None = None,
+    *,
+    goal: str = "",
+    wave: str = "",
+    agent: str = "",
+    role: str = "worker",
+    state: str = "running",
+    owned_files: list[str] | None = None,
+    artifact: str = "",
+    note: str = "",
+    stall_timeout_sec: int = 300,
+    now_epoch: float | None = None,
+) -> dict[str, Any]:
+    """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Watchdog stall detector."""
+    bdir = (board_dir or _default_swarm_board_dir()).resolve()
+    bdir.mkdir(parents=True, exist_ok=True)
+    state_fp = bdir / "board_state.json"
+    board_md_fp = bdir / "BOARD.md"
+    now_ts = float(now_epoch) if now_epoch is not None else time.time()
+
+    if state_fp.is_file() and action != "init":
+        try:
+            data: dict[str, Any] = json.loads(state_fp.read_text("utf-8"))
+        except Exception:
+            data = {}
+    else:
+        data = {}
+
+    data.setdefault("goal", goal or "Multi-Role Cloud VM Swarm")
+    data.setdefault("wave", wave or "Wave 0.5")
+    data.setdefault("status", "active")
+    data.setdefault("agents", {})
+    data.setdefault("timeline", [])
+
+    if goal:
+        data["goal"] = goal
+    if wave:
+        data["wave"] = wave
+
+    ts_label = time.strftime("%H:%M:%S", time.localtime(now_ts))
+    if action == "init":
+        data["status"] = "active"
+        data["created_epoch"] = now_ts
+        data["timeline"] = [f"[{ts_label}] Swarm initialized: {data['goal']} ({data['wave']})"]
+    elif action == "upsert":
+        if not agent.strip():
+            return {"ok": False, "error": "action='upsert' requires non-empty `agent` name"}
+        norm_role = role.strip().lower()
+        if norm_role not in VALID_SWARM_ROLES:
+            return {"ok": False, "error": f"Invalid role `{role}`; expected one of {VALID_SWARM_ROLES}"}
+        norm_state = state.strip().lower()
+        if norm_state not in VALID_SWARM_STATES:
+            return {"ok": False, "error": f"Invalid state `{state}`; expected one of {VALID_SWARM_STATES}"}
+        prev = data["agents"].get(agent, {})
+        entry = {
+            "agent": agent,
+            "role": norm_role,
+            "state": norm_state,
+            "owned_files": owned_files if owned_files is not None else prev.get("owned_files", []),
+            "artifact": artifact or prev.get("artifact", ""),
+            "note": note if note else prev.get("note", ""),
+            "started_epoch": prev.get("started_epoch", now_ts),
+            "updated_epoch": now_ts,
+        }
+        data["agents"][agent] = entry
+        msg = f"[{ts_label}] {agent} ({norm_role}) -> {norm_state}"
+        if note:
+            msg += f": {note}"
+        data["timeline"].append(msg)
+        data["timeline"] = data["timeline"][-30:]
+    elif action == "close":
+        data["status"] = "closed"
+        data["timeline"].append(f"[{ts_label}] Swarm closed" + (f": {note}" if note else ""))
+        data["timeline"] = data["timeline"][-30:]
+    elif action != "check-stalls":
+        return {"ok": False, "error": f"Unsupported action `{action}`; use init|upsert|check-stalls|close"}
+
+    # Watchdog stall evaluation across all running agents
+    stalled_agents: list[dict[str, Any]] = []
+    for ag_name, ag in sorted(data["agents"].items()):
+        idle_sec = max(0.0, now_ts - float(ag.get("updated_epoch", now_ts)))
+        if ag.get("state") == "running" and idle_sec >= stall_timeout_sec:
+            ag["state"] = "stalled"
+            stalled_agents.append({
+                "agent": ag_name,
+                "role": ag.get("role", "worker"),
+                "idle_sec": round(idle_sec, 1),
+                "recommended_action": (
+                    "escalate_to_planner" if ag.get("role") == "worker" and len(ag.get("owned_files") or []) > 5 else "respawn_slimmer"
+                ),
+            })
+
+    state_fp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # Render clean Markdown Overview Pane (`BOARD.md`)
+    md_lines = [
+        f"# Swarm Overview Pane — {data['goal']}",
+        "",
+        f"> **Status**: `{data['status']}` | **Wave**: `{data['wave']}` | **Active Agents**: `{len(data['agents'])}` | **Stalled**: `{len(stalled_agents)}`",
+        "",
+        "## Role Roster & Live Progress",
+        "",
+        "| Role | Agent | State | Owned Files | Artifact / Patch | Notes |",
+        "| :--- | :--- | :---: | :--- | :--- | :--- |",
+    ]
+    for ag_name, ag in sorted(data["agents"].items(), key=lambda kv: (VALID_SWARM_ROLES.index(kv[1]["role"]) if kv[1]["role"] in VALID_SWARM_ROLES else 99, kv[0])):
+        owned_str = ", ".join(f"`{f}`" for f in (ag.get("owned_files") or [])[:4])
+        if len(ag.get("owned_files") or []) > 4:
+            owned_str += f" (+{len(ag['owned_files']) - 4})"
+        md_lines.append(
+            f"| `{ag['role']}` | `{ag_name}` | **{ag['state']}** | {owned_str or '—'} | `{ag.get('artifact') or '—'}` | {ag.get('note') or '—'} |"
+        )
+    if stalled_agents:
+        md_lines.extend(["", "## Watchdog Stall Alerts"])
+        for st_ag in stalled_agents:
+            md_lines.append(
+                f"- `{st_ag['agent']}` (`{st_ag['role']}`) idle **{st_ag['idle_sec']}s** (>= {stall_timeout_sec}s) -> action: `{st_ag['recommended_action']}`"
+            )
+    md_lines.extend(["", "## Milestone Timeline"])
+    for ev in data["timeline"]:
+        md_lines.append(f"- {ev}")
+    board_md_fp.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+
+    return {
+        "ok": True,
+        "action": action,
+        "board_md": str(board_md_fp),
+        "state_json": str(state_fp),
+        "agent_count": len(data["agents"]),
+        "stalled_agents": stalled_agents,
+        "status": data["status"],
+        "wave": data["wave"],
+    }
+
+
 def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_dom = sub.add_parser("domain-pack", help="Pack full-source 1-2 hop domain bundle (Gemini 1M+ KV-Cache friendly)")
     p_dom.add_argument("targets", nargs="+", help="Target files or directories")
@@ -489,9 +648,10 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_dom.add_argument("--max-hops", type=int, default=2, help="Local import hop depth (0..2, default: 2)")
     p_dom.add_argument("--out", default="", help="Optional output file path instead of stdout")
 
-    p_pat = sub.add_parser("apply-patch", help="Atomically apply unified .patch file(s) with AST/JSON rollback")
+    p_pat = sub.add_parser("apply-patch", help="Atomically apply unified .patch file(s) with Owned-Files gate & AST rollback")
     p_pat.add_argument("patches", nargs="+", help="One or more .patch/.diff files")
     p_pat.add_argument("--repo", default=".")
+    p_pat.add_argument("--allowed-files", nargs="*", default=[], help="Enforce worker Owned Files whitelist before applying")
     p_pat.add_argument("--dry-run", action="store_true")
     p_pat.add_argument("--no-syntax-check", action="store_true")
 
@@ -500,6 +660,19 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_tick.add_argument("--done", default="", help="Substring matching item to mark [x]")
     p_tick.add_argument("--active", default="", help="Substring matching item to mark [/]")
     p_tick.add_argument("--reset", default="", help="Substring matching item to mark [ ]")
+
+    p_brd = sub.add_parser("swarm-board", help="Update multi-role Swarm Overview Pane (BOARD.md) & run Watchdog stall checks")
+    p_brd.add_argument("action", choices=("init", "upsert", "check-stalls", "close"))
+    p_brd.add_argument("--board-dir", default="", help="Directory for BOARD.md & board_state.json")
+    p_brd.add_argument("--goal", default="")
+    p_brd.add_argument("--wave", default="")
+    p_brd.add_argument("--agent", default="")
+    p_brd.add_argument("--role", default="worker")
+    p_brd.add_argument("--state", default="running")
+    p_brd.add_argument("--owned", nargs="*", default=None)
+    p_brd.add_argument("--artifact", default="")
+    p_brd.add_argument("--note", default="")
+    p_brd.add_argument("--stall-timeout", type=int, default=300)
 
 
 def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | None:
@@ -526,6 +699,7 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
             patch_paths=args.patches,
             dry_run=args.dry_run,
             validate_syntax=not args.no_syntax_check,
+            allowed_files=args.allowed_files or None,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1
@@ -536,6 +710,24 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
             done_match=args.done,
             active_match=args.active,
             reset_match=args.reset,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["ok"] else 1
+
+    if args.cmd == "swarm-board":
+        bdir = pathlib.Path(args.board_dir).expanduser().resolve() if args.board_dir else None
+        res = update_swarm_board(
+            action=args.action,
+            board_dir=bdir,
+            goal=args.goal,
+            wave=args.wave,
+            agent=args.agent,
+            role=args.role,
+            state=args.state,
+            owned_files=args.owned,
+            artifact=args.artifact,
+            note=args.note,
+            stall_timeout_sec=args.stall_timeout,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1

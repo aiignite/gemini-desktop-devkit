@@ -110,6 +110,8 @@ P0_BLOCKER_PREFIXES = (
     "[PG_IS_NOT_LITERAL]",
     "[UNSAFE_MODEL_FILE_READ]",
     "[AI_TOOL_SCHEMA_PARAM_DRIFT]",
+    "[AI_TOOL_MISSING_METADATA]",
+    "[FAKE_SOLVER_BACKEND_CLAIM]",
     "[EVALUATE_ONLY_GATE]",
     "[ALEMBIC_UNTRACKED_PARENT]",
     "[ALEMBIC_REVISION_TOO_LONG]",
@@ -655,6 +657,79 @@ def _find_ai_tool_schema_param_drift(tree: ast.Module, rel: str) -> list[str]:
     return hits
 
 
+def _find_ai_tool_missing_metadata(tree: ast.Module, rel: str) -> list[str]:
+    """Flag ToolRegistry.register calls that omit `category` or `risk_tier` when sibling registrations in the same file set them."""
+    reg_calls: list[tuple[int, str, set[str]]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn_s = ast.unparse(node.func)
+        if not (fn_s == "ToolRegistry.register" or fn_s.endswith(".ToolRegistry.register") or fn_s == "registry.register"):
+            continue
+        kw_names = {kw.arg for kw in node.keywords if kw.arg}
+        tool_name = ""
+        if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            tool_name = node.args[0].value
+        else:
+            for kw in node.keywords:
+                if kw.arg == "name" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    tool_name = kw.value.value
+                    break
+        reg_calls.append((node.lineno, tool_name or "<unnamed>", kw_names))
+    if not reg_calls:
+        return []
+    file_uses_category = any("category" in kws for _, _, kws in reg_calls)
+    file_uses_risk_tier = any("risk_tier" in kws for _, _, kws in reg_calls)
+    hits: list[str] = []
+    for lineno, tname, kws in reg_calls:
+        missing: list[str] = []
+        if file_uses_category and "category" not in kws:
+            missing.append("category")
+        if file_uses_risk_tier and "risk_tier" not in kws:
+            missing.append("risk_tier")
+        if missing:
+            hits.append(
+                f"[AI_TOOL_MISSING_METADATA] {rel}:L{lineno} tool `{tname}` omits {', '.join(missing)} while sibling registrations in the same file declare them"
+            )
+    return hits
+
+
+_EXTERNAL_SOLVER_CLAIMS: dict[str, tuple[str, ...]] = {
+    "z3_smt": ("z3",),
+    "cvc5_smt": ("cvc5",),
+    "cbmc_smt": ("cbmc",),
+}
+
+
+def _find_fake_solver_backend_claim(tree: ast.Module, rel: str) -> list[str]:
+    """Flag modules that claim an external solver backend (e.g. `z3_smt`) via `find_spec` without ever importing that solver."""
+    imported_roots: set[str] = set()
+    has_find_spec = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                imported_roots.add(a.name.split(".", 1)[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_roots.add(node.module.split(".", 1)[0])
+        elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith("find_spec"):
+            has_find_spec = True
+    if not has_find_spec:
+        return []
+    hits: list[str] = []
+    seen: set[tuple[int, str]] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in _EXTERNAL_SOLVER_CLAIMS:
+            req_mods = _EXTERNAL_SOLVER_CLAIMS[node.value]
+            if not any(m in imported_roots for m in req_mods):
+                key = (node.lineno, node.value)
+                if key not in seen:
+                    seen.add(key)
+                    hits.append(
+                        f"[FAKE_SOLVER_BACKEND_CLAIM] {rel}:L{node.lineno} claims solver backend `{node.value}` via `find_spec` without importing `{req_mods[0]}` to execute it"
+                    )
+    return hits
+
+
 def _extract_evaluate_only_gates(tree: ast.Module) -> list[list[object]]:
     """Extract non-warning `_check_*` helpers from `*_gates.py` files that define `evaluate_gates`."""
     fns = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
@@ -819,7 +894,9 @@ def check_alembic_single_head(repo: pathlib.Path, touched: list[str]) -> list[st
 
     heads = sorted(revs - parents)
     if len(heads) > 1:
-        issues.append(f"[ALEMBIC_MULTI_HEAD] backend/alembic/versions/ has {len(heads)} heads (expected 1): {heads[:5]}")
+        untracked_heads = [h for h in heads if h in untracked_revs]
+        extra = f" (untracked_local={untracked_heads[:5]})" if untracked_heads else ""
+        issues.append(f"[ALEMBIC_MULTI_HEAD] backend/alembic/versions/ has {len(heads)} heads (expected 1): {heads[:5]}{extra}")
     return issues
 
 

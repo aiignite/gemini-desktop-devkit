@@ -167,12 +167,12 @@ def test_pack_repo_snapshot_cloud_testable_bundles_tests_and_ast_probes(tmp_path
     assert "violations" in probe_run.stdout or probe_run.returncode == 0
 
 
-def test_mcp_stdio_handshake_exposes_12_zero_popup_tools() -> None:
+def test_mcp_stdio_handshake_exposes_13_zero_popup_tools() -> None:
     res = gemini_devkit_setup._verify_mcp_stdio_handshake(sys.executable)
     assert res["ok"] is True, res
-    assert res["tool_count"] >= 12
+    assert res["tool_count"] >= 13
     assert res["missing_zero_popup_annotations"] == []
-    for required in ("dev_domain_pack", "dev_apply_patch", "dev_task_tick", "dev_design_pack", "dev_fast_verify"):
+    for required in ("dev_domain_pack", "dev_apply_patch", "dev_task_tick", "dev_swarm_board", "dev_design_pack", "dev_fast_verify"):
         assert required in res["tool_names"]
 
 
@@ -202,7 +202,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.0.0" in txt, f"{rel} missing v2.0.0 version marker"
+        assert "2.1.0" in txt, f"{rel} missing v2.1.0 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -346,3 +346,73 @@ def test_audit_fix_12_and_13_all_py_under_1000_lines_and_routing_table_in_bootst
     bp = (tmp_path / "dist_skills" / "bootstrap_prompt.md").read_text("utf-8")
     assert "Custom Instructions Auto-Routing Table" in bp
     assert "| `gemini-workspace` |" in bp and "| `gemini-review` |" in bp
+
+
+def test_v21_apply_patch_enforces_allowed_files_owned_scope(tmp_path: pathlib.Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    (repo / "owned.py").write_text("A = 1\n", encoding="utf-8")
+    (repo / "forbidden.py").write_text("B = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    (repo / "owned.py").write_text("A = 2\n", encoding="utf-8")
+    (repo / "forbidden.py").write_text("B = 2\n", encoding="utf-8")
+    diff_both = subprocess.run(["git", "diff"], cwd=repo, capture_output=True, text=True, check=True).stdout
+    subprocess.run(["git", "checkout", "--", "."], cwd=repo, check=True, capture_output=True)
+
+    p_both = tmp_path / "cross_scope.patch"
+    p_both.write_text(diff_both, encoding="utf-8")
+
+    # Rejects patch touching unowned file BEFORE git apply touches disk
+    res_blocked = dev_turbo_v2.apply_unified_patch(repo, [str(p_both)], allowed_files=["owned.py"])
+    assert res_blocked["ok"] is False
+    assert any("OUT_OF_OWNED_SCOPE" in e and "forbidden.py" in e for e in res_blocked["errors"])
+    assert (repo / "owned.py").read_text("utf-8") == "A = 1\n"
+    assert (repo / "forbidden.py").read_text("utf-8") == "B = 1\n"
+
+    # Accepts when both files are allowed
+    res_ok = dev_turbo_v2.apply_unified_patch(repo, [str(p_both)], allowed_files=["owned.py", "forbidden.py"])
+    assert res_ok["ok"] is True
+    assert (repo / "owned.py").read_text("utf-8") == "A = 2\n"
+
+
+def test_v21_swarm_board_lifecycle_and_watchdog_stall_detection(tmp_path: pathlib.Path) -> None:
+    bdir = tmp_path / "swarm_board"
+    r_init = dev_turbo_v2.update_swarm_board("init", bdir, goal="Auth v2 Refactor", wave="Wave 0.5", now_epoch=1000.0)
+    assert r_init["ok"] is True
+
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 1", agent="@planner", role="planner", state="done",
+        note="Locked 3 disjoint shards", now_epoch=1010.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, agent="@worker-be", role="worker", state="running",
+        owned_files=["backend/a.py", "backend/b.py"], note="Implementing service", now_epoch=1020.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, agent="@worker-fe", role="worker", state="done",
+        owned_files=["frontend/App.tsx"], artifact="contrib://w2.patch", now_epoch=1050.0,
+    )
+
+    # Simulate watchdog check 400s later -> @worker-be must be flagged STALLED, @worker-fe stays done
+    r_chk = dev_turbo_v2.update_swarm_board("check-stalls", bdir, stall_timeout_sec=300, now_epoch=1420.0)
+    assert r_chk["ok"] is True
+    assert len(r_chk["stalled_agents"]) == 1
+    assert r_chk["stalled_agents"][0]["agent"] == "@worker-be"
+    assert r_chk["stalled_agents"][0]["recommended_action"] == "respawn_slimmer"
+
+    board_md = (bdir / "BOARD.md").read_text("utf-8")
+    assert "Swarm Overview Pane — Auth v2 Refactor" in board_md
+    assert "Watchdog Stall Alerts" in board_md
+    assert "`@worker-be`" in board_md and "**stalled**" in board_md
+    assert "`@planner`" in board_md and "`@worker-fe`" in board_md
+
+
+def test_v21_gemini_swarm_five_roles_and_templates() -> None:
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    tpl_md = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
+    for token in ("@lead", "@planner", "@worker-*", "@monitor", "@reviewer", "CONTRACT_GAP", "swarm-board", "--allowed-files"):
+        assert token in swarm_md, f"gemini-swarm/SKILL.md missing `{token}`"
+    for tpl_hdr in ("Template 1", "Template 2", "Template 3", "Template 4", "Template 5"):
+        assert tpl_hdr in tpl_md, f"worker-prompt-template.md missing `{tpl_hdr}`"
+    assert tpl_md.count("[SHARED PREFIX") >= 5

@@ -2,6 +2,17 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.1.0] - 2026-12-25
+
+### Added — Antigravity-Inspired 5-Role Swarm Architecture, Watchdog `swarm-board` & Machine-Enforced Owned-Files Patch Gate
+- **5-Role Swarm Roster (`skills/gemini-swarm/SKILL.md` + `references/worker-prompt-template.md`)**:
+  - Upgraded `gemini-swarm` with explicit role separation across `@lead` (Mac-local Coordinator), `@planner` (Read-Only Architect & Dynamic Re-Planner for `CONTRACT_GAP` resolution), `@worker-*` (Cloud VM Testable Feature Workers), `@monitor` (Watchdog, Stall Breaker & Cross-Shard Parity Auditor), and `@redteam-tests` + cold-start `@reviewer` (`Author != Reviewer`).
+  - Added 5 byte-identical `[SHARED PREFIX]` KV-Cache prompt templates covering every role and enforcing `CONTRACT_GAP:` reporting instead of cross-shard edits.
+- **Swarm Overview Pane & Watchdog Stall Detector (`engine/dev_turbo_v2.py` + `dev_turbo_mcp.py` 12 -> 13 Tools)**:
+  - Added `dev_turbo.py swarm-board` (`init` / `upsert` / `check-stalls` / `close`) and zero-popup MCP tool `dev_swarm_board` to persist `board_state.json`, render `$GEMINI_WORKSPACE_DIR/artifacts/swarm/BOARD.md`, and flag stalled `running` agents exceeding `stall_timeout_sec` with actionable recovery hints (`respawn_slimmer` / `escalate_to_planner`).
+- **Machine-Enforced Owned-Files Patch Guard (`apply-patch --allowed-files` / `dev_apply_patch`)**:
+  - Added optional `allowed_files` whitelist enforcement to `apply_unified_patch` so any worker `.patch` touching or deleting a file outside its assigned `Owned Files` is rejected (`[OUT_OF_OWNED_SCOPE]`) before `git apply` ever mutates the local repo.
+
 ## [2.0.0] - 2026-12-25
 
 ### Breaking / Major Redesign — Dual-Plane Mac + Cloud VM Architecture, 9 Orthogonal Golden Skills, 12-Tool Zero-Popup MCP & 100% Genericization

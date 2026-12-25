@@ -277,10 +277,10 @@ def test_universal_audit_pack_3hop_topology_ast_3d_and_dead_fe_radar(tmp_path: p
         assert sig in report, f"Missing expected audit signal {sig}"
 
 
-def test_dev_turbo_mcp_twelve_tool_zero_popup_stdio_handshake() -> None:
+def test_dev_turbo_mcp_thirteen_tool_zero_popup_stdio_handshake() -> None:
     handshake = gemini_devkit_setup._verify_mcp_stdio_handshake(sys.executable)
     assert handshake["ok"] is True, handshake
-    assert handshake["tool_count"] == 12
+    assert handshake["tool_count"] == 13
     assert {
         "dev_trace_symbol",
         "dev_debt_scan",
@@ -288,6 +288,7 @@ def test_dev_turbo_mcp_twelve_tool_zero_popup_stdio_handshake() -> None:
         "dev_domain_pack",
         "dev_apply_patch",
         "dev_task_tick",
+        "dev_swarm_board",
     }.issubset(set(handshake["tool_names"]))
     assert handshake["missing_zero_popup_annotations"] == []
 
