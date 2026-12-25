@@ -20,8 +20,9 @@ Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>
    - For `debt`: run `python3 "$DEVKIT/engine/dev_turbo.py" debt --repo . --json` (report findings directly; no Cloud subagent needed).
 2. **Cold-Start Cloud Subagent Verification (`Author != Reviewer`)**:
    - Upload `$GEMINI_WORKSPACE_DIR/review_3hop.md` (or `audit_snapshot.tar.gz`) zero-token via `client:view_file(AsUri=true)` -> `contrib://...`.
-   - Parent NEVER calls Cloud VM `execute_bash`. Spawn 1 (diff/spec) or 2–3 parallel (audit) pure-Cloud read-only subagents with a **byte-identical `[SHARED PREFIX]`** (KV-Cache friendly) passing the `contrib://...` URI.
-   - Each Cloud subagent unpacks/reads inside its own `/working_dir/`, hunts all 6 failure classes from `references/redteam-6classes-and-format.md`, and returns `<= 4 KB` structured findings.
+   - Parent NEVER calls Cloud VM `execute_bash`. Spawn 1 (diff/spec) or `<= 3` parallel (audit) pure-Cloud read-only subagents with a **byte-identical `[SHARED PREFIX]`** (KV-Cache friendly) passing the `contrib://...` URI.
+   - **Anti-Hang & Partial Quorum Guard**: Cap every review subagent at `<= 15` steps, wrap any Cloud probe in `timeout 45`, ban Mac `client:*` tools / network installs / nested subagents, and require `FAST_FAIL` (`STATUS: BLOCKED` after 2 consecutive unpack/env errors). If any parallel track disconnects or stalls (`> 180s`), NEVER block forever—synthesize the completed tracks immediately and cover the missed track locally via offline `dev_audit_pack` / `client:run_command`.
+   - Each Cloud subagent materializes/reads `<contrib://...>` inside `/working_dir/`, hunts all 6 failure classes from `references/redteam-6classes-and-format.md`, and returns `<= 4 KB` structured findings.
 
 ## 3. Output Contract
 - Always follow `references/redteam-6classes-and-format.md` (exact `file:line` + 4-part finding: What / Problem / Fix / If skipped + Verdict / Lean / Not checked).

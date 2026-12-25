@@ -152,9 +152,15 @@ def _extract_json_array(raw_text: str) -> list[dict[str, Any]]:
     return parsed
 
 
-async def _call_worker_llm(cfg: dict[str, str], system_prompt: str, user_prompt: str) -> str:
+async def _call_worker_llm(
+    cfg: dict[str, str],
+    system_prompt: str,
+    user_prompt: str,
+    timeout_sec: float = 150.0,
+) -> str:
     import httpx
 
+    req_timeout = max(5.0, float(timeout_sec))
     if cfg["provider"] == "anthropic":
         url = cfg["base_url"].rstrip("/") + "/v1/messages"
         headers = {
@@ -169,7 +175,7 @@ async def _call_worker_llm(cfg: dict[str, str], system_prompt: str, user_prompt:
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
-        async with httpx.AsyncClient(timeout=240.0) as client:
+        async with httpx.AsyncClient(timeout=req_timeout) as client:
             resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -185,7 +191,7 @@ async def _call_worker_llm(cfg: dict[str, str], system_prompt: str, user_prompt:
             {"role": "user", "content": user_prompt},
         ],
     }
-    async with httpx.AsyncClient(timeout=240.0) as client:
+    async with httpx.AsyncClient(timeout=req_timeout) as client:
         resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()
@@ -338,6 +344,7 @@ async def dispatch_swarm_workers(
     repo_dir: str = "",
     dry_run: bool = False,
     model: str = "",
+    per_worker_timeout_sec: float = 150.0,
 ) -> dict[str, Any]:
     dev_turbo, patch_engine = _engines()
     t0 = time.monotonic()
@@ -393,10 +400,15 @@ async def dispatch_swarm_workers(
             "bundles": [str(b.relative_to(repo)) for _, _, _, b in prepared],
         }
 
+    worker_timeout = max(0.1, float(per_worker_timeout_sec))
+
     async def _exec_one(w_name: str, owned: list[str], u_prompt: str) -> dict[str, Any]:
         wt0 = time.monotonic()
         try:
-            raw = await _call_worker_llm(llm_cfg, sys_prompt, u_prompt)
+            raw = await asyncio.wait_for(
+                _call_worker_llm(llm_cfg, sys_prompt, u_prompt, timeout_sec=worker_timeout),
+                timeout=worker_timeout,
+            )
             edits = _extract_json_array(raw)
             if owned:
                 for ed in edits:
@@ -407,19 +419,44 @@ async def dispatch_swarm_workers(
             return {
                 "worker": w_name,
                 "ok": apply_res["ok"],
+                "timed_out": False,
                 "files": apply_res.get("files", []),
                 "errors": apply_res.get("errors", []),
                 "elapsed_sec": round(time.monotonic() - wt0, 2),
             }
+        except asyncio.TimeoutError:
+            return {
+                "worker": w_name,
+                "ok": False,
+                "timed_out": True,
+                "recommended_action": "fallback_local_lead",
+                "error": f"Worker `{w_name}` timed out after {worker_timeout}s",
+                "elapsed_sec": round(time.monotonic() - wt0, 2),
+            }
         except Exception as exc:
-            return {"worker": w_name, "ok": False, "error": str(exc), "elapsed_sec": round(time.monotonic() - wt0, 2)}
+            return {
+                "worker": w_name,
+                "ok": False,
+                "timed_out": False,
+                "recommended_action": "fallback_local_lead",
+                "error": str(exc),
+                "elapsed_sec": round(time.monotonic() - wt0, 2),
+            }
 
     results = await asyncio.gather(*(_exec_one(n, o, p) for n, o, p, _ in prepared))
+    completed_workers = [r["worker"] for r in results if r.get("ok")]
+    failed_workers = [r["worker"] for r in results if not r.get("ok")]
+    timed_out_workers = [r["worker"] for r in results if r.get("timed_out")]
     return {
         "ok": all(r.get("ok") for r in results),
+        "partial_ok": bool(completed_workers),
         "provider": llm_cfg["provider"],
         "model": llm_cfg["model"],
         "dry_run": dry_run,
+        "per_worker_timeout_sec": worker_timeout,
+        "completed_workers": completed_workers,
+        "failed_workers": failed_workers,
+        "timed_out_workers": timed_out_workers,
         "workers": results,
         "elapsed_sec": round(time.monotonic() - t0, 2),
     }
@@ -428,7 +465,8 @@ async def dispatch_swarm_workers(
 @mcp.tool(
     description=(
         "Local-Disk Parallel Swarm Worker Dispatcher. Stages worker bundles locally, calls LLM streams "
-        "concurrently (if API key configured), enforces disjoint owned_files, writes atomically, and returns compact deltas."
+        "concurrently with per-worker timeout isolation (never hangs the whole wave), enforces disjoint owned_files, "
+        "writes atomically, and returns partial-quorum status."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
@@ -438,6 +476,7 @@ async def dev_swarm_dispatch(
     repo_dir: str = "",
     dry_run: bool = False,
     model: str = "",
+    per_worker_timeout_sec: float = 150.0,
 ) -> dict[str, Any]:
     return await dispatch_swarm_workers(
         workers=workers,
@@ -445,6 +484,7 @@ async def dev_swarm_dispatch(
         repo_dir=repo_dir,
         dry_run=dry_run,
         model=model,
+        per_worker_timeout_sec=per_worker_timeout_sec,
     )
 
 
@@ -546,8 +586,8 @@ def dev_task_tick(
 
 @mcp.tool(
     description=(
-        "Multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Watchdog stall detector "
-        "(actions: init, upsert, check-stalls, close; roles: lead, planner, worker, monitor, tester, reviewer)."
+        "Multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Anti-Deadlock Watchdog "
+        "(actions: init, upsert, check-stalls, close; states include abandoned/fallback_local with max_retries circuit breaker)."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
@@ -562,7 +602,9 @@ def dev_swarm_board(
     owned_files: list[str] | None = None,
     artifact: str = "",
     note: str = "",
-    stall_timeout_sec: int = 300,
+    conv_id: str = "",
+    max_retries: int = 1,
+    stall_timeout_sec: int = 240,
 ) -> dict[str, Any]:
     v2 = _v2()
     bdir = pathlib.Path(board_dir).expanduser().resolve() if board_dir.strip() else None
@@ -577,6 +619,8 @@ def dev_swarm_board(
         owned_files=owned_files,
         artifact=artifact,
         note=note,
+        conv_id=conv_id,
+        max_retries=max_retries,
         stall_timeout_sec=stall_timeout_sec,
     )
 

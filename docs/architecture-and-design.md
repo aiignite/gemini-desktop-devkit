@@ -1,6 +1,6 @@
 # Gemini App Desktop v2.0 双平面极速开发与 Cloud VM 蜂群架构方案
 
-> 版本: 2.1.0 | 日期: 2026-12-25 | 状态: active  
+> 版本: 2.1.1 | 日期: 2026-12-25 | 状态: active  
 > 适用范围: macOS `Gemini.app`（`com.google.GeminiMacOS`）Task 模式 + Cloud VM 沙箱 + 任意代码仓库（Python / TypeScript / Go / Rust / Monorepo）
 
 ---

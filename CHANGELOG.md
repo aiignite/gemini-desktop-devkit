@@ -2,6 +2,16 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.1.1] - 2026-12-25
+
+### Fixed & Hardened — Anti-Deadlock & Zombie-Subagent Circuit Breaker
+- **Engine Watchdog Circuit Breaker (`engine/dev_turbo_v2.py` + `dev_turbo_mcp.py`)**:
+  - Upgraded `update_swarm_board` / `dev_swarm_board` with `--conv-id`, `--max-retries` (default `1`), `abandoned` / `fallback_local` states, automatic retry counting, and `partial_quorum_ready` reporting. Once a stalled agent hits `retry_count >= max_retries`, Watchdog automatically trips the circuit breaker and recommends `fallback_local_lead` instead of infinite respawning.
+  - Upgraded `dispatch_swarm_workers` / `dev_swarm_dispatch` with per-worker `asyncio.wait_for(..., timeout=per_worker_timeout_sec)` isolation (default `150s`), `completed_workers` / `failed_workers` / `timed_out_workers` / `partial_ok` fields, and `fallback_local_lead` hints so one hung LLM stream never stalls an entire wave.
+- **Anti-Hang Subagent Templates & Partial Quorum (`gemini-swarm`, `gemini-review`, `gemini-research`)**:
+  - Capped concurrent Cloud subagents at `<= 3` per micro-wave (`Wave 1a` / `Wave 1b`) and added the 4-part Anti-Hang Guardrail across all 5 swarm templates plus `gemini-review` and `gemini-research`: hard step caps (`@planner<=8`, `@worker<=18`, `@tester<=15`, `@monitor<=8`, `@reviewer<=15`, research `<=12`), `timeout 45` around Cloud bash probes/tests, explicit ban on Mac `client:*` / package installers / daemons / nested subagents (eliminating hidden approval freezes), safe `contrib://` materialization before `tar`, and `FAST_FAIL -> STATUS: BLOCKED` exit after `<= 2` consecutive environment errors.
+  - Enforced **Partial Quorum**: merge completed `N-1` worker patches / research tracks first, mark stalled subagents `abandoned`, and fall back locally on Mac via `gemini-code` so the parent conversation never deadlocks.
+
 ## [2.1.0] - 2026-12-25
 
 ### Added — Antigravity-Inspired 5-Role Swarm Architecture, Watchdog `swarm-board` & Machine-Enforced Owned-Files Patch Gate

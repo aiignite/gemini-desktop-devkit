@@ -202,7 +202,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.1.0" in txt, f"{rel} missing v2.1.0 version marker"
+        assert "2.1.1" in txt, f"{rel} missing v2.1.1 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -416,3 +416,106 @@ def test_v21_gemini_swarm_five_roles_and_templates() -> None:
     for tpl_hdr in ("Template 1", "Template 2", "Template 3", "Template 4", "Template 5"):
         assert tpl_hdr in tpl_md, f"worker-prompt-template.md missing `{tpl_hdr}`"
     assert tpl_md.count("[SHARED PREFIX") >= 5
+
+
+def test_v211_swarm_board_retry_circuit_breaker_and_partial_quorum(tmp_path: pathlib.Path) -> None:
+    bdir = tmp_path / "swarm_breaker"
+    dev_turbo_v2.update_swarm_board("init", bdir, goal="Anti-Deadlock Check", wave="Wave 1", now_epoch=100.0)
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, agent="@worker-ok", role="worker", state="done",
+        owned_files=["a.py"], artifact="contrib://ok.patch", conv_id="conv-ok-111", now_epoch=110.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, agent="@worker-hang", role="worker", state="running",
+        owned_files=["b.py"], conv_id="conv-hang-1", max_retries=1, now_epoch=120.0,
+    )
+
+    # First stall -> retry_count 0 < max_retries 1 -> respawn_slimmer + partial_quorum_ready
+    chk1 = dev_turbo_v2.update_swarm_board("check-stalls", bdir, stall_timeout_sec=240, now_epoch=400.0)
+    assert chk1["partial_quorum_ready"] is True
+    assert chk1["done_agents"] == ["@worker-ok"]
+    assert chk1["stalled_agents"][0]["conversation_id"] == "conv-hang-1"
+    assert chk1["stalled_agents"][0]["recommended_action"] == "respawn_slimmer"
+
+    # Respawn once (stalled -> running auto-increments retry_count to 1/1)
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, agent="@worker-hang", role="worker", state="running",
+        conv_id="conv-hang-2", max_retries=1, note="Respawned slimmer", now_epoch=410.0,
+    )
+    # Second stall -> circuit breaker trips -> fallback_local_lead!
+    chk2 = dev_turbo_v2.update_swarm_board("check-stalls", bdir, stall_timeout_sec=240, now_epoch=700.0)
+    assert chk2["stalled_agents"][0]["retry_count"] == 1
+    assert chk2["stalled_agents"][0]["recommended_action"] == "fallback_local_lead"
+
+    # Mark abandoned/fallback_local cleanly
+    r_fb = dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, agent="@worker-hang", role="worker", state="fallback_local",
+        note="Finished locally by @lead", now_epoch=720.0,
+    )
+    assert r_fb["ok"] is True
+    assert "@worker-hang" in r_fb["fallback_local_agents"]
+    assert "fallback_local" in (bdir / "BOARD.md").read_text("utf-8")
+
+
+def test_v211_dispatch_swarm_workers_timeout_isolation_and_partial_ok(tmp_path: pathlib.Path, monkeypatch) -> None:
+    import asyncio
+    import dev_turbo_mcp
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "fast.py").write_text("X = 1\n", encoding="utf-8")
+    (repo / "slow.py").write_text("Y = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        dev_turbo_mcp,
+        "_resolve_llm_endpoint",
+        lambda _repo, model_override="": {
+            "provider": "openai_compat",
+            "api_key": "test-key",
+            "base_url": "http://localhost:9999",
+            "model": "test-model",
+        },
+    )
+
+    async def fake_call_worker_llm(_cfg, _sys, user_prompt: str, timeout_sec: float = 150.0) -> str:
+        if "@worker-hang" in user_prompt:
+            await asyncio.sleep(2.0)
+            return "[]"
+        return json.dumps([{"path": "fast.py", "content": "X = 2\n"}])
+
+    monkeypatch.setattr(dev_turbo_mcp, "_call_worker_llm", fake_call_worker_llm)
+
+    res = asyncio.run(
+        dev_turbo_mcp.dispatch_swarm_workers(
+            workers=[
+                {"name": "@worker-fast", "owned_files": ["fast.py"], "instructions": "Update X"},
+                {"name": "@worker-hang", "owned_files": ["slow.py"], "instructions": "Update Y"},
+            ],
+            repo_dir=str(repo),
+            per_worker_timeout_sec=0.15,
+        )
+    )
+    assert res["ok"] is False
+    assert res["partial_ok"] is True
+    assert res["completed_workers"] == ["@worker-fast"]
+    assert res["timed_out_workers"] == ["@worker-hang"]
+    assert (repo / "fast.py").read_text("utf-8") == "X = 2\n"
+    hung = next(w for w in res["workers"] if w["worker"] == "@worker-hang")
+    assert hung["timed_out"] is True
+    assert hung["recommended_action"] == "fallback_local_lead"
+
+
+def test_v211_anti_deadlock_guardrails_present_across_parallel_skills() -> None:
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    tpl_md = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
+    review_md = (DEVKIT_DIR / "skills/gemini-review/SKILL.md").read_text("utf-8")
+    research_md = (DEVKIT_DIR / "skills/gemini-research/SKILL.md").read_text("utf-8")
+
+    for tok in ("<= 3", "timeout 45", "FAST_FAIL", "Partial Quorum", "fallback_local_lead", "abandoned"):
+        assert tok in swarm_md, f"gemini-swarm/SKILL.md missing `{tok}`"
+    for tok in ("timeout 45", "STATUS: BLOCKED", "materialize_contrib", "fallback_local_lead"):
+        assert tok in tpl_md, f"worker-prompt-template.md missing `{tok}`"
+    for tok in ("timeout 45", "STATUS: BLOCKED", "Partial Quorum"):
+        assert tok in review_md, f"gemini-review/SKILL.md missing `{tok}`"
+    for tok in ("<= 3", "STATUS: BLOCKED", "Partial Quorum"):
+        assert tok in research_md, f"gemini-research/SKILL.md missing `{tok}`"

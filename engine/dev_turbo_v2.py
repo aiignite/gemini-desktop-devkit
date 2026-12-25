@@ -492,7 +492,17 @@ def tick_task_file(
 
 
 VALID_SWARM_ROLES = ("lead", "planner", "worker", "monitor", "tester", "reviewer")
-VALID_SWARM_STATES = ("queued", "running", "done", "stalled", "blocked", "rework", "failed")
+VALID_SWARM_STATES = (
+    "queued",
+    "running",
+    "done",
+    "stalled",
+    "blocked",
+    "rework",
+    "abandoned",
+    "fallback_local",
+    "failed",
+)
 
 
 def _default_swarm_board_dir() -> pathlib.Path:
@@ -514,7 +524,9 @@ def update_swarm_board(
     owned_files: list[str] | None = None,
     artifact: str = "",
     note: str = "",
-    stall_timeout_sec: int = 300,
+    conv_id: str = "",
+    max_retries: int = 1,
+    stall_timeout_sec: int = 240,
     now_epoch: float | None = None,
 ) -> dict[str, Any]:
     """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Watchdog stall detector."""
@@ -558,6 +570,11 @@ def update_swarm_board(
         if norm_state not in VALID_SWARM_STATES:
             return {"ok": False, "error": f"Invalid state `{state}`; expected one of {VALID_SWARM_STATES}"}
         prev = data["agents"].get(agent, {})
+        prev_state = str(prev.get("state", ""))
+        retry_count = int(prev.get("retry_count", 0))
+        if prev and norm_state == "running" and prev_state in ("stalled", "abandoned", "failed", "rework", "blocked"):
+            retry_count += 1
+        eff_max_retries = max(0, int(max_retries)) if max_retries is not None else int(prev.get("max_retries", 1))
         entry = {
             "agent": agent,
             "role": norm_role,
@@ -565,11 +582,16 @@ def update_swarm_board(
             "owned_files": owned_files if owned_files is not None else prev.get("owned_files", []),
             "artifact": artifact or prev.get("artifact", ""),
             "note": note if note else prev.get("note", ""),
+            "conversation_id": conv_id.strip() or prev.get("conversation_id", ""),
+            "retry_count": retry_count,
+            "max_retries": eff_max_retries,
             "started_epoch": prev.get("started_epoch", now_ts),
             "updated_epoch": now_ts,
         }
         data["agents"][agent] = entry
         msg = f"[{ts_label}] {agent} ({norm_role}) -> {norm_state}"
+        if retry_count > 0 and norm_state == "running":
+            msg += f" [retry {retry_count}/{eff_max_retries}]"
         if note:
             msg += f": {note}"
         data["timeline"].append(msg)
@@ -581,20 +603,34 @@ def update_swarm_board(
     elif action != "check-stalls":
         return {"ok": False, "error": f"Unsupported action `{action}`; use init|upsert|check-stalls|close"}
 
-    # Watchdog stall evaluation across all running agents
+    # Watchdog stall evaluation across all running agents with anti-deadlock circuit breaker
     stalled_agents: list[dict[str, Any]] = []
     for ag_name, ag in sorted(data["agents"].items()):
         idle_sec = max(0.0, now_ts - float(ag.get("updated_epoch", now_ts)))
         if ag.get("state") == "running" and idle_sec >= stall_timeout_sec:
             ag["state"] = "stalled"
+            r_cnt = int(ag.get("retry_count", 0))
+            r_max = int(ag.get("max_retries", 1))
+            if r_cnt >= r_max:
+                rec_action = "fallback_local_lead"
+            elif ag.get("role") == "worker" and len(ag.get("owned_files") or []) > 5:
+                rec_action = "escalate_to_planner"
+            else:
+                rec_action = "respawn_slimmer"
             stalled_agents.append({
                 "agent": ag_name,
                 "role": ag.get("role", "worker"),
+                "conversation_id": ag.get("conversation_id", ""),
                 "idle_sec": round(idle_sec, 1),
-                "recommended_action": (
-                    "escalate_to_planner" if ag.get("role") == "worker" and len(ag.get("owned_files") or []) > 5 else "respawn_slimmer"
-                ),
+                "retry_count": r_cnt,
+                "max_retries": r_max,
+                "recommended_action": rec_action,
             })
+
+    done_agents = sorted(k for k, v in data["agents"].items() if v.get("state") == "done")
+    fallback_local_agents = sorted(
+        k for k, v in data["agents"].items() if v.get("state") in ("abandoned", "fallback_local")
+    )
 
     state_fp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -602,25 +638,37 @@ def update_swarm_board(
     md_lines = [
         f"# Swarm Overview Pane — {data['goal']}",
         "",
-        f"> **Status**: `{data['status']}` | **Wave**: `{data['wave']}` | **Active Agents**: `{len(data['agents'])}` | **Stalled**: `{len(stalled_agents)}`",
+        (
+            f"> **Status**: `{data['status']}` | **Wave**: `{data['wave']}` | "
+            f"**Agents**: `{len(data['agents'])}` | **Done**: `{len(done_agents)}` | "
+            f"**Stalled**: `{len(stalled_agents)}`"
+        ),
         "",
         "## Role Roster & Live Progress",
         "",
-        "| Role | Agent | State | Owned Files | Artifact / Patch | Notes |",
-        "| :--- | :--- | :---: | :--- | :--- | :--- |",
+        "| Role | Agent | State | Retries | Owned Files | Artifact / Patch | Notes |",
+        "| :--- | :--- | :---: | :---: | :--- | :--- | :--- |",
     ]
     for ag_name, ag in sorted(data["agents"].items(), key=lambda kv: (VALID_SWARM_ROLES.index(kv[1]["role"]) if kv[1]["role"] in VALID_SWARM_ROLES else 99, kv[0])):
         owned_str = ", ".join(f"`{f}`" for f in (ag.get("owned_files") or [])[:4])
         if len(ag.get("owned_files") or []) > 4:
             owned_str += f" (+{len(ag['owned_files']) - 4})"
+        retries_str = f"{int(ag.get('retry_count', 0))}/{int(ag.get('max_retries', 1))}"
+        conv_short = str(ag.get("conversation_id", ""))[:12]
+        note_cell = ag.get("note") or "—"
+        if conv_short:
+            note_cell = f"`{conv_short}` {note_cell}".strip()
         md_lines.append(
-            f"| `{ag['role']}` | `{ag_name}` | **{ag['state']}** | {owned_str or '—'} | `{ag.get('artifact') or '—'}` | {ag.get('note') or '—'} |"
+            f"| `{ag['role']}` | `{ag_name}` | **{ag['state']}** | `{retries_str}` | {owned_str or '—'} | `{ag.get('artifact') or '—'}` | {note_cell} |"
         )
     if stalled_agents:
-        md_lines.extend(["", "## Watchdog Stall Alerts"])
+        md_lines.extend(["", "## Watchdog Stall Alerts (Anti-Deadlock Circuit Breaker)"])
         for st_ag in stalled_agents:
+            cid_hint = f" conv=`{st_ag['conversation_id'][:12]}`" if st_ag.get("conversation_id") else ""
             md_lines.append(
-                f"- `{st_ag['agent']}` (`{st_ag['role']}`) idle **{st_ag['idle_sec']}s** (>= {stall_timeout_sec}s) -> action: `{st_ag['recommended_action']}`"
+                f"- `{st_ag['agent']}` (`{st_ag['role']}`{cid_hint}) idle **{st_ag['idle_sec']}s** "
+                f"(>= {stall_timeout_sec}s, retries `{st_ag['retry_count']}/{st_ag['max_retries']}`) -> "
+                f"action: `{st_ag['recommended_action']}`"
             )
     md_lines.extend(["", "## Milestone Timeline"])
     for ev in data["timeline"]:
@@ -633,7 +681,10 @@ def update_swarm_board(
         "board_md": str(board_md_fp),
         "state_json": str(state_fp),
         "agent_count": len(data["agents"]),
+        "done_agents": done_agents,
         "stalled_agents": stalled_agents,
+        "fallback_local_agents": fallback_local_agents,
+        "partial_quorum_ready": bool(done_agents and stalled_agents),
         "status": data["status"],
         "wave": data["wave"],
     }
@@ -672,7 +723,9 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_brd.add_argument("--owned", nargs="*", default=None)
     p_brd.add_argument("--artifact", default="")
     p_brd.add_argument("--note", default="")
-    p_brd.add_argument("--stall-timeout", type=int, default=300)
+    p_brd.add_argument("--conv-id", default="", help="Optional subagent conversation ID for stall cancellation")
+    p_brd.add_argument("--max-retries", type=int, default=1, help="Max Cloud respawns before fallback_local_lead (default: 1)")
+    p_brd.add_argument("--stall-timeout", type=int, default=240)
 
 
 def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | None:
@@ -727,6 +780,8 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
             owned_files=args.owned,
             artifact=args.artifact,
             note=args.note,
+            conv_id=args.conv_id,
+            max_retries=args.max_retries,
             stall_timeout_sec=args.stall_timeout,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
