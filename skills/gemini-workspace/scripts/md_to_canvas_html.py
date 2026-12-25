@@ -622,49 +622,12 @@ def build_html(docs: list[dict], title: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{html.escape(title)}</title>
 <style>
-:root {{
-  --bg: #f8fafc;
-  --panel: #ffffff;
-  --sidebar: #f1f5f9;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --ink2: #334155;
-  --muted: #64748b;
-  --accent: #1d4ed8;
-  --accent-soft: #eff6ff;
-  --code-bg: #0f172a;
-  --code-fg: #e2e8f0;
-  --inline-bg: #eff6ff;
-  --inline-fg: #1e40af;
-}}
+:root {{ --bg:#f8fafc; --panel:#ffffff; --sidebar:#f1f5f9; --border:#e2e8f0; --text:#0f172a; --ink2:#334155; --muted:#64748b; --accent:#1d4ed8; --accent-soft:#eff6ff; --code-bg:#0f172a; --code-fg:#e2e8f0; --inline-bg:#eff6ff; --inline-fg:#1e40af; }}
 @media (prefers-color-scheme: dark) {{
-  :root {{
-    --bg: #0b1120;
-    --panel: #111827;
-    --sidebar: #0f172a;
-    --border: #1e293b;
-    --text: #f1f5f9;
-    --ink2: #cbd5e1;
-    --muted: #94a3b8;
-    --accent: #60a5fa;
-    --accent-soft: #1e293b;
-    --code-bg: #020617;
-    --code-fg: #e2e8f0;
-    --inline-bg: #1e293b;
-    --inline-fg: #93c5fd;
-  }}
+  :root {{ --bg:#0b1120; --panel:#111827; --sidebar:#0f172a; --border:#1e293b; --text:#f1f5f9; --ink2:#cbd5e1; --muted:#94a3b8; --accent:#60a5fa; --accent-soft:#1e293b; --code-bg:#020617; --code-fg:#e2e8f0; --inline-bg:#1e293b; --inline-fg:#93c5fd; }}
 }}
 *, *::before, *::after {{ box-sizing: border-box; }}
-html, body {{
-  margin: 0;
-  padding: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
-  font-size: 15px;
-  line-height: 1.72;
-  -webkit-font-smoothing: antialiased;
-}}
+html, body {{ margin:0; padding:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif; font-size:15px; line-height:1.72; -webkit-font-smoothing:antialiased; }}
 .topbar {{
   display: flex;
   align-items: center;

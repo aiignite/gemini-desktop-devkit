@@ -1,41 +1,41 @@
 ---
 name: gemini-swarm
-description: 'Orchestrate explicit multi-agent 3-role execution (Orchestrator + dynamic N Workers + Verifier) or multi-volume suites (5-20 files/volume) with Wave 0.5 AST signature freeze and parallel Cloud VM read-only audits. Load ONLY when prompt explicitly requests 多代理/多智能体/multi-agent or multi-volume swarm execution; do NOT load for single-volume features, <=15-file edits, or read-only debugging.'
-allowed-tools: client default_api conversations
+description: 'Multi-agent parallel Cloud VM orchestrator dispatching testable workers with shared KV-Cache prefix, disjoint Owned Files & atomic Mac patch merge. Load for >10-file features, multi-tier (Agent/BE/FE) stacks, or explicit multi-agent tasks (多代理/多智能体/并行开发/蜂群). Skip for <=10-file single-layer edits or read-only reviews.'
 ---
 # gemini-swarm
 
-Orchestrate multi-layer feature implementation (`5-20` source files) in Gemini App Desktop without signature drift, IPC bottlenecks, or blind self-certification. Follow `gemini-file-ops` and `gemini-dev-engine`.
+Parallel Cloud VM development orchestrator. Turns Gemini Desktop's Cloud Linux VM into a parallel build/test farm while keeping the Mac-connected parent agent strictly popup-free.
 
-## Gemini App Dual-Plane Division (Critical)
+## 1. Strict Dual-Plane Topology (Zero-Popup Guarantee)
+- **Mac-Connected Parent Lead (NEVER calls Cloud VM `execute_bash`)**:
+  - Owns Wave 0.5 contract freeze, offline snapshot packing, `contrib://` upload (`client:view_file(AsUri=true)`), receiving `.patch` URIs (`client:write_to_file(ContribUri=...)`), atomic local `dev_turbo.py apply-patch`, integration wiring, and final local gates.
+- **Pure-Cloud VM Workers (`invoke_subagent`, NO Mac mount)**:
+  - Each worker gets an isolated Cloud Linux VM `/working_dir/` where it unpacks the snapshot, `git init`, implements its disjoint `Owned Files`, runs pure-Python/SQLite `pytest` + `_ast_probes.py`, and exports a verified unified `.patch` via `stage_for_device`.
+- **Zero-Popup Layered-Wave Fallback (Desktop Approval Guard)**:
+  - If parallel Cloud VM workers enter `CONVERSATION_STATUS_BLOCKED` awaiting per-worker sidebar approval and the user prefers zero manual confirmations, fall back immediately to **Local Layered Waves** on Mac: execute strictly disjoint tier waves sequentially (**Wave 1 Agent -> immediate pytest -> Wave 2 Backend -> immediate pytest -> Wave 3 Frontend/Blueprint -> immediate vitest + `_ast_probes.py`**) while keeping tightly coupled same-package modules in the same wave, followed by 1 independent verification pass.
 
-Because `invoke_subagent` runs on the **Cloud VM** and cannot directly write to the user's local Connected Folder:
-- **Local Mac (Orchestrator / Parent Agent)**: Owns all local repository writes (using single-turn batch patch scripts for `4+` files to beat the 4-call IPC cap), local `.venv` / `pytest` / incremental `tsc` execution, and 8s `verify_seams_and_gates.py` runs.
-- **Cloud VM (`invoke_subagent`)**: Runs parallel subagents visible as independent agent items in the Gemini App sidebar—handling multi-track research, dynamic `N`-worker patch drafting (in Multi-Agent Mode), `@redteam-tests` test-case design, multi-track `gemini-ponytail-audit`, and cold-start Author != Reviewer `gemini-ponytail-review`.
+## 2. Dynamic Sizing & Disjoint Ownership
+- Trigger when: `> 10` source files, `>= 2` weakly-coupled tiers (`Agent` / `Backend` / `Frontend` / `Tests`), or user explicitly requests `multi-agent` / `多代理` / `swarm`.
+- Spawn `N >= 2` workers along natural tier boundaries—never split tightly coupled modules in the same package across two workers.
+- Every worker receives a **strictly disjoint** `Owned Files` list. Shared root wiring (`main.py`, `routers/__init__.py`, `App.tsx`, Alembic heads) belongs ONLY to the Lead in Wave 2.
 
-## Execution Modes
-
-- **Default Fast Mode** (routine tasks without an explicit multi-agent request): Parent Agent performs local batch writes directly and dispatches Cloud subagents only for parallel audit/review/research to minimize latency and tokens.
-- **Explicit Multi-Agent Mode** (triggered whenever the user explicitly says `多代理`, `多智能体`, `multi-agent`, or `--multi-agent`): Activates the full **3-Role Swarm Topology** (**Orchestrator + Dynamic `N` Workers + Independent Verifier(s)**):
-  1. **Orchestrator (主管 — Local Parent Agent)**: Freezes Wave 0.5 AST signatures (`freeze_signatures.py`), dynamically defines **`N` Worker Agents** (`N >= 2`, sized to actual domain/layer boundaries — e.g., Backend Domain, Frontend UI, Migration/Schema, Integration Tests, Docs — never hardcoded to 2) with strictly disjoint `owned_files`, packs 1 shared snapshot (`contrib://` URI), **materializes & extracts it once on Cloud VM** into `/working_dir/<parent_conv_id>/repo_snapshot/` (`chmod -R a+rX`), and tracks all agents/shards in `task.md`.
-  2. **`N` Parallel Worker Agents (工作 Agent — Concurrent Cloud VM Subagents)**: Launched concurrently via `invoke_subagent` (each with a clear `role` title for sidebar visibility) using template §4 in `references/worker-prompt-template.md`. Pass the parent's extracted read-only directory path `/working_dir/<parent_conv_id>/repo_snapshot/` directly (Cloud subagents may not have `materialize_contrib` declared). Each worker copies/edits ONLY its assigned `owned_files` in its own `/working_dir/`, exports a clean unified `.patch` (or file bundle) via `stage_for_device`, and returns ONLY its staged `contrib://` patch URI + a `<= 4 KB` summary.
-  3. **Atomic Local Merge & Local Gates (主管合入与本地门禁)**: Orchestrator reads completed workers via `conversations:read(only_user_visible_turns=true)`, transfers and applies all `N` patches atomically onto Local Mac, resolves any cross-shard seam, and runs local **domain-wide** `pytest` + incremental `tsc` + `verify_seams_and_gates.py` until `exit 0`.
-  4. **Independent Verifier Agent(s) (验证 Agent — Cold-Start Cloud VM Subagents)**: After local gates pass, Orchestrator packs 1 updated `--auto-3hop` closure archive (`contrib://`), materializes & extracts it to `/working_dir/<parent_conv_id>/verify_snapshot/` (`chmod -R a+rX`), and dispatches 1+ cold-start read-only Verifier subagent(s) (`Author != Reviewer`) until `Must fix == 0` (use a fresh `<= 8`-step Delta verifier after any fix).
-
-## Steps
-
-1. **Single-Volume Scope Cap (`<= 20` Source Files)**:
-   - Execute `00` shared foundation first (`Must fix == 0`), then one domain volume at a time. Split `> 12`-file volumes into Wave A (DB/SDK/Core) -> Wave B (Routes/Pages/Hooks).
-
-2. **Wave 0.5 AST Signature Freeze & Disjoint Ownership**:
-   - Assign 100% of touched files (including root routers, permission maps, parent pages, Alembic head) to disjoint ownership shards (`N` shards matching actual domains/layers).
-   - Write shared SDK/`ModuleAPI` stubs locally first, then run resident `freeze_signatures.py` to generate `$GEMINI_WORKSPACE_DIR/_wave05_signatures.md`.
-
-3. **Implementation (Default Local Batch OR Explicit `N`-Worker Multi-Agent)**:
-   - **Default Mode**: Apply production code edits locally in clean batches (zero mock generators in production code), write full-`app.main:app` + real-DB + external-fixture tests, and run existing domain regression suites locally.
-   - **Multi-Agent Mode (`多代理` / `多智能体` / `multi-agent`)**: Pack 1 repo snapshot (`pack_repo_snapshot.py --repo <repo_root> --extra-file "$GEMINI_WORKSPACE_DIR/_wave05_signatures.md" --out "$GEMINI_WORKSPACE_DIR/swarm_snap.md" --json`), obtain 1 shared `contrib://` URI (`client:view_file(AsUri=true)`), launch `N` parallel Worker Agents (`invoke_subagent` with template §4), then atomically merge all staged patches locally and run local tests.
-
-4. **Deterministic Seam Gate + Independent Cloud Verifier(s)**:
-   - Run local tests (`pytest` + `./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile /tmp/plm-tsc.tsbuildinfo`) AND `verify_seams_and_gates.py --repo <repo_root>` until both exit `0`.
-   - For routine Default Mode runs (`<= 15` files, non-P0): run 1 local `gemini-ponytail-review` pass via `build_3hop_review_pack.py`.
-   - For Multi-Agent Mode, `> 15` files, multi-volume, or P0 security/auth/migration: pack 1 closure archive with `pack_repo_snapshot.py --auto-3hop --extra-file "$GEMINI_WORKSPACE_DIR/review_3hop.md"`, upload once (`AsUri` -> `materialize_contrib`), and dispatch cold-start read-only Cloud Verifier subagent(s) (`<= 15` steps; fresh `<= 8`-step Delta verifier after fixes).
+## 3. 4-Wave Cloud Swarm Pipeline
+1. **Wave 0.5 — Contract Freeze & Testable Snapshot (Parent, Local Mac)**:
+   - Run `freeze_signatures.py` + `dev_turbo.py domain-pack <core_contracts> --budget-kb 60` to create a byte-deterministic `_wave05_contracts.md`.
+   - Pack a **Cloud-testable snapshot** in 1 command:
+     `python3 "$DEVKIT/skills/gemini-workflow/scripts/pack_repo_snapshot.py" --repo . --auto-3hop --cloud-testable --extra-file "$GEMINI_WORKSPACE_DIR/_wave05_contracts.md" --out "$GEMINI_WORKSPACE_DIR/swarm_snapshot.tar.gz"`
+   - Upload zero-token once via `client:view_file(AbsolutePath="$GEMINI_WORKSPACE_DIR/swarm_snapshot.tar.gz", AsUri=true)` -> `contrib://...`.
+2. **Wave 1 — Parallel Cloud VM Workers (`invoke_subagent` fan-out)**:
+   - Use `references/worker-prompt-template.md` Template 4.
+   - **Prefix KV-Cache Discipline**: Put the byte-identical `[SHARED PREFIX]` (snapshot `contrib://` URI + invariants + locked `_wave05_contracts.md`) at the **top** of every worker prompt, and put per-worker `Owned Files` & `Task` at the **bottom**.
+   - Each worker unpacks the snapshot in its own Cloud VM, edits ONLY `Owned Files`, runs syntax + `_ast_probes.py` + unit tests inside Cloud VM, and returns ONLY a `stage_for_device` `.patch` URI + `<= 4 KB` summary.
+3. **Wave 2 — Atomic Patch Merge & Wiring (Parent, Local Mac)**:
+   - Read worker summaries via `conversations:read(only_user_visible_turns=true)`.
+   - Write each worker's `contrib://` `.patch` to `$GEMINI_WORKSPACE_DIR/patches/w<k>.patch` via `client:write_to_file(ContribUri=...)`.
+   - Apply all patches atomically with rollback protection:
+     `python3 "$DEVKIT/engine/dev_turbo.py" apply-patch "$GEMINI_WORKSPACE_DIR"/patches/*.patch --repo .`
+   - Complete any root wiring (router registration, sidebar/routes, single-head migration) locally.
+4. **Wave 3 — Local Full Verification & Cold-Start Review**:
+   - Run 1 combined local verification command (`pytest` + `tsc` + `vitest` + `verify_seams_and_gates.py --repo . --stable-output`).
+   - Dispatch an independent cold-start Cloud Reviewer (`gemini-review`, `Author != Reviewer`) until `Must fix == 0`.
+   - *Local API Fallback (No Cloud VM)*: When running purely locally with an LLM API key configured, use `dev_swarm_dispatch` MCP or `python3 "$DEVKIT/engine/swarm_ctl.py" dispatch --repo . --spec-json <workers.json>`.

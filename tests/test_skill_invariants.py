@@ -8,21 +8,19 @@ import sys
 DEVKIT_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(DEVKIT_DIR / "engine") not in sys.path:
     sys.path.insert(0, str(DEVKIT_DIR / "engine"))
-if str(DEVKIT_DIR / "skills/gemini-file-ops/scripts") not in sys.path:
-    sys.path.insert(0, str(DEVKIT_DIR / "skills/gemini-file-ops/scripts"))
+if str(DEVKIT_DIR / "skills/gemini-workspace/scripts") not in sys.path:
+    sys.path.insert(0, str(DEVKIT_DIR / "skills/gemini-workspace/scripts"))
 
 import _ast_probes
 import dev_turbo
 import verify_seams_and_gates
 
 
-def test_redteam_reference_ssot_in_sync() -> None:
-    audit_ref = DEVKIT_DIR / "skills/gemini-ponytail-audit/references/redteam-6classes-and-format.md"
-    review_ref = DEVKIT_DIR / "skills/gemini-ponytail-review/references/redteam-6classes-and-format.md"
-    assert audit_ref.is_file() and review_ref.is_file()
-    assert audit_ref.read_bytes() == review_ref.read_bytes(), (
-        "gemini-ponytail-audit and gemini-ponytail-review redteam-6classes-and-format.md have drifted!"
-    )
+def test_redteam_reference_single_ssot_in_gemini_review() -> None:
+    review_ref = DEVKIT_DIR / "skills/gemini-review/references/redteam-6classes-and-format.md"
+    assert review_ref.is_file()
+    matches = list((DEVKIT_DIR / "skills").rglob("redteam-6classes-and-format.md"))
+    assert matches == [review_ref], f"Expected single SSOT redteam reference, found: {matches}"
 
 
 def test_debt_scanner_skips_markdown_and_docstrings(tmp_path: pathlib.Path) -> None:
@@ -269,7 +267,7 @@ def test_md_to_canvas_html_inlines_local_images_as_base64(tmp_path: pathlib.Path
     md_file.write_text("# Blueprint\n\n![系统架构全景图](assets/arch.png)\n", encoding="utf-8")
     out_html = tmp_path / "preview.html"
 
-    script = DEVKIT_DIR / "skills/gemini-file-ops/scripts/md_to_canvas_html.py"
+    script = DEVKIT_DIR / "skills/gemini-workspace/scripts/md_to_canvas_html.py"
     subprocess.run([sys.executable, str(script), str(md_file), "--out", str(out_html)], check=True)
     html_out = out_html.read_text("utf-8")
     assert '<img src="data:image/png;base64,' in html_out
@@ -315,7 +313,7 @@ def test_workflow_runner_save_list_plan_auto_swarm_and_run_stage(tmp_path: pathl
     assert any(w["name"] == "demo-flow" for w in list_res["workflows"])
     assert ".agent/workflows/scripts/check_custom.py" in list_res["scripts"]
 
-    # 3. Plan auto_swarm: small single-module stays on gemini-dev-engine; multi-volume escalates to gemini-swarm
+    # 3. Plan auto_swarm: small single-module stays on gemini-code; multi-volume escalates to gemini-swarm
     plan_small = json.loads(
         subprocess.run(
             [sys.executable, str(runner), "plan", "--repo", str(repo), "--name", "demo-flow", "--files", "backend/app/a.py", "backend/app/b.py"],
@@ -323,7 +321,7 @@ def test_workflow_runner_save_list_plan_auto_swarm_and_run_stage(tmp_path: pathl
         ).stdout
     )
     assert plan_small["invoke_swarm"] is False
-    assert plan_small["recommended_execution_skill"] == "gemini-dev-engine"
+    assert plan_small["recommended_execution_skill"] == "gemini-code"
 
     plan_big = json.loads(
         subprocess.run(

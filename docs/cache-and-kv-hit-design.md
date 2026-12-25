@@ -1,7 +1,7 @@
 # `gemini-desktop-devkit` 分层缓存与对话 KV-Cache 命中优化设计文档
 
-> 版本: 1.0.0 | 日期: 2026-12-17 | 状态: implemented  
-> 适用范围: `` 全部 13 项技能、5 个驻留脚本与引擎模块  
+> 版本: 2.0.0 | 日期: 2026-12-25 | 状态: implemented  
+> 适用范围: `packages/gemini-desktop-devkit/` 全部 9 项正交技能、驻留脚本与引擎模块  
 > 基准仓库实测规模（AIIgnitePLM）: `backend/app/*.py = 4,190`、`frontend/src/*.ts* = 4,957`、`scripts/check_*.py = 57`
 
 ---
@@ -26,7 +26,7 @@
 
 1. **严禁写入业务仓库目录**：缓存必须物理隔离在 `$GEMINI_WORKSPACE_DIR/.devkit_cache/<repo_sha1>/cache.sqlite3`（未设置时回退 `/tmp/gemini-devkit-cache/<repo_sha1>/cache.sqlite3`），杜绝污染 `git status`、干扰 `discover_touched_files`、或被 `pack_repo_snapshot.py` / `skill_packager.py` 误打包；同时天然位于 `client:run_command` 免确认可写白名单内，零弹窗。
 2. **严禁缓存 LLM 审查结论或弱化 Author != Reviewer**：仅缓存确定性机械派生数据（AST、拓扑、门禁结果、快照），绝不缓存模型评审结论；保留 `--no-cache` 与 `DEVKIT_DISABLE_CACHE=1` 强制冷跑逃生舱。
-3. **严禁膨胀 `SKILL.md` 或破坏 CLI 契约**：所有现有脚本参数、退出码、输出结构 100% 向后兼容；缓存实现下沉到共享纯标准库模块 `skills/gemini-file-ops/scripts/_cache_store.py`。
+3. **严禁膨胀 `SKILL.md` 或破坏 CLI 契约**：所有现有脚本参数、退出码、输出结构 100% 向后兼容；缓存与公共配置解析下沉到共享纯标准库模块 `skills/gemini-workspace/scripts/_cache_store.py`。
 4. **纯 Python 3.9+ 标准库零外部依赖**：仅用 `sqlite3`（WAL 模式）、`hashlib`、`json`、`os`、`pathlib`，可离线在 macOS `/usr/bin/python3` 及 Cloud VM 快照内无痛运行。
 5. **并发安全与 Fail-Open 计算 / Fail-Closed 门禁**：SQLite 启用 `PRAGMA journal_mode=WAL` + `busy_timeout=2000`；任何缓存读写异常静默降级为无缓存直算，绝不因缓存故障误放行门禁。
 
@@ -58,10 +58,10 @@
   - 计算 `snapshot_sha256`（基于输入文件列表与内容哈希 + `extra_file` 哈希），若目标 `--out` 已存在且匹配相同 `snapshot_sha256` 且未传 `--no-cache`，直接复用已有归档并打印 `cache_hit: true`。
 
 ### L4 · 对话 Prompt Prefix KV-Cache 协同优化
-1. **Turn-1 冻结技能与工具集**：在 `gemini-workflow/SKILL.md` 与 `gemini-file-ops/SKILL.md` 明确 Turn 1 批量加载本卷必需技能，避免任务中途动态追加 `lookup_skills` / `retriever:expand_tools` 导致系统与工具定义前缀失效。
+1. **Turn-1 冻结技能与工具集**：在 `gemini-workflow/SKILL.md` 与 `gemini-workspace/SKILL.md` 明确 Turn 1 批量加载本卷必需技能，避免任务中途动态追加 `lookup_skills` / `retriever:expand_tools` 导致系统与工具定义前缀失效。
 2. **全多子代理技能统一共享前缀模板**：
-   - 修复 `gemini-swarm/references/worker-prompt-template.md` 中 Template 2（`@redteam-tests`），使其与 Template 1/3 一致，将 `[SHARED PREFIX]` 置顶、差异字段置底；
-   - 在 `gemini-ponytail-audit/references/redteam-6classes-and-format.md` 新增标准并发 Track 共享前缀模板，确保 2–4 路并发审计子代理共享头部 KV-Cache。
+   - `gemini-swarm/references/worker-prompt-template.md` 全部模板均将字节一致的 `[SHARED PREFIX]` 置顶、差异字段置底；
+   - `gemini-review/references/redteam-6classes-and-format.md`（唯一 SSOT）内置并发 Track 共享前缀模板，确保 2–4 路并发审计子代理共享头部 KV-Cache。
 3. **工具输出确定性剥离**：
    - `verify_seams_and_gates.py` 对 `pre_existing_counts` 执行 `dict(sorted(...))` 确定性排序，消除 `as_completed` 线程抖动；新增 `--stable-output`（由 `build_3hop_review_pack.py` 默认透传）将 `elapsed_sec` 移出嵌入审查包的顶部摘要行。
 4. **`task.md` 增量翻勾**：首次建表用 `write_to_file`，后续翻勾改用 `replace_file_content` 局部替换并 piggyback 到实质工具回合，降低每轮未缓存输入 Token。
@@ -72,13 +72,12 @@
 
 | 技能 | 接入层级 | 变更文件 | 无冲突保证 |
 | :--- | :--- | :--- | :--- |
-| `gemini-file-ops` | L1 + L2 + L3 + L4 | `_cache_store.py`、`_ast_probes.py`、`verify_seams_and_gates.py`、`SKILL.md` | CLI 100% 向后兼容；`SKILL.md` 维持精简；支持 `--no-cache` |
-| `gemini-plan` | L2 | `design_preflight.py` | 权限表与基线严格按文件 `sha256` 校验，零猜测事实不变 |
-| `gemini-ponytail-review` | L2 + L3 | `build_3hop_review_pack.py` | 仅复用确定性门禁雷达与权限表，绝不缓存 LLM 审查结论 |
-| `gemini-ponytail-audit` | L1 + L4 | `references/redteam-6classes-and-format.md` | 只读审计不变，并发 Track 共享前缀提升 KV 命中率 |
-| `gemini-workflow` | L3 + L4 | `pack_repo_snapshot.py`、`SKILL.md` | 单卷串行、`--strict` 与 Honest `implemented` 阈值不变 |
-| `gemini-swarm` | L4 | `references/worker-prompt-template.md` | 补齐 Template 2 共享前缀，增强既有 KV-Cache 规则 |
-| 其余 7 项技能 | 零侵入 | 无 | 不受影响 |
+| `gemini-workspace` | L1 + L2 + L3 + L4 | `_cache_store.py`、`_ast_probes.py`、`verify_seams_and_gates.py`、`SKILL.md` | CLI 100% 向后兼容；`SKILL.md` 维持精简；支持 `--no-cache` |
+| `gemini-plan` | L2 | `design_preflight.py` | 权限表与基线复用 `_cache_store.py` 按 `sha256` 校验，零猜测事实不变 |
+| `gemini-review` | L1 + L2 + L3 + L4 | `build_3hop_review_pack.py`、`references/redteam-6classes-and-format.md` | 4 模合一复用确定性门禁雷达与共享前缀模板，绝不缓存 LLM 审查结论 |
+| `gemini-workflow` | L3 + L4 | `pack_repo_snapshot.py`、`SKILL.md` | 支持 `--cloud-testable` 与确定性 `.tar.gz` 缓存命中 |
+| `gemini-swarm` | L4 | `references/worker-prompt-template.md` | 全模板共享前缀，支持 Cloud VM 可测试 Worker 补丁回传 |
+| 其余 4 项技能 | 零侵入 | 无 | 不受影响 |
 
 ---
 

@@ -1,5 +1,19 @@
+# Build & local runtime artifacts
 dist/
-__pycache__/
-*.pyc
-.pytest_cache/
+outputs/
 .venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+
+# Never commit credentials or session cookies
+.env
+.env.*
+!.env.example
+*cookies*.json
+*.pem
+*.key

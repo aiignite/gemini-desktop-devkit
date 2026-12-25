@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import subprocess
 import time
@@ -309,3 +310,111 @@ class DevkitCache:
             )
         except (sqlite3.Error, TypeError, ValueError):
             pass
+
+
+# ---------------- Shared Guardrail & Permission-Map Helpers ----------------
+
+_GUARDRAIL_FILE_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])((?:backend|frontend|packages|scripts|src|app)/[A-Za-z0-9_./-]+\.(?:tsx|jsx|json|py|ts|js|sql))"
+)
+
+
+def read_guardrails(repo: pathlib.Path) -> dict[str, Any]:
+    """Read optional `guardrails` section from `<repo>/.gemini-devkit.json`."""
+    cfg_p = repo / ".gemini-devkit.json"
+    if not cfg_p.is_file():
+        return {}
+    try:
+        raw = json.loads(cfg_p.read_text("utf-8", errors="replace"))
+        return raw.get("guardrails", {}) if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def parse_permission_map(
+    repo: pathlib.Path, cache: DevkitCache | None = None
+) -> dict[str, list[tuple[str, str, str]]]:
+    """Parse optional RBAC permission map configured in `guardrails.permission_map_path`."""
+    out: dict[str, list[tuple[str, str, str]]] = {"enforce": [], "sensitive_read": [], "exempt": []}
+    pm_rel = str(read_guardrails(repo).get("permission_map_path") or "").strip()
+    if not pm_rel:
+        return out
+    pm_path = repo / pm_rel
+    if not pm_path.is_file():
+        return out
+    ckey = f"perm_map:{file_sha256(pm_path)[:16]}" if cache is not None else ""
+    if cache is not None and ckey:
+        cached = cache.get_kv("l2_perm_map", ckey)
+        if isinstance(cached, dict):
+            return {k: [tuple(x) for x in v] for k, v in cached.items()}
+    src = pm_path.read_text("utf-8", errors="replace")
+    for kind, fn in (("enforce", "enforce"), ("sensitive_read", "sensitive_read"), ("exempt", "exempt")):
+        pat = re.compile(rf"\b{fn}\(\s*[\"']([^\"']+)[\"']\s*,\s*[\"']([^\"']*)[\"']([^)]*)\)", re.S)
+        for m in pat.finditer(src):
+            tier_m = re.search(r'tier\s*=\s*["\']([^"\']+)["\']', m.group(3))
+            out[kind].append((m.group(1), m.group(2), f"tier={tier_m.group(1)}" if tier_m else ""))
+    if cache is not None and ckey:
+        cache.set_kv("l2_perm_map", ckey, out)
+    return out
+
+
+def match_perm_rules(prefixes: set[str], perm_map: dict[str, list[tuple[str, str, str]]]) -> list[str]:
+    hits: list[str] = []
+    for raw_p in sorted(prefixes):
+        p = raw_p.removeprefix("/api/v1")
+        for kind in ("sensitive_read", "enforce", "exempt"):
+            best: tuple[str, str, str] | None = None
+            for pref, mod, extra in perm_map.get(kind, []):
+                if p == pref or p.startswith(pref.rstrip("/") + "/") or (pref.endswith("/") and p.startswith(pref)):
+                    if best is None or len(pref) > len(best[0]):
+                        best = (pref, mod, extra)
+            if best:
+                tag = f"{kind.upper()} `{best[0]}` -> `{best[1]}`" + (f" ({best[2]})" if best[2] else "")
+                if tag not in hits:
+                    hits.append(tag)
+    return hits
+
+
+def load_boundary_baseline(repo: pathlib.Path, cache: DevkitCache | None = None) -> set[str]:
+    bp_rel = str(read_guardrails(repo).get("boundary_baseline") or "").strip()
+    if not bp_rel:
+        return set()
+    bp = repo / bp_rel
+    if not bp.is_file():
+        return set()
+    ckey = f"boundary:{file_sha256(bp)[:16]}" if cache is not None else ""
+    if cache is not None and ckey:
+        cached = cache.get_kv("l2_boundary_baseline", ckey)
+        if isinstance(cached, list):
+            return set(cached)
+    try:
+        txt = json.dumps(json.loads(bp.read_text("utf-8", errors="replace")))
+    except Exception:
+        return set()
+    hits = {m.group(1) for m in _GUARDRAIL_FILE_REF_RE.finditer(txt)}
+    if cache is not None and ckey:
+        cache.set_kv("l2_boundary_baseline", ckey, sorted(hits))
+    return hits
+
+
+def load_file_growth_baseline(repo: pathlib.Path, cache: DevkitCache | None = None) -> dict[str, int]:
+    gp_rel = str(read_guardrails(repo).get("monolith_baseline") or "").strip()
+    if not gp_rel:
+        return {}
+    gp = repo / gp_rel
+    if not gp.is_file():
+        return {}
+    ckey = f"file_growth:{file_sha256(gp)[:16]}" if cache is not None else ""
+    if cache is not None and ckey:
+        cached = cache.get_kv("l2_file_growth_baseline", ckey)
+        if isinstance(cached, dict):
+            return {str(k): int(v) for k, v in cached.items()}
+    try:
+        raw = json.loads(gp.read_text("utf-8", errors="replace"))
+    except Exception:
+        return {}
+    files = raw.get("files") if isinstance(raw, dict) else {}
+    out = {str(k): int(v) for k, v in (files or {}).items()}
+    if cache is not None and ckey:
+        cache.set_kv("l2_file_growth_baseline", ckey, out)
+    return out

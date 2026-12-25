@@ -7,14 +7,17 @@ Works against any target repository via `DEVKIT_REPO_DIR` env var or per-call `r
 
 Tools (all annotated readOnlyHint=True, destructiveHint=False for popup-free Task Mode loops):
   1. dev_design_pack    : <0.5s repo map + matching local skills + AST outlines & contracts
-  2. dev_audit_pack     : <0.3s 3-hop topology + house rules + Python AST, 3D WebGL & TS dead-file radar
-  3. dev_pack_slices    : 32KB-cap multi-file outline, exact line slices & ripgrep anchor pack
-  4. dev_trace_symbol   : denoised symbol call-chain tracer ([DEF] vs [CALL], optional callers_only)
-  5. dev_debt_scan      : repository `shortcut:` / `ponytail:` debt ledger & missing-trigger scanner
-  6. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
-  7. dev_fast_verify    : concurrent syntax + lint + guardrails + doc-paths + gate_cmds + tests gate
-  8. dev_swarm_dispatch : local-disk parallel LLM worker dispatcher with Owned-Paths safety
-  9. dev_git_safe_diff  : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
+  2. dev_domain_pack    : full-source 1-2 hop deterministic domain bundle (Gemini 1M+ KV-Cache friendly)
+  3. dev_audit_pack     : <0.3s 3-hop topology + house rules + Python AST, 3D WebGL & TS dead-file radar
+  4. dev_pack_slices    : 32KB-cap multi-file outline, exact line slices & ripgrep anchor pack
+  5. dev_trace_symbol   : denoised symbol call-chain tracer ([DEF] vs [CALL], optional callers_only)
+  6. dev_debt_scan      : repository `shortcut:` / `ponytail:` debt ledger & missing-trigger scanner
+  7. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
+  8. dev_apply_patch    : atomic unified `.patch` applicator with `git apply --check` + AST/JSON rollback
+  9. dev_task_tick      : <10ms planner checklist updater (`[x]` / `[/]`) for task.md
+  10. dev_fast_verify   : concurrent syntax + lint + guardrails + doc-paths + gate_cmds + tests gate
+  11. dev_swarm_dispatch: local-disk parallel LLM worker dispatcher with Owned-Paths safety
+  12. dev_git_safe_diff : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
 """
 from __future__ import annotations
 
@@ -45,6 +48,12 @@ def _engines():
     import patch_engine
 
     return dev_turbo, patch_engine
+
+
+def _v2():
+    import dev_turbo_v2
+
+    return dev_turbo_v2
 
 
 ZERO_POPUP_ANNOTATIONS = ToolAnnotations(
@@ -88,13 +97,12 @@ def _load_dotenv(env_path: pathlib.Path) -> dict[str, str]:
 
 def _resolve_llm_endpoint(repo: pathlib.Path, model_override: str = "") -> dict[str, str] | None:
     merged = {**_load_dotenv(repo / ".env"), **_load_dotenv(repo / "backend/.env"), **os.environ}
-    default_mdl = model_override or merged.get("DEVKIT_SWARM_MODEL") or merged.get("PLM_SWARM_MODEL") or ""
-    if merged.get("DEVKIT_SWARM_API_KEY") or merged.get("PLM_SWARM_API_KEY"):
-        key = merged.get("DEVKIT_SWARM_API_KEY") or merged["PLM_SWARM_API_KEY"]
+    default_mdl = model_override or merged.get("DEVKIT_SWARM_MODEL") or ""
+    if merged.get("DEVKIT_SWARM_API_KEY"):
         return {
-            "provider": merged.get("DEVKIT_SWARM_PROVIDER") or merged.get("PLM_SWARM_PROVIDER", "openai_compat"),
-            "api_key": key,
-            "base_url": merged.get("DEVKIT_SWARM_BASE_URL") or merged.get("PLM_SWARM_BASE_URL", "https://api.openai.com/v1"),
+            "provider": merged.get("DEVKIT_SWARM_PROVIDER", "openai_compat"),
+            "api_key": merged["DEVKIT_SWARM_API_KEY"],
+            "base_url": merged.get("DEVKIT_SWARM_BASE_URL", "https://api.openai.com/v1"),
             "model": default_mdl or "gpt-4.1",
         }
     if merged.get("GEMINI_API_KEY") or merged.get("GOOGLE_API_KEY"):
@@ -464,6 +472,73 @@ def dev_git_safe_diff(
     if len(out) > max_chars:
         return out[:max_chars] + f"\n... [TRUNCATED at {max_chars}/{len(out)} chars]"
     return out or "(no diff)"
+
+
+@mcp.tool(
+    description=(
+        "Full-source 1-2 hop deterministic domain bundle optimized for Gemini 1M+ long context and Prefix KV-Cache. "
+        "Packs target files/dirs, local imports, and matching tests in sorted byte-deterministic order."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_domain_pack(
+    targets: list[str],
+    budget_kb: int = 120,
+    include_tests: bool = True,
+    max_hops: int = 2,
+    repo_dir: str = "",
+) -> str:
+    v2 = _v2()
+    return v2.build_domain_pack(
+        _resolve_repo(repo_dir),
+        targets=targets,
+        budget_kb=budget_kb,
+        include_tests=include_tests,
+        max_hops=max_hops,
+    )
+
+
+@mcp.tool(
+    description=(
+        "Atomically apply one or more unified `.patch` files (e.g. from Cloud VM subagents) using `git apply --check`, "
+        "with post-apply Python AST & JSON syntax verification and automatic rollback on failure."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_apply_patch(
+    patches: list[str],
+    dry_run: bool = False,
+    validate_syntax: bool = True,
+    repo_dir: str = "",
+) -> dict[str, Any]:
+    v2 = _v2()
+    return v2.apply_unified_patch(
+        _resolve_repo(repo_dir),
+        patch_paths=patches,
+        dry_run=dry_run,
+        validate_syntax=validate_syntax,
+    )
+
+
+@mcp.tool(
+    description=(
+        "<10ms Markdown checklist updater (`[x]` done / `[/]` active / `[ ]` reset) for planner `task.md` files."
+    ),
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_task_tick(
+    task_file: str,
+    done_match: str = "",
+    active_match: str = "",
+    reset_match: str = "",
+) -> dict[str, Any]:
+    v2 = _v2()
+    return v2.tick_task_file(
+        pathlib.Path(task_file).expanduser().resolve(),
+        done_match=done_match,
+        active_match=active_match,
+        reset_match=reset_match,
+    )
 
 
 if __name__ == "__main__":

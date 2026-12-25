@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""
+dev_turbo_v2.py — Gemini 1M+ Long-Context & Cloud VM Patch-Bridge Extensions for dev_turbo.py.
+
+Provides four focused primitives designed specifically for Gemini Desktop Task Mode + Cloud VM:
+  - `resolve_devkit_home`: 3-tier portable devkit root resolution (env -> ~/.gemini-devkit -> repo -> self)
+  - `build_domain_pack`: byte-deterministic full-source domain packer (1-2 hop imports + tests, KV-Cache friendly)
+  - `apply_unified_patch`: atomic `git apply --check` + post-apply Python/JSON syntax validation with rollback
+  - `tick_task_file`: <10ms checklist updater (`- [x]` / `- [/]`) for `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md`
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import codecs
+import json
+import os
+import pathlib
+import re
+import subprocess
+import time
+from typing import Any
+
+PY_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_.]*)", re.M)
+TS_IMPORT_RE = re.compile(r"(?:from|import)\s*(?:\(\s*)?['\"](\.\.?(?:/[^'\"]*)?)['\"]")
+DIFF_FILE_RE = re.compile(r"^(?:\+\+\+|---)\s+(?:[ab]/)?(.+?)(?:\t.*)?$", re.M)
+CHECKLIST_LINE_RE = re.compile(r"^(\s*[-*]\s+)\[([ xX/])\](\s+.*)$")
+
+
+def resolve_devkit_home(repo: pathlib.Path | None = None) -> pathlib.Path:
+    """Resolve devkit root via 3-tier portable order: env -> ~/.gemini-devkit -> repo -> package self."""
+    env_home = os.environ.get("GEMINI_DEVKIT_HOME", "").strip()
+    if env_home:
+        cand = pathlib.Path(env_home).expanduser().resolve()
+        if (cand / "skills").is_dir():
+            return cand
+    home_link = pathlib.Path.home() / ".gemini-devkit"
+    if (home_link / "skills").is_dir():
+        return home_link.resolve()
+    if repo is not None:
+        in_repo = repo / "packages/gemini-desktop-devkit"
+        if (in_repo / "skills").is_dir():
+            return in_repo.resolve()
+    return pathlib.Path(__file__).resolve().parent.parent
+
+
+def _resolve_import_candidates(repo: pathlib.Path, rel_file: str, txt: str) -> list[str]:
+    """Resolve 1-hop local Python and TS/JS relative imports to repo-relative file paths."""
+    found: set[str] = set()
+    fp = repo / rel_file
+    suffix = fp.suffix.lower()
+
+    if suffix == ".py":
+        for mod in PY_IMPORT_RE.findall(txt):
+            mod_path = mod.replace(".", "/")
+            for prefix in ("", "backend/", "src/"):
+                for cand in (f"{prefix}{mod_path}.py", f"{prefix}{mod_path}/__init__.py"):
+                    if (repo / cand).is_file():
+                        found.add(cand)
+                        break
+    elif suffix in {".ts", ".tsx", ".js", ".jsx", ".mjs"}:
+        exts = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js")
+        for raw_imp in TS_IMPORT_RE.findall(txt):
+            clean = raw_imp.split("?", 1)[0]
+            base = (fp.parent / clean).resolve()
+            stripped = re.sub(r"\.(js|jsx|mjs)$", "", str(base))
+            for cand_str in [str(base) + e for e in exts] + [stripped + ".ts", stripped + ".tsx"]:
+                cp = pathlib.Path(cand_str)
+                if cp.is_file():
+                    try:
+                        found.add(str(cp.relative_to(repo)).replace("\\", "/"))
+                    except ValueError:
+                        pass
+                    break
+    return sorted(found)
+
+
+def _discover_matching_tests(repo: pathlib.Path, rel_files: list[str]) -> list[str]:
+    """Locate corresponding unit tests for target source files."""
+    tests: set[str] = set()
+    for rel in rel_files:
+        fp = pathlib.Path(rel)
+        stem = fp.stem
+        parent_name = fp.parent.name
+        candidates = [
+            f"tests/test_{stem}.py",
+            f"tests/{parent_name}/test_{stem}.py",
+            f"backend/tests/test_{stem}.py",
+            f"backend/tests/{parent_name}/test_{stem}.py",
+            str(fp.with_suffix(".test.ts")),
+            str(fp.with_suffix(".test.tsx")),
+            str(fp.with_suffix(".spec.ts")),
+            str(fp.with_suffix(".spec.tsx")),
+        ]
+        for c in candidates:
+            if (repo / c).is_file():
+                tests.add(c.replace("\\", "/"))
+    return sorted(tests)
+
+
+def build_domain_pack(
+    repo: pathlib.Path,
+    targets: list[str],
+    budget_kb: int = 120,
+    include_tests: bool = True,
+    max_hops: int = 2,
+) -> str:
+    """Pack full readable source of target modules + 1-2 hop imports + tests into one KV-Cache friendly Markdown bundle.
+
+    Deterministic output: paths sorted lexicographically, zero volatile timestamps, byte-bounded by `budget_kb`.
+    """
+    budget_bytes = max(8 * 1024, int(budget_kb) * 1024)
+
+    # 1. Expand targets (files or directories)
+    seed_files: list[str] = []
+    for raw in targets:
+        clean = raw.strip().lstrip("/")
+        if not clean:
+            continue
+        p = (repo / clean).resolve()
+        try:
+            p.relative_to(repo.resolve())
+        except ValueError:
+            continue
+        if p.is_file():
+            seed_files.append(str(p.relative_to(repo.resolve())).replace("\\", "/"))
+        elif p.is_dir():
+            for child in sorted(p.rglob("*")):
+                if child.is_file() and child.suffix.lower() in {
+                    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".json", ".md", ".sql",
+                }:
+                    rel_c = str(child.relative_to(repo.resolve())).replace("\\", "/")
+                    if not any(part in {".git", "node_modules", "__pycache__", ".venv", "dist", "build"} for part in child.parts):
+                        seed_files.append(rel_c)
+
+    seed_files = sorted(dict.fromkeys(seed_files))
+
+    # 2. BFS up to max_hops local imports
+    visited: set[str] = set(seed_files)
+    frontier: list[str] = list(seed_files)
+    hop_files: list[str] = []
+    for _ in range(max(0, min(max_hops, 2))):
+        next_frontier: list[str] = []
+        for rel in frontier:
+            fp = repo / rel
+            if not fp.is_file():
+                continue
+            try:
+                txt = fp.read_text("utf-8", errors="ignore")
+            except OSError:
+                continue
+            for imp_rel in _resolve_import_candidates(repo, rel, txt):
+                if imp_rel not in visited:
+                    visited.add(imp_rel)
+                    hop_files.append(imp_rel)
+                    next_frontier.append(imp_rel)
+        frontier = next_frontier
+
+    # 3. Optional project rules + matching tests
+    rule_files: list[str] = []
+    for rule_name in ("AGENTS.md", "CLAUDE.md"):
+        rp = repo / rule_name
+        if rp.is_file() and rp.stat().st_size <= 24 * 1024 and rule_name not in visited:
+            rule_files.append(rule_name)
+            visited.add(rule_name)
+
+    test_files: list[str] = []
+    if include_tests:
+        for tf in _discover_matching_tests(repo, seed_files + hop_files):
+            if tf not in visited:
+                test_files.append(tf)
+                visited.add(tf)
+
+    # Priority ordering: user targets first -> rules -> 1-2 hop imports -> matching tests
+    ordered_candidates = seed_files + rule_files + sorted(hop_files) + sorted(test_files)
+
+    selected_blocks: list[tuple[str, int, int, str]] = []
+    omitted: list[str] = []
+    used_bytes = 0
+    header_reserve = 2048
+
+    for rel in ordered_candidates:
+        fp = repo / rel
+        if not fp.is_file():
+            continue
+        try:
+            content = fp.read_text("utf-8", errors="replace").rstrip("\n")
+        except OSError:
+            continue
+        block = f"=== FILE: {rel} ===\n{content}\n\n"
+        b_len = len(block.encode("utf-8"))
+        remaining = budget_bytes - header_reserve - used_bytes
+        if b_len > remaining:
+            if not selected_blocks:
+                # Enforce hard budget cap even when the very first target file exceeds budget_kb
+                cap_bytes = max(1024, budget_bytes - header_reserve)
+                note = f"\n# ... [TRUNCATED to fit {budget_kb}KB budget]\n\n"
+                head_cap = max(256, cap_bytes - len(note.encode("utf-8")) - len(f"=== FILE: {rel} ===\n".encode("utf-8")))
+                clipped = content.encode("utf-8")[:head_cap].decode("utf-8", errors="ignore").rstrip("\n")
+                block = f"=== FILE: {rel} ===\n{clipped}{note}"
+                b_len = len(block.encode("utf-8"))
+                line_count = clipped.count("\n") + 1 if clipped else 0
+                selected_blocks.append((rel, line_count, b_len, block))
+                used_bytes += b_len
+                continue
+            omitted.append(rel)
+            continue
+        line_count = content.count("\n") + 1 if content else 0
+        selected_blocks.append((rel, line_count, b_len, block))
+        used_bytes += b_len
+
+    # Re-sort body deterministically by relative path for maximum Prefix KV-Cache stability
+    selected_blocks.sort(key=lambda item: item[0])
+
+    lines = [
+        "# DOMAIN CONTEXT PACK (Deterministic Full-Source Bundle)",
+        f"Targets: {', '.join(targets) if targets else '(none)'}",
+        f"Included: {len(selected_blocks)} files | Bytes: {used_bytes} / {budget_bytes} | Omitted: {len(omitted)}",
+        "",
+        "## Table of Contents",
+    ]
+    for rel, lc, bl, _ in selected_blocks:
+        lines.append(f"- `{rel}` ({lc} lines, {bl} B)")
+    if omitted:
+        lines.append(f"- _(Omitted due to {budget_kb}KB budget: {', '.join(omitted[:15])})_")
+    lines.append("")
+
+    for _, _, _, blk in selected_blocks:
+        lines.append(blk.rstrip("\n"))
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _unquote_git_path(raw: str) -> str:
+    """Decode Git C-escaped quoted paths (e.g. `"b/\\344\\270\\255.py"`) and strip `a/`/`b/` prefix."""
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        inner = s[1:-1]
+        try:
+            decoded_bytes, _ = codecs.escape_decode(inner.encode("ascii"))  # type: ignore[arg-type]
+            s = decoded_bytes.decode("utf-8", errors="replace")
+        except Exception:
+            s = inner
+    if s.startswith(("a/", "b/")):
+        s = s[2:]
+    return s
+
+
+def _extract_patch_paths(patch_text: str) -> tuple[list[str], list[str], list[str]]:
+    """Extract (touched, created, deleted) file paths from a unified diff (including quoted UTF-8 paths)."""
+    touched: list[str] = []
+    created: list[str] = []
+    deleted: list[str] = []
+    seen_touched: set[str] = set()
+    prev_minus_raw = ""
+    for line in patch_text.splitlines():
+        if line.startswith("--- "):
+            prev_minus_raw = line[4:].split("\t", 1)[0].strip()
+        elif line.startswith("+++ "):
+            plus_raw = line[4:].split("\t", 1)[0].strip()
+            if plus_raw == "/dev/null":
+                if prev_minus_raw and prev_minus_raw != "/dev/null":
+                    del_clean = _unquote_git_path(prev_minus_raw)
+                    if del_clean not in deleted:
+                        deleted.append(del_clean)
+                continue
+            clean = _unquote_git_path(plus_raw)
+            if clean not in seen_touched:
+                seen_touched.add(clean)
+                touched.append(clean)
+            if prev_minus_raw == "/dev/null" and clean not in created:
+                created.append(clean)
+            elif prev_minus_raw and prev_minus_raw != "/dev/null":
+                minus_clean = _unquote_git_path(prev_minus_raw)
+                if minus_clean != clean and minus_clean not in deleted:
+                    deleted.append(minus_clean)
+    return touched, created, deleted
+
+
+def apply_unified_patch(
+    repo: pathlib.Path,
+    patch_paths: list[str],
+    dry_run: bool = False,
+    validate_syntax: bool = True,
+) -> dict[str, Any]:
+    """Atomically apply one or more unified `.patch` files with `git apply --check` and full rollback."""
+    t0 = time.monotonic()
+    repo_root = repo.resolve()
+    resolved_patches: list[pathlib.Path] = []
+    all_touched: list[str] = []
+    all_created: list[str] = []
+    all_deleted: list[str] = []
+    errors: list[str] = []
+
+    for raw_p in patch_paths:
+        p = pathlib.Path(raw_p).expanduser()
+        if not p.is_absolute():
+            p = (repo_root / p).resolve()
+        if not p.is_file():
+            errors.append(f"Patch file not found: {raw_p}")
+            continue
+        txt = p.read_text("utf-8", errors="replace")
+        touched, created, deleted = _extract_patch_paths(txt)
+        for rel in touched + deleted:
+            if rel.startswith("/") or ".." in pathlib.PurePosixPath(rel).parts:
+                errors.append(f"Unsafe path in patch `{p.name}`: {rel}")
+        all_touched.extend(t for t in touched if t not in all_touched)
+        all_created.extend(c for c in created if c not in all_created)
+        all_deleted.extend(d for d in deleted if d not in all_deleted)
+        resolved_patches.append(p)
+
+    if errors or not resolved_patches:
+        return {
+            "ok": False,
+            "dry_run": dry_run,
+            "rolled_back": False,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": errors or ["No patch files provided"],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    # Phase 1: preflight `git apply --check` on every patch (zero mutation)
+    check_cmd = ["git", "apply", "--check", "--whitespace=nowarn", *[str(p) for p in resolved_patches]]
+    chk = subprocess.run(check_cmd, cwd=str(repo_root), capture_output=True, text=True, check=False)
+    if chk.returncode != 0:
+        return {
+            "ok": False,
+            "dry_run": dry_run,
+            "rolled_back": False,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": [f"git apply --check failed: {(chk.stderr or chk.stdout).strip()}"],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "rolled_back": False,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": [],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    # Phase 2: snapshot originals for ALL touched AND deleted files for atomic rollback
+    backups: dict[str, bytes | None] = {}
+    for rel in list(dict.fromkeys(all_touched + all_deleted)):
+        fp = repo_root / rel
+        backups[rel] = fp.read_bytes() if fp.is_file() else None
+
+    def _rollback() -> None:
+        for rel, orig in backups.items():
+            fp = repo_root / rel
+            if orig is None:
+                if fp.exists():
+                    fp.unlink()
+                parent = fp.parent
+                while parent != repo_root and parent.is_dir():
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
+                    parent = parent.parent
+            else:
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(orig)
+
+    # Phase 3: apply patches
+    app = subprocess.run(
+        ["git", "apply", "--whitespace=nowarn", *[str(p) for p in resolved_patches]],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if app.returncode != 0:
+        _rollback()
+        return {
+            "ok": False,
+            "dry_run": False,
+            "rolled_back": True,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": [f"git apply failed: {(app.stderr or app.stdout).strip()}"],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    # Phase 4: validate Python AST & JSON syntax on all touched files
+    if validate_syntax:
+        for rel in all_touched:
+            fp = repo_root / rel
+            if not fp.is_file():
+                continue
+            if fp.suffix == ".py":
+                try:
+                    ast.parse(fp.read_text("utf-8"), filename=rel)
+                except SyntaxError as exc:
+                    errors.append(f"Python SyntaxError in `{rel}` L{exc.lineno}: {exc.msg}")
+            elif fp.suffix == ".json":
+                try:
+                    json.loads(fp.read_text("utf-8"))
+                except Exception as exc:
+                    errors.append(f"JSON parse error in `{rel}`: {exc}")
+
+    if errors:
+        _rollback()
+        return {
+            "ok": False,
+            "dry_run": False,
+            "rolled_back": True,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": errors,
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    return {
+        "ok": True,
+        "dry_run": False,
+        "rolled_back": False,
+        "touched_files": all_touched,
+        "created_files": all_created,
+        "deleted_files": all_deleted,
+        "errors": [],
+        "elapsed_sec": round(time.monotonic() - t0, 3),
+    }
+
+
+def tick_task_file(
+    task_path: pathlib.Path,
+    done_match: str = "",
+    active_match: str = "",
+    reset_match: str = "",
+) -> dict[str, Any]:
+    """Update Markdown checklist checkboxes (`[x]`, `[/]`, `[ ]`) in <10ms."""
+    if not task_path.is_file():
+        return {"ok": False, "path": str(task_path), "error": f"Task file not found: {task_path}", "updated": []}
+    lines = task_path.read_text("utf-8").splitlines()
+    updated: list[dict[str, Any]] = []
+    done_hit = False
+    active_hit = False
+    reset_hit = False
+
+    for idx, line in enumerate(lines):
+        m = CHECKLIST_LINE_RE.match(line)
+        if not m:
+            continue
+        prefix, cur_state, rest = m.group(1), m.group(2), m.group(3)
+        new_state = cur_state
+        if done_match and not done_hit and done_match.lower() in rest.lower():
+            new_state = "x"
+            done_hit = True
+        elif active_match and not active_hit and active_match.lower() in rest.lower():
+            new_state = "/"
+            active_hit = True
+        elif reset_match and not reset_hit and reset_match.lower() in rest.lower():
+            new_state = " "
+            reset_hit = True
+        if new_state != cur_state:
+            lines[idx] = f"{prefix}[{new_state}]{rest}"
+            updated.append({"line": idx + 1, "from": cur_state, "to": new_state, "text": rest.strip()})
+
+    if updated:
+        task_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    return {
+        "ok": True,
+        "path": str(task_path),
+        "updated_count": len(updated),
+        "updated": updated,
+    }
+
+
+def register_subcommands(sub: argparse._SubParsersAction) -> None:
+    p_dom = sub.add_parser("domain-pack", help="Pack full-source 1-2 hop domain bundle (Gemini 1M+ KV-Cache friendly)")
+    p_dom.add_argument("targets", nargs="+", help="Target files or directories")
+    p_dom.add_argument("--repo", default=".")
+    p_dom.add_argument("--budget-kb", type=int, default=120, help="Max bundle size in KB (default: 120)")
+    p_dom.add_argument("--no-tests", action="store_true", help="Exclude matching unit tests")
+    p_dom.add_argument("--max-hops", type=int, default=2, help="Local import hop depth (0..2, default: 2)")
+    p_dom.add_argument("--out", default="", help="Optional output file path instead of stdout")
+
+    p_pat = sub.add_parser("apply-patch", help="Atomically apply unified .patch file(s) with AST/JSON rollback")
+    p_pat.add_argument("patches", nargs="+", help="One or more .patch/.diff files")
+    p_pat.add_argument("--repo", default=".")
+    p_pat.add_argument("--dry-run", action="store_true")
+    p_pat.add_argument("--no-syntax-check", action="store_true")
+
+    p_tick = sub.add_parser("task-tick", help="Tick Markdown checklist items ([x] / [/] / [ ]) in <10ms")
+    p_tick.add_argument("--file", required=True, help="Path to task.md checklist file")
+    p_tick.add_argument("--done", default="", help="Substring matching item to mark [x]")
+    p_tick.add_argument("--active", default="", help="Substring matching item to mark [/]")
+    p_tick.add_argument("--reset", default="", help="Substring matching item to mark [ ]")
+
+
+def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | None:
+    if args.cmd == "domain-pack":
+        bundle = build_domain_pack(
+            repo,
+            targets=args.targets,
+            budget_kb=args.budget_kb,
+            include_tests=not args.no_tests,
+            max_hops=args.max_hops,
+        )
+        if args.out:
+            out_p = pathlib.Path(args.out).expanduser().resolve()
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(bundle, encoding="utf-8")
+            print(f"Wrote domain-pack to {out_p} ({len(bundle.encode('utf-8'))} B)")
+        else:
+            print(bundle)
+        return 0
+
+    if args.cmd == "apply-patch":
+        res = apply_unified_patch(
+            repo,
+            patch_paths=args.patches,
+            dry_run=args.dry_run,
+            validate_syntax=not args.no_syntax_check,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["ok"] else 1
+
+    if args.cmd == "task-tick":
+        res = tick_task_file(
+            pathlib.Path(args.file).expanduser().resolve(),
+            done_match=args.done,
+            active_match=args.active,
+            reset_match=args.reset,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["ok"] else 1
+
+    return None

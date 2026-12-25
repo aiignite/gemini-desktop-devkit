@@ -6,15 +6,18 @@ Works on ANY repository (Python, TypeScript/JS, Go, Rust, Monorepo) without hard
 Optionally reads `<repo>/.gemini-devkit.json` for custom verify lanes, gate_cmds, ignore dirs, and skill roots.
 
 Subcommands:
-  map        [--repo .] [--write]               Generate compact repository architecture map (<10KB)
-  ctx        <keywords...> [--repo .]           Single-turn <0.5s domain context + AST outline + local skills
-  audit-pack <targets...> [--repo .]            <0.3s 3-hop topology + house rules + Python/TS static audit radar
-  pack       [--files ...] [--slices ...]       32KB-capped multi-file outline & exact line-range slicer
-  trace      <symbol> [--callers-only]          Denoised symbol call-chain search ([DEF] vs [CALL])
-  debt       [paths...] [--strict] [--json]     Scan `shortcut:` / `ponytail:` technical debt ledger & triggers
-  check-docs <files...> [--repo .]              Verify Markdown doc links & inline code file paths exist on disk
-  skills     [keyword] [--read]                 Discover & inspect local SSOT skills (.claude/.cursor/.agents)
-  verify     <files...> [--pytest ...]          Concurrent syntax, lint, guardrails, doc-paths, gates & tests
+  map         [--repo .] [--write]              Generate compact repository architecture map (<10KB)
+  ctx         <keywords...> [--repo .]          Single-turn <0.5s domain context + AST outline + local skills
+  domain-pack <targets...> [--budget-kb 120]    Full-source 1-2 hop domain bundle (Gemini 1M+ KV-Cache friendly)
+  audit-pack  <targets...> [--repo .]           <0.3s 3-hop topology + house rules + Python/TS static audit radar
+  pack        [--files ...] [--slices ...]      32KB-capped multi-file outline & exact line-range slicer
+  trace       <symbol> [--callers-only]         Denoised symbol call-chain search ([DEF] vs [CALL])
+  debt        [paths...] [--strict] [--json]    Scan `shortcut:` / `ponytail:` technical debt ledger & triggers
+  check-docs  <files...> [--repo .]             Verify Markdown doc links & inline code file paths exist on disk
+  skills      [keyword] [--read]                Discover & inspect local SSOT skills (.claude/.cursor/.agents)
+  apply-patch <patches...> [--dry-run]          Atomic unified `.patch` apply with Python/JSON syntax rollback
+  task-tick   --file <task.md> [--done/--active] <10ms checklist ticker for planner task.md
+  verify      <files...> [--pytest ...]         Concurrent syntax, lint, guardrails, doc-paths, gates & tests
 """
 from __future__ import annotations
 
@@ -41,7 +44,18 @@ DEFAULT_IGNORE_DIRS = {
 DEFAULT_SKILL_ROOTS = [".claude/skills", ".cursor/skills", ".agents/skills"]
 CODE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".vue", ".svelte"}
 TS_REL_IMPORT_RE = re.compile(r"(?:from|import)\s*(?:\(\s*)?['\"](\.\.?(?:\/[^'\"]*)?)['\"]")
-SHORTCUT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|gemini-ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
+SHORTCUT_RE = re.compile(r"(?:#|//|/\*+)\s*(shortcut|ponytail|gemini-ponytail)\s*:\s*(.+?)(?:\*/)?$", re.IGNORECASE)
+_SHELL_META_RE = re.compile(r"[;&|`$><\r\n]")
+
+
+def _sanitize_cli_args(raw: str) -> str:
+    """Safely tokenize & shlex.quote test CLI args, rejecting shell metacharacters."""
+    s = raw.strip()
+    if not s:
+        return ""
+    if _SHELL_META_RE.search(s):
+        raise ValueError(f"Unsafe shell metacharacters rejected in test args: {s!r}")
+    return " ".join(shlex.quote(tok) for tok in shlex.split(s))
 TRIGGER_HINT_RE = re.compile(
     r"(?:,|;|—|--|\bwhen\b|\bif\b|\bonce\b|\bafter\b|\bexceeds?\b|\bupgrade\b|\breplace\b|\bremove\b|当|超过|达到|待|一旦|若)",
     re.IGNORECASE,
@@ -595,7 +609,7 @@ def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> di
 
     debt_exts = CODE_EXTENSIONS | {".sh", ".yaml", ".yml", ".toml"}
     if rg_bin:
-        cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|gemini-ponytail)\s*:", "--glob", "!*.md"]
+        cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|ponytail|gemini-ponytail)\s*:", "--glob", "!*.md"]
         for ig in _ignore_set(cfg):
             cmd.extend(["--glob", f"!{ig}/**"])
         if scoped:
@@ -619,13 +633,13 @@ def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> di
                 continue
             try:
                 for idx, ln in enumerate(f.read_text("utf-8", errors="ignore").splitlines(), 1):
-                    if "shortcut" in ln.lower() or "gemini-ponytail" in ln.lower():
+                    if "shortcut" in ln.lower() or "ponytail" in ln.lower():
                         candidates.append((rel_p, idx, ln))
             except Exception:
                 continue
 
     items: list[dict[str, Any]] = []
-    quoted_marker_re = re.compile(r"['\"`]\s*(?:#|//|/\*+)\s*(?:shortcut|gemini-ponytail)\s*:", re.I)
+    quoted_marker_re = re.compile(r"['\"`]\s*(?:#|//|/\*+)\s*(?:shortcut|ponytail|gemini-ponytail)\s*:", re.I)
     for rel_p, lno, ln in candidates:
         if quoted_marker_re.search(ln):
             continue
@@ -730,18 +744,24 @@ def run_verify(
         else []
     )
 
+    try:
+        safe_pytest = _sanitize_cli_args(pytest_args)
+        safe_vitest = _sanitize_cli_args(vitest_args)
+    except ValueError as exc:
+        return {"ok": False, "elapsed_sec": round(time.monotonic() - t0, 2), "lanes": {}, "issues": [str(exc)]}
+
     # Optional project-specific deep verification hook (e.g., monorepo warm-daemon verifier)
     hook_verify = str(hooks_cfg.get("verify_cmd") or "").strip()
     if hook_verify:
         files_str = " ".join(shlex.quote(f) for f in target_files)
-        pt_flag = f"--pytest {shlex.quote(pytest_args.strip())}" if pytest_args.strip() else ""
-        vt_flag = f"--vitest {shlex.quote(vitest_args.strip())}" if vitest_args.strip() else ""
+        pt_flag = f"--pytest {shlex.quote(pytest_args.strip())}" if safe_pytest else ""
+        vt_flag = f"--vitest {shlex.quote(vitest_args.strip())}" if safe_vitest else ""
         rendered = hook_verify.format(
             repo=shlex.quote(str(repo)),
             files=files_str,
-            pytest_args=pytest_args.strip(),
+            pytest_args=safe_pytest,
             pytest_flag=pt_flag,
-            vitest_args=vitest_args.strip(),
+            vitest_args=safe_vitest,
             vitest_flag=vt_flag,
         ).strip()
         r = subprocess.run(rendered, shell=True, cwd=str(repo), capture_output=True, text=True, timeout=120)
@@ -831,12 +851,12 @@ def run_verify(
     futures: dict[str, concurrent.futures.Future[dict[str, Any]]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         futures["static"] = ex.submit(_lane_static)
-        if pytest_args.strip():
+        if safe_pytest:
             pt_tpl = str(lanes_cfg.get("pytest") or "pytest {pytest_args} -q")
-            futures["pytest"] = ex.submit(_lane_cmd, "pytest", pt_tpl.format(pytest_args=pytest_args.strip()))
-        if vitest_args.strip():
+            futures["pytest"] = ex.submit(_lane_cmd, "pytest", pt_tpl.format(pytest_args=safe_pytest))
+        if safe_vitest:
             vt_tpl = str(lanes_cfg.get("vitest") or "npx vitest run {vitest_args}")
-            futures["vitest"] = ex.submit(_lane_cmd, "vitest", vt_tpl.format(vitest_args=vitest_args.strip()))
+            futures["vitest"] = ex.submit(_lane_cmd, "vitest", vt_tpl.format(vitest_args=safe_vitest))
         tsc_cmd = str(lanes_cfg.get("tsc") or "").strip()
         should_tsc = run_tsc if run_tsc is not None else bool(ts_files and tsc_cmd)
         if should_tsc and tsc_cmd:
@@ -864,59 +884,37 @@ def run_verify(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="dev_turbo.py", description="Universal fast local codebase probe & verifier")
     sub = ap.add_subparsers(dest="cmd", required=True)
-
     p_map = sub.add_parser("map", help="Generate compact architecture map")
-    p_map.add_argument("--repo", default=".")
-    p_map.add_argument("--write", action="store_true")
-
+    p_map.add_argument("--repo", default="."); p_map.add_argument("--write", action="store_true")
     p_ctx = sub.add_parser("ctx", help="Pack domain context, outlines & matching skills")
-    p_ctx.add_argument("keywords", nargs="*")
-    p_ctx.add_argument("--repo", default=".")
-    p_ctx.add_argument("--files", nargs="*", default=[])
-    p_ctx.add_argument("--max-chars", type=int, default=28000)
-
+    p_ctx.add_argument("keywords", nargs="*"); p_ctx.add_argument("--repo", default="."); p_ctx.add_argument("--files", nargs="*", default=[]); p_ctx.add_argument("--max-chars", type=int, default=28000)
     p_aud = sub.add_parser("audit-pack", help="3-hop topology + house rules + static AST/TS audit radar")
-    p_aud.add_argument("targets", nargs="*")
-    p_aud.add_argument("--repo", default=".")
-    p_aud.add_argument("--max-chars", type=int, default=28000)
-
+    p_aud.add_argument("targets", nargs="*"); p_aud.add_argument("--repo", default="."); p_aud.add_argument("--max-chars", type=int, default=28000)
     p_pack = sub.add_parser("pack", help="Pack file outlines & targeted line slices")
-    p_pack.add_argument("--repo", default=".")
-    p_pack.add_argument("--files", nargs="*", default=[])
-    p_pack.add_argument("--slices", nargs="*", default=[])
-    p_pack.add_argument("--grep", default="")
-    p_pack.add_argument("--max-chars", type=int, default=32000)
-
+    p_pack.add_argument("--repo", default="."); p_pack.add_argument("--files", nargs="*", default=[]); p_pack.add_argument("--slices", nargs="*", default=[]); p_pack.add_argument("--grep", default=""); p_pack.add_argument("--max-chars", type=int, default=32000)
     p_trace = sub.add_parser("trace", help="Denoised symbol trace ([DEF] vs [CALL])")
-    p_trace.add_argument("symbol")
-    p_trace.add_argument("--repo", default=".")
-    p_trace.add_argument("--scope", nargs="*", default=[])
-    p_trace.add_argument("--callers-only", action="store_true", help="Exclude symbol definitions and show call sites")
-
+    p_trace.add_argument("symbol"); p_trace.add_argument("--repo", default="."); p_trace.add_argument("--scope", nargs="*", default=[]); p_trace.add_argument("--callers-only", action="store_true")
     p_debt = sub.add_parser("debt", help="Scan `shortcut:` / `ponytail:` technical debt ledger")
-    p_debt.add_argument("paths", nargs="*", default=[])
-    p_debt.add_argument("--repo", default=".")
-    p_debt.add_argument("--json", action="store_true")
-    p_debt.add_argument("--strict", action="store_true", help="Exit non-zero if any shortcut lacks an upgrade trigger")
-
+    p_debt.add_argument("paths", nargs="*", default=[]); p_debt.add_argument("--repo", default="."); p_debt.add_argument("--json", action="store_true"); p_debt.add_argument("--strict", action="store_true")
     p_docs = sub.add_parser("check-docs", help="Verify Markdown links and inline code paths exist on disk")
-    p_docs.add_argument("files", nargs="+")
-    p_docs.add_argument("--repo", default=".")
-
+    p_docs.add_argument("files", nargs="+"); p_docs.add_argument("--repo", default=".")
     p_sk = sub.add_parser("skills", help="List or search local repository skills")
-    p_sk.add_argument("keyword", nargs="?", default="")
-    p_sk.add_argument("--repo", default=".")
-    p_sk.add_argument("--read", action="store_true")
-
+    p_sk.add_argument("keyword", nargs="?", default=""); p_sk.add_argument("--repo", default="."); p_sk.add_argument("--read", action="store_true")
     p_ver = sub.add_parser("verify", help="Run concurrent verification lanes")
-    p_ver.add_argument("files", nargs="*")
-    p_ver.add_argument("--repo", default=".")
-    p_ver.add_argument("--pytest", default="")
-    p_ver.add_argument("--vitest", default="")
-    p_ver.add_argument("--tsc", action="store_true")
+    p_ver.add_argument("files", nargs="*"); p_ver.add_argument("--repo", default="."); p_ver.add_argument("--pytest", default=""); p_ver.add_argument("--vitest", default=""); p_ver.add_argument("--tsc", action="store_true")
+
+    import sys as _sys
+    _eng_dir = str(pathlib.Path(__file__).resolve().parent)
+    if _eng_dir not in _sys.path:
+        _sys.path.insert(0, _eng_dir)
+    import dev_turbo_v2
+    dev_turbo_v2.register_subcommands(sub)
 
     args = ap.parse_args(argv)
-    repo = pathlib.Path(args.repo).resolve()
+    repo = pathlib.Path(getattr(args, "repo", ".")).resolve()
+    v2_rc = dev_turbo_v2.dispatch_subcommand(args, repo)
+    if v2_rc is not None:
+        return v2_rc
     cfg = load_devkit_config(repo)
 
     if args.cmd == "map":
@@ -931,63 +929,40 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "ctx":
-        print(build_context_pack(repo, args.keywords, target_files=args.files, max_chars=args.max_chars))
-        return 0
-
+        print(build_context_pack(repo, args.keywords, target_files=args.files, max_chars=args.max_chars)); return 0
     if args.cmd == "audit-pack":
-        print(build_audit_pack(repo, targets=args.targets, max_chars=args.max_chars))
-        return 0
-
+        print(build_audit_pack(repo, targets=args.targets, max_chars=args.max_chars)); return 0
     if args.cmd == "pack":
-        print(pack_slices(repo, files=args.files, slices=args.slices, grep=args.grep, max_chars=args.max_chars))
-        return 0
-
+        print(pack_slices(repo, files=args.files, slices=args.slices, grep=args.grep, max_chars=args.max_chars)); return 0
     if args.cmd == "trace":
-        print(trace_symbol(repo, args.symbol, scopes=args.scope, callers_only=args.callers_only))
-        return 0
-
+        print(trace_symbol(repo, args.symbol, scopes=args.scope, callers_only=args.callers_only)); return 0
     if args.cmd == "debt":
         ledger = scan_shortcut_debt(repo, paths=args.paths)
         if args.json:
             print(json.dumps(ledger, ensure_ascii=False, indent=2))
         else:
-            print(
-                f"=== SHORTCUT DEBT LEDGER ({ledger['count']} items, "
-                f"{ledger['missing_trigger_count']} missing trigger) ==="
-            )
+            print(f"=== SHORTCUT DEBT LEDGER ({ledger['count']} items, {ledger['missing_trigger_count']} missing trigger) ===")
             for it in ledger["items"]:
                 warn = " [MISSING_TRIGGER]" if not it["has_trigger"] else ""
                 print(f"- {it['path']}:{it['line']} [{it['tag']}]{warn}: {it['raw']}")
         return 1 if (args.strict and not ledger["ok"]) else 0
-
     if args.cmd == "check-docs":
         errs = check_doc_code_paths(repo, args.files)
         for e in errs:
             print(e)
         return 1 if errs else 0
-
     if args.cmd == "skills":
         skills = discover_local_skills(repo, cfg)
         kw = args.keyword.lower().strip()
-        matched = [s for s in skills if not kw or kw in s["name"].lower() or kw in s["description"].lower()]
-        for s in matched:
+        for s in [s for s in skills if not kw or kw in s["name"].lower() or kw in s["description"].lower()]:
             print(f"- {s['name']} | {s['path']} | {s['description']}")
             if args.read:
-                print((repo / s["path"]).read_text("utf-8", errors="ignore")[:4000])
-                print("-" * 60)
+                print((repo / s["path"]).read_text("utf-8", errors="ignore")[:4000] + "\n" + "-" * 60)
         return 0
-
     if args.cmd == "verify":
-        res = run_verify(
-            repo,
-            files=args.files,
-            pytest_args=args.pytest,
-            vitest_args=args.vitest,
-            run_tsc=args.tsc or None,
-        )
+        res = run_verify(repo, files=args.files, pytest_args=args.pytest, vitest_args=args.vitest, run_tsc=args.tsc or None)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1
-
     return 0
 
 

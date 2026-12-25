@@ -191,7 +191,7 @@ def package_skills(
     if not only_set and not errors:
         for old_zip in output_dir.glob("*.zip"):
             if old_zip.stem not in valid_names:
-                old_zip.unlink()
+                old_zip.unlink(missing_ok=True)
 
     manifest = {"ok": len(errors) == 0, "count": len(entries), "skills": entries, "errors": errors}
     (output_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8")
@@ -214,7 +214,19 @@ def package_skills(
         prompt_lines += [
             "",
             "After registering all skills, verify with `lookup_skills` and report a concise status table.",
+            "",
+            "---",
+            "",
+            "## Optional: Gemini.app Custom Instructions Auto-Routing Table",
+            "",
+            "Paste the compact table below into Gemini.app Custom Instructions to lock accurate auto-routing on ambiguous Chinese/English prompts:",
+            "",
+            "| Skill | Trigger & Boundary Summary |",
+            "| :--- | :--- |",
         ]
+        for ent in entries:
+            desc_one = " ".join(str(ent["description"]).split())
+            prompt_lines.append(f"| `{ent['name']}` | {desc_one} |")
         (output_dir / "bootstrap_prompt.md").write_text("\n".join(prompt_lines) + "\n", "utf-8")
 
     return manifest

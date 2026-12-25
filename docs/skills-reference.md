@@ -1,53 +1,48 @@
-# 13 大通用全局 Skill 文档与打包规范手册
+# 9 大正交通用全局 Skill 文档与打包规范手册
 
-> 版本: 1.6.0 | 更新日期: 2026-12-16  
-> 对应源码目录：`skills/`（7 大核心技能采用多文件架构：`SKILL.md` 极简路由核 + 5 个确定性 Python 3.9+ 本地驻留脚本 + 6 份按需参考卡，支持 `--lite`/`--local-review`/`--strict` 分级门禁与 KV-Cache 共享前缀模板）  
-> 打包校验器：`installer/skill_packager.py`（自动排除 `__pycache__` / `*.pyc`）
+> 版本: 2.0.0 | 更新日期: 2026-12-25  
+> 对应源码目录：`packages/gemini-desktop-devkit/skills/`（9 大正交技能，按 `${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}` 三级可移植寻址，100% 剥离特定业务硬编码）  
+> 打包校验器：`packages/gemini-desktop-devkit/installer/skill_packager.py`（自动排除 `__pycache__` / `*.pyc`）
 
 ---
 
-## 1. 13 大全局 Skill 全景矩阵
+## 1. 9 大正交全局 Skill 全景矩阵
 
-| Skill 名称（kebab-case） | 定位与职责 | 核心协作工具 | 典型触发场景 |
+| Skill 名称（kebab-case） | 定位与职责（与 v1.x 映射） | 随包脚本 / 参考卡 | 典型触发场景 |
 | :--- | :--- | :--- | :--- |
-| **`gemini-plan`** | 2 轮输出契约优先可执行架构蓝图（含 Wave A/B 拆分、全调用方/兄弟处理器追踪、索引前导列与非延迟外键审计、3D/清单下限约束） | `dev_turbo.py ctx`、`trace --callers-only`、`check-docs` | 需求分析、架构设计、编写/原位更新 `docs/design/*.md` |
-| **`gemini-workflow`** | 零弹窗多阶段可复用工作流编排器（`.agent/workflows/*.md` + 内置 `ponytail-swarm-loop` 等预设） | `lookup_skills`、`invoke_subagent`、`dev_turbo.py verify` | `/gemini-workflow`、多阶段流水线自动化执行与保存 |
-| **`gemini-dev-engine`** | 极速分析、契约锁死、`/fast` 并行改码与 `hooks.gate_cmds` 全门禁并发验收总控 | 内置 `client:*`、`dev_turbo.py`、`artifacts/planner/task.md` | 跨栈新功能开发、算法优化落地、复杂排障 |
-| **`gemini-swarm`** | 多智能体并行蜂群开发、Wave 0/0.5 全调用方与边界锁契约、`>=15` 文件冷启动 `@verifier` 验收 | `swarm_ctl.py`、`dev_swarm_dispatch`、`invoke_subagent` | `7+` 文件跨模块并行开发、`>25` 文件双波次交付 |
-| **`gemini-file-ops`** | 零弹窗渐进式大文件切片读写、`--callers-only` 追踪与零行号原子补丁规范 | `client:grep_search`/`view_file`/`replace_file_content`、`dev_turbo.py` | 大型仓库寻址、`>300` 行大文件扩切与多文件编辑 |
-| **`gemini-ponytail`** | 极简资深工程师编码纪律（`lite` / `full` / `ultra`）：最小完整改动、不丢已批规范、强制 `shortcut:` 升级触发器 | 全栈通用编码纪律 | 日常编码、重构、反过度设计（`/gemini-ponytail`） |
-| **`gemini-ponytail-review`** | 面向 Diff / PR 的 3 跳关联深度审查：核查调用方默认参数、兄弟处理器、外键/索引、清单版本下限、目标规模性能与真实入口测试 | `git --no-ext-diff diff`、`dev_turbo.py trace/verify/debt` | 代码审查、PR/提交把关（`/gemini-ponytail-review`） |
-| **`gemini-ponytail-audit`** | 单轮只读模块/全仓质量审计：`<0.3s` 3 跳拓扑 + Python AST/大位集 + Three.js 3D WebGL + TS 死组件扫描 | `dev_turbo.py audit-pack`、`dev_audit_pack` | 模块或全仓深度体检、性能与安全隐患排查（`/gemini-ponytail-audit`） |
-| **`gemini-ponytail-debt`** | 扫描全仓 `# shortcut:` / `// shortcut:` / `ponytail:` 技术债账本并标记缺失升级触发器的腐化项 | `dev_turbo.py debt`、`dev_debt_scan` | 技术债盘点、发版前 `no-trigger` 清零检查（`/gemini-ponytail-debt`） |
-| **`gemini-domain-router`** | 仓库本地 SSOT 技能（`.claude/skills`、`.cursor/skills`、`.agents/skills`）与 `.gemini-devkit.json` 零膨胀路由器 | `dev_turbo.py skills`、`sync-local-skills` | 进入含本地领域技能或 `AGENTS.md` 家规的仓库 |
-| **`gemini-frontend-design`** | 高完成度 Web 前端视觉层级、明暗主题、排版栅格与克制动效设计规范 | 结合目标仓库设计系统 | 新建工作台/门户/看板或升级存量界面品质 |
-| **`gemini-media-intake`** | 零弹窗接收并归档下载至 `<project>/outputs/inbox/` 的 AI 生成图片、封面、TTS 音频与视频，自动重命名与 `ffprobe` 校验 | 离线 `client:run_command`、`client:view_file` | 云端生成图像/配音/视频归档入项（"存好了"、"从 inbox 导入"） |
-| **`gemini-deep-research`** | 多轨道并发深度调研、一手来源交叉核验与带引用综合报告 | 并发检索与一手文档验证 | 外部技术标准调研、架构选型、竞品生态评估 |
+| **`gemini-workspace`** | 双平面路由（Mac 零 Cloud Bash + 纯云端沙箱）、`domain-pack` 长上下文、本地技能发现、批量改码与离线 HTML 预览（合并 `file-ops` + `domain-router`） | `scripts/{verify_seams_and_gates.py,_ast_probes.py,_cache_store.py,md_to_canvas_html.py}` | 几乎所有本地仓库任务的基础伴随技能、快速文件/Git/HTML 排障 |
+| **`gemini-plan`** | 契约优先 `/plan` 蓝图设计：1 轮 `domain-pack` + `design_preflight` + AST 冻结签名 + PDF/线框图多模态摄取（默认 Phase 1 止步待批） | `scripts/{design_preflight.py,freeze_signatures.py}`、`references/{blueprint-9section-spec.md,host-agent-and-3d-rules.md}` | `>=3` 文件新功能、跨栈架构设计、`/plan` |
+| **`gemini-code`** | 高完整性编码 + 反同义反复 TDD + YAGNI 纪律，支持 `--standard` / `--lean` / `--strict` 三档（合并 `dev-engine` + `ponytail`） | `references/trust-boundary-and-host-io.md` | `<=10` 文件单代理实现，或作为 `gemini-swarm` 单 Worker 编码契约 |
+| **`gemini-swarm`** | Cloud VM 可测试并行蜂群编排：共享 `[SHARED PREFIX]` KV-Cache、互斥 `Owned Files`、云端跑测出 `.patch` + Mac 端原子 `apply-patch` | `references/worker-prompt-template.md` | `>10` 文件、多层级（Agent/BE/FE）或显式多代理并行任务 |
+| **`gemini-workflow`** | `.agent/workflows/*.md` 可复用流水线引擎 + `--cloud-testable` 快照打包 + 自动单代理/蜂群路由 | `scripts/{workflow_runner.py,pack_repo_snapshot.py}`、`references/workflow-file-schema.md` | 保存/回放多阶段工程工作流、端到端 Plan→Code/Swarm→Review |
+| **`gemini-review`** | 4 模合一只读红队质量门禁：`diff` / `spec` / `audit` / `debt`，6 类缺陷猎杀 + 冷启动云端复核（合并 `ponytail-review`/`audit`/`debt`） | `scripts/build_3hop_review_pack.py`、`references/redteam-6classes-and-format.md`（唯一 SSOT） | 代码评审、蓝图审查、全仓体检、技术债盘点 |
+| **`gemini-frontend`** | 高完成度 Web UI 设计与实现 + Playwright 渲染截图 → Gemini 多模态视觉自检修复闭环（升级自 `frontend-design`） | 无（优先复用宿主仓库设计系统） | 新建工作台/看板/交互画布、界面重构与视觉打磨 |
+| **`gemini-multimodal`** | 多模态工程摄取（PDF 规范/架构图/线框图/Bug 截图解析）+ 生成媒体归档与 `ffprobe` 校验（升级自 `media-intake`） | 无 | 看图/读 PDF 生成设计或修 Bug、归档图片/配音/视频交付件 |
+| **`gemini-research`** | 多轨道并发深度调研、一手证据矩阵与离线 Canvas HTML 报告交付（精炼自 `deep-research`） | 复用 `md_to_canvas_html.py` | 架构选型对比、技术标准调研、竞品生态分析 |
 
 ---
 
 ## 2. `Gemini.app` `UploadSkill` 严格校验规范
 
-所有待导入的 Skill 文件夹或 `.zip` 压缩包均由 `skill_packager.py` 自动执行 6 项硬约束校验（支持标准单行、多行折叠块 `>`/`|` 及缩进列表 `- item` YAML Frontmatter）：
-
-1. **根目录必须存在 `SKILL.md`**；
-2. **合法的 YAML Frontmatter**（首行 `---` 与闭合 `---`）；
-3. **必填 `name` 且严格符合 `kebab-case`**（`^[a-z0-9]+(?:-[a-z0-9]+)*$`）；
-4. **目录名与 `name` 完全一致**；
-5. **必填精炼 `description` 且长度 `<= 500` 字符**；
-6. **闭合 `---` 后具备非空可执行 Markdown 指令正文**。
+`skill_packager.py` 对所有技能包执行 6 项硬约束校验：
+1. 根目录存在 `SKILL.md`；
+2. 合法 YAML Frontmatter（`---` 包裹）；
+3. 必填 `name` 且严格符合 `kebab-case`；
+4. 目录名与 `name` 完全一致；
+5. 必填精炼 `description` 且 `<= 500` 字符；
+6. 闭合 `---` 后具备非空可执行指令正文（且打包自动剔除 `__pycache__` 与 `*.pyc`）。
 
 ---
 
 ## 3. 打包、导入与跨工具本地镜像同步
 
 ```bash
-# 1. 校验并打包全部 13 个 Skill 为 dist/skills/*.zip + manifest.json + bootstrap_prompt.md
-python3 installer/gemini_devkit_setup.py build --repo /path/to/repo
+# 1. 校验并打包全部 9 个 Skill 为 dist/skills/*.zip + 建立 ~/.gemini-devkit 软链
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py build --repo /path/to/repo
 
-# 2. 导入到 Gemini.app（支持 ui / chat-bootstrap / manual 三种模式）
-python3 installer/gemini_devkit_setup.py install-skills --skill-mode manual
+# 2. 导入到 Gemini.app（支持 ui / chat-bootstrap / manual）
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py install-skills --skill-mode manual
 
-# 3. 将 13 个通用技能一键同步镜像到目标仓库 .claude/skills/（供 Claude Code / Cursor 共享）
-python3 installer/gemini_devkit_setup.py sync-local-skills --repo /path/to/repo
+# 3. 将 9 个通用技能镜像到目标仓库 .claude/skills/（供 Claude Code / Cursor 共享）
+python3 packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py sync-local-skills --repo /path/to/repo
 ```

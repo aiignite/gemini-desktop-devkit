@@ -146,7 +146,7 @@ def test_auto_approve_clicks_checkboxes_and_connect() -> None:
 
 def test_skill_ui_upload_drives_nsopenpanel() -> None:
     tr = MockCuaTransport()
-    manifest = {"skills": [{"name": "gemini-file-ops", "zip_path": "/tmp/gemini-file-ops.zip", "skill_md": "/tmp/SKILL.md"}]}
+    manifest = {"skills": [{"name": "gemini-workspace", "zip_path": "/tmp/gemini-workspace.zip", "skill_md": "/tmp/SKILL.md"}]}
     with cua_automator.GeminiCuaAutomator(tr, dry_run=False, poll_interval=0.0) as auto:
         res = auto.install_skills(manifest, mode="ui")
     assert len(res) == 1

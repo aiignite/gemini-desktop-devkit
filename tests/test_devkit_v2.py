@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tarfile
+
+DEVKIT_DIR = pathlib.Path(__file__).resolve().parents[1]
+if str(DEVKIT_DIR / "engine") not in sys.path:
+    sys.path.insert(0, str(DEVKIT_DIR / "engine"))
+if str(DEVKIT_DIR / "installer") not in sys.path:
+    sys.path.insert(0, str(DEVKIT_DIR / "installer"))
+
+import dev_turbo_v2  # noqa: E402
+import gemini_devkit_setup  # noqa: E402
+
+
+def _init_git_repo(tmp_path: pathlib.Path) -> pathlib.Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True, capture_output=True)
+    return repo
+
+
+def test_domain_pack_is_deterministic_and_includes_imports_and_tests(tmp_path: pathlib.Path) -> None:
+    repo = tmp_path / "proj"
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "AGENTS.md").write_text("# House Rules\nKeep modules clean.\n", encoding="utf-8")
+    (repo / "src" / "helper.py").write_text("def double(x: int) -> int:\n    return x * 2\n", encoding="utf-8")
+    (repo / "src" / "service.py").write_text(
+        "from src.helper import double\n\ndef compute(n: int) -> int:\n    return double(n) + 1\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_service.py").write_text(
+        "from src.service import compute\n\ndef test_compute():\n    assert compute(2) == 5\n",
+        encoding="utf-8",
+    )
+
+    out1 = dev_turbo_v2.build_domain_pack(repo, ["src/service.py"], budget_kb=64)
+    out2 = dev_turbo_v2.build_domain_pack(repo, ["src/service.py"], budget_kb=64)
+    assert out1 == out2, "domain-pack output must be byte-deterministic for Prefix KV-Cache stability"
+    assert "=== FILE: AGENTS.md ===" in out1
+    assert "=== FILE: src/service.py ===" in out1
+    assert "=== FILE: src/helper.py ===" in out1
+    assert "=== FILE: tests/test_service.py ===" in out1
+
+
+def test_apply_patch_applies_valid_patch_and_rolls_back_on_syntax_error(tmp_path: pathlib.Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    target = repo / "app.py"
+    target.write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    # 1. Valid patch (dry-run then real apply)
+    good_patch = tmp_path / "good.patch"
+    good_patch.write_text(
+        "diff --git a/app.py b/app.py\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " def greet():\n"
+        "-    return 'hello'\n"
+        "+    return 'hello v2'\n",
+        encoding="utf-8",
+    )
+    res_dry = dev_turbo_v2.apply_unified_patch(repo, [str(good_patch)], dry_run=True)
+    assert res_dry["ok"] is True and res_dry["dry_run"] is True
+    assert "hello v2" not in target.read_text("utf-8")
+
+    res_ok = dev_turbo_v2.apply_unified_patch(repo, [str(good_patch)], dry_run=False)
+    assert res_ok["ok"] is True and res_ok["rolled_back"] is False
+    assert "hello v2" in target.read_text("utf-8")
+
+    # 2. Broken syntax patch must rollback cleanly to pre-patch content
+    bad_patch = tmp_path / "bad.patch"
+    bad_patch.write_text(
+        "diff --git a/app.py b/app.py\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " def greet():\n"
+        "-    return 'hello v2'\n"
+        "+    return (\n",
+        encoding="utf-8",
+    )
+    res_bad = dev_turbo_v2.apply_unified_patch(repo, [str(bad_patch)], dry_run=False)
+    assert res_bad["ok"] is False
+    assert res_bad["rolled_back"] is True
+    assert any("SyntaxError" in e for e in res_bad["errors"])
+    assert target.read_text("utf-8") == "def greet():\n    return 'hello v2'\n"
+
+    # 3. Path traversal patch must be rejected before git apply
+    evil_patch = tmp_path / "evil.patch"
+    evil_patch.write_text("--- a/../escape.py\n+++ b/../escape.py\n@@ -0,0 +1 @@\n+x = 1\n", encoding="utf-8")
+    res_evil = dev_turbo_v2.apply_unified_patch(repo, [str(evil_patch)], dry_run=False)
+    assert res_evil["ok"] is False
+    assert any("Unsafe path" in e for e in res_evil["errors"])
+
+
+def test_task_tick_updates_markdown_checklist(tmp_path: pathlib.Path) -> None:
+    task_md = tmp_path / "task.md"
+    task_md.write_text(
+        "# Task\n"
+        "- [/] Wave 1 Engine Upgrade\n"
+        "- [ ] Wave 2 Skill Refactor\n"
+        "- [ ] Wave 3 Final Verify\n",
+        encoding="utf-8",
+    )
+    res = dev_turbo_v2.tick_task_file(task_md, done_match="Wave 1", active_match="Wave 2")
+    assert res["ok"] is True and res["updated_count"] == 2
+    txt = task_md.read_text("utf-8")
+    assert "- [x] Wave 1 Engine Upgrade" in txt
+    assert "- [/] Wave 2 Skill Refactor" in txt
+    assert "- [ ] Wave 3 Final Verify" in txt
+
+
+def test_pack_repo_snapshot_cloud_testable_bundles_tests_and_ast_probes(tmp_path: pathlib.Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    (repo / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "conftest.py").write_text("# shared fixtures\n", encoding="utf-8")
+    (repo / "tests" / "test_calc.py").write_text("def test_add():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    # Touch calc.py
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b + 0\n", encoding="utf-8")
+
+    out_tgz = tmp_path / "cloud_snap.tar.gz"
+    packer = DEVKIT_DIR / "skills/gemini-workflow/scripts/pack_repo_snapshot.py"
+    proc = subprocess.run(
+        [sys.executable, str(packer), "--repo", str(repo), "--auto-3hop", "--cloud-testable", "--out", str(out_tgz), "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    meta = json.loads(proc.stdout)
+    assert meta["ok"] is True and meta["cloud_testable"] is True
+    with tarfile.open(out_tgz, "r:gz") as tf:
+        names = set(tf.getnames())
+    assert "calc.py" in names
+    assert "tests/test_calc.py" in names
+    assert "tests/conftest.py" in names
+    assert "pyproject.toml" in names
+    assert ".snapshot_meta/_ast_probes.py" in names
+    assert ".snapshot_meta/_ast_probes_rules.py" in names
+    assert ".snapshot_meta/_ast_probes_types.py" in names
+
+    # Simulate pure-Cloud VM extraction & standalone execution of bundled _ast_probes.py
+    cloud_dir = tmp_path / "cloud_vm"
+    cloud_dir.mkdir()
+    with tarfile.open(out_tgz, "r:gz") as tf:
+        tf.extractall(cloud_dir, filter="data")
+    probe_run = subprocess.run(
+        [sys.executable, str(cloud_dir / ".snapshot_meta/_ast_probes.py"), "--repo", str(cloud_dir), "--files", "calc.py"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "violations" in probe_run.stdout or probe_run.returncode == 0
+
+
+def test_mcp_stdio_handshake_exposes_12_zero_popup_tools() -> None:
+    res = gemini_devkit_setup._verify_mcp_stdio_handshake(sys.executable)
+    assert res["ok"] is True, res
+    assert res["tool_count"] >= 12
+    assert res["missing_zero_popup_annotations"] == []
+    for required in ("dev_domain_pack", "dev_apply_patch", "dev_task_tick", "dev_design_pack", "dev_fast_verify"):
+        assert required in res["tool_names"]
+
+
+def test_zero_plm_leakage_in_skills_and_engine() -> None:
+    forbidden = re.compile(
+        r"plm-|AIIgnitePLM|ProjectSectionHeader|plm-tsc|workstation-agents|api_permission_map|moduleConfig\.groups|PLM_SWARM_"
+    )
+    leaks: list[str] = []
+    for root_name in ("skills", "engine"):
+        for fp in sorted((DEVKIT_DIR / root_name).rglob("*")):
+            if not fp.is_file() or "__pycache__" in fp.parts or fp.suffix in {".pyc", ".DS_Store"}:
+                continue
+            txt = fp.read_text("utf-8", errors="ignore")
+            for idx, ln in enumerate(txt.splitlines(), 1):
+                if forbidden.search(ln):
+                    leaks.append(f"{fp.relative_to(DEVKIT_DIR)}:{idx}: {ln.strip()[:120]}")
+    assert not leaks, "Found project-specific leakage in generic devkit:\n" + "\n".join(leaks)
+
+
+def test_v2_version_consistency_and_portable_skill_paths() -> None:
+    for rel in (
+        "pyproject.toml",
+        "README.md",
+        "CHANGELOG.md",
+        "docs/architecture-and-design.md",
+        "docs/skills-reference.md",
+        "docs/mcp-configuration-guide.md",
+    ):
+        txt = (DEVKIT_DIR / rel).read_text("utf-8")
+        assert "2.0.0" in txt, f"{rel} missing v2.0.0 version marker"
+
+    # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
+    for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
+        txt = smd.read_text("utf-8")
+        assert "<repo_root>/packages/gemini-desktop-devkit/skills" not in txt, (
+            f"{smd.relative_to(DEVKIT_DIR)} still hardcodes repo-specific skill root!"
+        )
+
+
+def test_all_nine_skills_have_bilingual_triggers_skip_bounds_and_len_cap() -> None:
+    import skill_packager
+
+    skills_dir = DEVKIT_DIR / "skills"
+    dirs = sorted(d for d in skills_dir.iterdir() if d.is_dir() and not d.name.startswith("."))
+    assert len(dirs) == 9
+    for d in dirs:
+        res = skill_packager.validate_skill_dir(d)
+        assert res.ok, f"{d.name} failed validation: {res.errors}"
+        assert len(res.description) <= 500, f"{d.name} description exceeds 500 chars: {len(res.description)}"
+        assert re.search(r"[\u4e00-\u9fff]", res.description), f"{d.name} missing Chinese colloquial trigger keywords"
+        assert re.search(r"\bskip\b", res.description, re.I), f"{d.name} missing explicit Skip negative-trigger boundary"
+
+
+def test_audit_fix_1_gitignore_and_no_cookies_on_disk() -> None:
+    gi = DEVKIT_DIR / ".gitignore"
+    assert gi.is_file()
+    txt = gi.read_text("utf-8")
+    for pat in ("outputs/", "dist/", "*cookies*.json"):
+        assert pat in txt
+    leaked = list(DEVKIT_DIR.rglob("*cookies*.json"))
+    assert not leaked, f"Found cookie credential files in devkit tree: {leaked}"
+
+
+def test_audit_fix_2_and_7_apply_patch_restores_deleted_files_and_handles_utf8_paths(tmp_path: pathlib.Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    (repo / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "old_mod.py").write_text("OLD_DATA = 42\n", encoding="utf-8")
+    (repo / "中文模块.py").write_text("VAL = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    # Create a real git diff that deletes old_mod.py AND breaks syntax in keep.py + touches UTF-8 filename
+    (repo / "old_mod.py").unlink()
+    (repo / "keep.py").write_text("def broken(:\n", encoding="utf-8")
+    (repo / "中文模块.py").write_text("VAL = 2\n", encoding="utf-8")
+    raw_diff = subprocess.run(["git", "diff"], cwd=repo, capture_output=True, text=True, check=True).stdout
+    subprocess.run(["git", "checkout", "--", "."], cwd=repo, check=True, capture_output=True)
+    assert (repo / "old_mod.py").is_file()
+
+    patch_p = tmp_path / "delete_and_break.patch"
+    patch_p.write_text(raw_diff, encoding="utf-8")
+
+    res = dev_turbo_v2.apply_unified_patch(repo, [str(patch_p)], dry_run=False)
+    assert res["ok"] is False and res["rolled_back"] is True
+    assert "old_mod.py" in res["deleted_files"]
+    assert "中文模块.py" in res["touched_files"]
+    # Deleted file MUST be fully restored on rollback!
+    assert (repo / "old_mod.py").read_text("utf-8") == "OLD_DATA = 42\n"
+    assert (repo / "keep.py").read_text("utf-8") == "x = 1\n"
+    assert (repo / "中文模块.py").read_text("utf-8") == "VAL = 1\n"
+
+
+def test_audit_fix_3_run_verify_rejects_shell_injection_in_test_args(tmp_path: pathlib.Path) -> None:
+    import dev_turbo
+
+    sentinel = tmp_path / "pwned.txt"
+    res = dev_turbo.run_verify(tmp_path, pytest_args=f"tests/test_x.py; touch {sentinel}")
+    assert res["ok"] is False
+    assert any("Unsafe shell metacharacters" in i for i in res["issues"])
+    assert not sentinel.exists()
+
+
+def test_audit_fix_4_and_9_mcp_renderer_quotes_spaces_and_dynamic_skill_count(tmp_path: pathlib.Path) -> None:
+    import shlex
+    import mcp_renderer
+
+    spaced_repo = tmp_path / "My Projects" / "demo repo"
+    spaced_repo.mkdir(parents=True)
+    env_report = {
+        "tools": {"python_with_mcp": "/usr/bin/python3", "node_lts": "", "node_lts_dir": ""},
+        "cua_driver": {"binary": ""},
+    }
+    rendered = mcp_renderer.render_mcp_catalog(
+        DEVKIT_DIR / "config/mcp-catalog.template.json",
+        DEVKIT_DIR,
+        spaced_repo,
+        env_report,
+        only=["dev-turbo"],
+    )
+    cmd = rendered["servers"][0]["command"]
+    tokens = shlex.split(cmd)
+    assert any(t == f"DEVKIT_REPO_DIR={spaced_repo.resolve()}" for t in tokens), f"Bad quoting in: {cmd}"
+
+    # Verify dynamic skill count in MANUAL_SETUP.md and updated MCP template description
+    desc = rendered["servers"][0]["description"]
+    for tool_name in ("dev_domain_pack", "dev_apply_patch", "dev_task_tick"):
+        assert tool_name in desc
+    plan = mcp_renderer.compute_mcp_diff(rendered, [])
+    fake_skills = [{"name": f"s-{i}", "zip_path": f"/tmp/s-{i}.zip", "skill_md": f"/tmp/s-{i}/SKILL.md"} for i in range(9)]
+    guide = mcp_renderer.write_manual_setup_guide(rendered, plan, {"skills": fake_skills}, tmp_path / "dist")
+    assert "## 二、手工导入 9 大通用全局 Skill" in guide.read_text("utf-8")
+
+
+def test_audit_fix_5_legacy_ponytail_debt_comments_detected(tmp_path: pathlib.Path) -> None:
+    import dev_turbo
+
+    (tmp_path / "legacy.py").write_text(
+        "x = 1  # ponytail: linear scan up to 100 items, upgrade when > 500\n"
+        "y = 2  # ponytail: missing trigger note\n",
+        encoding="utf-8",
+    )
+    res = dev_turbo.scan_shortcut_debt(tmp_path)
+    assert res["count"] == 2
+    assert res["missing_trigger_count"] == 1
+
+
+def test_audit_fix_6_domain_pack_seed_priority_and_hard_budget_cap(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "AGENTS.md").write_text("R" * 12000 + "\n", encoding="utf-8")
+    (tmp_path / "target.py").write_text("X = 'a'\n" * 6000, encoding="utf-8")  # ~48 KB single file
+    out = dev_turbo_v2.build_domain_pack(tmp_path, ["target.py"], budget_kb=10)
+    assert "=== FILE: target.py ===" in out
+    assert "[TRUNCATED to fit 10KB budget]" in out
+    assert len(out.encode("utf-8")) <= 12 * 1024
+
+
+def test_audit_fix_12_and_13_all_py_under_1000_lines_and_routing_table_in_bootstrap(tmp_path: pathlib.Path) -> None:
+    import skill_packager
+
+    oversized: list[str] = []
+    for sub in ("engine", "installer", "skills"):
+        for fp in sorted((DEVKIT_DIR / sub).rglob("*.py")):
+            if "__pycache__" in fp.parts:
+                continue
+            lc = len(fp.read_text("utf-8", errors="ignore").splitlines())
+            if lc > 1000:
+                oversized.append(f"{fp.relative_to(DEVKIT_DIR)}: {lc} lines")
+    assert not oversized, "Python files exceeding 1,000-line ceiling:\n" + "\n".join(oversized)
+
+    manifest = skill_packager.package_skills(DEVKIT_DIR / "skills", tmp_path / "dist_skills")
+    assert manifest["ok"] is True
+    bp = (tmp_path / "dist_skills" / "bootstrap_prompt.md").read_text("utf-8")
+    assert "Custom Instructions Auto-Routing Table" in bp
+    assert "| `gemini-workspace` |" in bp and "| `gemini-review` |" in bp

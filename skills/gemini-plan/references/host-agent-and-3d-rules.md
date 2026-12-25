@@ -1,4 +1,4 @@
-# External Host Software, Desktop Agents & 3D/WebGL Contracts (`plm-design-fast`)
+# External Host Software, Desktop Agents & 3D/WebGL Contracts (`gemini-plan`)
 
 Load this reference ONLY when the blueprint touches desktop workstation agents, commercial CAD/CAE/EDA/Optical/Static-Analysis/Testing software, desktop window lifecycles, or Three.js / R3F 3D canvases.
 

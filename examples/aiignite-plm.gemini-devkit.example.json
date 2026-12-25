@@ -75,9 +75,52 @@
       }
     ]
   },
+  "cloud_core_files": [
+    "backend/app/shared/api_permission_map.py",
+    "backend/app/shared/permission_catalog.py",
+    "backend/app/config.py"
+  ],
   "guardrails": {
     "max_new_file_lines": 1000,
     "monolith_baseline": "scripts/monolith_line_baseline.json",
+    "boundary_baseline": "scripts/service_module_boundary_baseline.json",
+    "permission_map_path": "backend/app/shared/api_permission_map.py",
+    "high_risk_paths": [
+      "backend/app/shared/api_permission_map.py"
+    ],
+    "mirror_sync_rules": [
+      {
+        "source_regex": "^([a-z0-9]+)_agent/plm_\\1_agent/(.+)$",
+        "mirror_template": "backend/static/workstation-agents/\\1/src/plm_\\1_agent/\\2"
+      }
+    ],
+    "domain_checks": {
+      "check_service_module_boundary.py": ["backend/app/services/", "backend/app/routers/", "backend/app/modules/"],
+      "check_api_permission_coverage.py": ["backend/app/routers/", "backend/app/shared/api_permission"],
+      "check_ai_tool_module_boundary.py": ["backend/app/services/ai_tools/"],
+      "check_tool_permission.py": ["backend/app/services/ai_tools/"],
+      "check_tool_writes_db.py": ["backend/app/services/ai_tools/"],
+      "check_frontend_snake_case_interfaces.py": ["frontend/src/"],
+      "check_alembic_expand_contract.py": ["backend/alembic/versions/"],
+      "check_backend_antipatterns.py": ["backend/app/"],
+      "check_deps_unpinned.py": ["backend/requirements", "pyproject.toml"],
+      "check_naive_datetime.py": ["backend/app/"],
+      "check_file_size.py": ["backend/app/", "frontend/src/"],
+      "check_bank_versioning.py": ["backend/app/models/", "backend/app/services/bank/"]
+    },
+    "domain_check_args": {
+      "check_api_permission_coverage.py": ["--verbose"],
+      "check_ai_tool_module_boundary.py": ["--verbose"]
+    },
+    "excluded_auto_checks": [
+      "check_audit_columns.py",
+      "check_backend_cold_start.py",
+      "check_coverage_baseline.py",
+      "check_pyright_baseline.py",
+      "check_ruff_baseline.py",
+      "check_glb_bounds.py",
+      "check_secrets.py"
+    ],
     "forbid_ts_any": true,
     "check_ts_relative_imports": true,
     "check_doc_code_paths": true

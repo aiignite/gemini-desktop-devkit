@@ -1,6 +1,6 @@
 # 基于 `cua-driver` 的 `Gemini.app` 自动化配置指南
 
-> 核心实现：`installer/cua_automator.py`
+> 核心实现：`packages/gemini-desktop-devkit/installer/cua_automator.py`
 
 ---
 

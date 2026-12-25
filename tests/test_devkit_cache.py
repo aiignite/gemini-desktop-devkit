@@ -10,9 +10,9 @@ import sys
 import time
 
 DEVKIT_ROOT = pathlib.Path(__file__).resolve().parents[1]
-FILE_OPS_SCRIPTS = DEVKIT_ROOT / "skills/gemini-file-ops/scripts"
+FILE_OPS_SCRIPTS = DEVKIT_ROOT / "skills/gemini-workspace/scripts"
 WORKFLOW_SCRIPTS = DEVKIT_ROOT / "skills/gemini-workflow/scripts"
-REVIEW_SCRIPTS = DEVKIT_ROOT / "skills/gemini-ponytail-review/scripts"
+REVIEW_SCRIPTS = DEVKIT_ROOT / "skills/gemini-review/scripts"
 DESIGN_SCRIPTS = DEVKIT_ROOT / "skills/gemini-plan/scripts"
 
 if str(FILE_OPS_SCRIPTS) not in sys.path:

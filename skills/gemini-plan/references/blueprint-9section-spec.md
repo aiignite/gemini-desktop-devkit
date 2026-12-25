@@ -1,4 +1,4 @@
-# 9-Section Executable Blueprint Template (`plm-design-fast`)
+# 9-Section Executable Blueprint Template (`gemini-plan`)
 
 Keep standard blueprints `<= 350` lines (`<= 450` lines for two-wave `> 15`-file volumes). Use delta tables and AST-frozen signatures from `scripts/freeze_signatures.py` rather than pasting full source files:
 
@@ -28,8 +28,8 @@ Keep standard blueprints `<= 350` lines (`<= 450` lines for two-wave `> 15`-file
    - Incremental `seek(offset)` log tailing and `asyncio.to_thread` for sync CPU/CLI work; `SELECT ... FOR UPDATE` / atomic conditional `UPDATE` for callbacks and `repair_attempts <= 2` (rejecting terminal-state overwrites); background reaper registration for temp spools/bundles/orphan runs.
 
 8. **Disjoint `owned_files` Manifest & Anti-Tautological DoD Test Map**:
-   - 100% ownership of root wiring files (`routers/__init__.py`, shared-prefix existing routers, `ai_tools/__init__.py`, `api_permission_map.py`, master compliance policies, parent `.tsx` pages, Alembic head, `requirements*.txt`).
+   - 100% ownership of root wiring files (`routers/__init__.py`, shared-prefix existing routers, `ai_tools/__init__.py`, RBAC permission map, master compliance policies, parent `.tsx` pages, migration head, `requirements*.txt`).
    - 1:1 mapping from each DoD clause to a full-`app.main:app` test with real DB row assertions, frozen external third-party fixtures, and $N_{\text{target}}$ latency bounds.
 
 9. **Changelog & Single-Volume Closure Command**:
-   - Index entry in `docs/spec-design-index.md` + handoff command requiring `verify_seams_and_gates.py` (`exit 0`) and `gemini-ponytail-review` (`Must fix == 0`) before setting status to `implemented`.
+   - Index entry in project doc index (if present) + handoff command requiring `verify_seams_and_gates.py` (`exit 0`) and `gemini-review` (`Must fix == 0`) before setting status to `implemented`.

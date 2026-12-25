@@ -36,9 +36,14 @@
     "pytest": "pytest {pytest_args} -q",
     "vitest": "npx vitest run {vitest_args}"
   },
+  "cloud_core_files": [],
   "guardrails": {
     "max_new_file_lines": 1000,
     "monolith_baseline": "",
+    "boundary_baseline": "",
+    "permission_map_path": "",
+    "high_risk_paths": [],
+    "mirror_sync_rules": [],
     "forbid_ts_any": true,
     "check_ts_relative_imports": true,
     "check_doc_code_paths": true

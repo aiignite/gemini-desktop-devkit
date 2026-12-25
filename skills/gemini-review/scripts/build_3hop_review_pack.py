@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""build_3hop_review_pack.py — Complete 3-Hop Code & Design Spec Context Packer for `gemini-ponytail-review`.
+"""build_3hop_review_pack.py — Complete 3-Hop Code & Design Spec Context Packer for `gemini-review`.
 
-Bundled with `gemini-ponytail-review`. Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3).
+Bundled with `gemini-review`. Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3).
 Supports two modes:
   - Code Review Mode (default / `--base`): packs `git diff` + added files + seam radar + sibling routers + imported host callees.
   - Design Spec Review Mode (`--spec <md_file_or_dir>`): parses `docs/design/*.md` referenced files, then packs:
-      1. Line-budget (`> 1000L`), `api_permission_map.py` (`SENSITIVE_READ_RULES` / `ENFORCE_RULES`), and ADR-001 boundary radar.
+      1. Line-budget (`> 1000L`), optional permission-map rules, and module-boundary radar (from `.gemini-devkit.json`).
       2. 1-Hop Upstream Callers & Affected Test files (via `git grep`).
       3. 1-Hop Sibling Routers sharing touched prefixes.
       4. 1-Hop Downstream Unowned Host Callees (AST outlines of imported local Python Services/Models not in the spec).
@@ -28,7 +28,6 @@ SKIP_PREFIXES = (
     "node_modules/",
     ".venv/",
     "backend/.venv/",
-    "backend/static/workstation-agents/",
     "Users/",
     "_tmp",
     "tmp_",
@@ -183,72 +182,32 @@ def _extract_host_callee_outline(fp: pathlib.Path, repo: pathlib.Path, imported_
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
+def _import_shared_store():
+    ws_scripts = pathlib.Path(__file__).resolve().parents[2] / "gemini-workspace/scripts"
+    if ws_scripts.is_dir() and str(ws_scripts) not in sys.path:
+        sys.path.insert(0, str(ws_scripts))
+    import _cache_store
+    return _cache_store
+
+
 def _get_devkit_cache(repo: pathlib.Path, disabled: bool = False):
     try:
-        file_ops_scripts = pathlib.Path(__file__).resolve().parents[2] / "gemini-file-ops/scripts"
-        if file_ops_scripts.is_dir() and str(file_ops_scripts) not in sys.path:
-            sys.path.insert(0, str(file_ops_scripts))
-        from _cache_store import DevkitCache, file_sha256
-        return DevkitCache(repo, disabled=disabled), file_sha256
+        cs = _import_shared_store()
+        return cs.DevkitCache(repo, disabled=disabled), cs.file_sha256
     except Exception:
         return None, None
 
 
-def _parse_api_permission_map(repo: pathlib.Path, cache=None, sha_fn=None) -> dict[str, list[tuple[str, str, str]]]:
-    out: dict[str, list[tuple[str, str, str]]] = {"enforce": [], "sensitive_read": [], "exempt": []}
-    pm_path = repo / "backend/app/shared/api_permission_map.py"
-    if not pm_path.is_file():
-        return out
-    ckey = f"perm_map:{sha_fn(pm_path)[:16]}" if (cache is not None and sha_fn is not None) else ""
-    if cache is not None and ckey:
-        cached = cache.get_kv("l2_perm_map", ckey)
-        if isinstance(cached, dict):
-            return {k: [tuple(x) for x in v] for k, v in cached.items()}
-    src = pm_path.read_text("utf-8", errors="replace")
-    for kind, fn in (("enforce", "enforce"), ("sensitive_read", "sensitive_read"), ("exempt", "exempt")):
-        pat = re.compile(rf"\b{fn}\(\s*[\"']([^\"']+)[\"']\s*,\s*[\"']([^\"']*)[\"']([^)]*)\)", re.S)
-        for m in pat.finditer(src):
-            tier_m = re.search(r'tier\s*=\s*["\']([^"\']+)["\']', m.group(3))
-            out[kind].append((m.group(1), m.group(2), f"tier={tier_m.group(1)}" if tier_m else ""))
-    if cache is not None and ckey:
-        cache.set_kv("l2_perm_map", ckey, out)
-    return out
+def _parse_permission_map(repo: pathlib.Path, cache=None, sha_fn=None) -> dict[str, list[tuple[str, str, str]]]:
+    return _import_shared_store().parse_permission_map(repo, cache=cache)
 
 
 def _match_perm_rules(prefixes: set[str], perm_map: dict[str, list[tuple[str, str, str]]]) -> list[str]:
-    hits: list[str] = []
-    for raw_p in sorted(prefixes):
-        p = raw_p.removeprefix("/api/v1")
-        for kind in ("sensitive_read", "enforce", "exempt"):
-            best: tuple[str, str, str] | None = None
-            for pref, mod, extra in perm_map[kind]:
-                if p == pref or p.startswith(pref.rstrip("/") + "/") or (pref.endswith("/") and p.startswith(pref)):
-                    if best is None or len(pref) > len(best[0]):
-                        best = (pref, mod, extra)
-            if best:
-                tag = f"{kind.upper()} `{best[0]}` -> `{best[1]}`" + (f" ({best[2]})" if best[2] else "")
-                if tag not in hits:
-                    hits.append(tag)
-    return hits
+    return _import_shared_store().match_perm_rules(prefixes, perm_map)
 
 
 def _load_boundary_baseline(repo: pathlib.Path, cache=None, sha_fn=None) -> set[str]:
-    bp = repo / "scripts/service_module_boundary_baseline.json"
-    if not bp.is_file():
-        return set()
-    ckey = f"boundary:{sha_fn(bp)[:16]}" if (cache is not None and sha_fn is not None) else ""
-    if cache is not None and ckey:
-        cached = cache.get_kv("l2_boundary_baseline", ckey)
-        if isinstance(cached, list):
-            return set(cached)
-    try:
-        txt = json.dumps(json.loads(bp.read_text("utf-8", errors="replace")))
-        res = {m.group(1) for m in FILE_REF_RE.finditer(txt)}
-    except Exception:
-        return set()
-    if cache is not None and ckey:
-        cache.set_kv("l2_boundary_baseline", ckey, sorted(res))
-    return res
+    return _import_shared_store().load_boundary_baseline(repo, cache=cache)
 
 
 def _git_grep_refs(repo: pathlib.Path, rel: str) -> tuple[list[str], list[str]]:
@@ -352,7 +311,7 @@ def _run_spec_mode(repo: pathlib.Path, spec_arg: str, max_kb: int, out_path: str
     touched_set = set(existing_refs)
     cache, sha_fn = _get_devkit_cache(repo, disabled=no_cache)
     try:
-        perm_map = _parse_api_permission_map(repo, cache=cache, sha_fn=sha_fn)
+        perm_map = _parse_permission_map(repo, cache=cache, sha_fn=sha_fn)
         boundary_set = _load_boundary_baseline(repo, cache=cache, sha_fn=sha_fn)
     finally:
         if cache is not None:
@@ -393,7 +352,7 @@ def _run_spec_mode(repo: pathlib.Path, spec_arg: str, max_kb: int, out_path: str
     if spec_prefixes:
         spec_perm_hits = _match_perm_rules(spec_prefixes, perm_map)
         if spec_perm_hits:
-            sections.extend(["", "### API Routes Mentioned in Spec -> `api_permission_map.py` Matches"])
+            sections.extend(["", "### API Routes Mentioned in Spec -> Permission Map Matches"])
             sections.extend(f"- {h}" for h in spec_perm_hits)
 
     if missing_refs:
@@ -437,7 +396,7 @@ def _run_spec_mode(repo: pathlib.Path, spec_arg: str, max_kb: int, out_path: str
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build complete 3-hop diff or design spec + host context pack for gemini-ponytail-review.")
+    ap = argparse.ArgumentParser(description="Build complete 3-hop diff or design spec + host context pack for gemini-review.")
     ap.add_argument("--repo", default=".", help="Repository root")
     ap.add_argument("--base", default="", help="Optional git diff range (e.g. HEAD~1..HEAD)")
     ap.add_argument("--spec", default="", help="Design Spec Review Mode: path to blueprint .md file or directory")

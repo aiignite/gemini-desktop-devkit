@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """verify_seams_and_gates.py - Deterministic Anti-Stub, Security, Seam & Delta Repo Gate Runner.
 
-Bundled with `gemini-file-ops`. Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3).
+Bundled with `gemini-workspace`. Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3).
 Designed for Gemini App's 8-second local sync budget:
   1. Domain-routed fast repo `scripts/check_*.py` runner (default mode runs only gates relevant to touched paths; `--all-gates` runs full-repo radar).
   2. Delegates pure-stdlib AST/security/anti-fake-closure probes (`UNDEFINED_NAME`/F821, single-arg `require_permission`, default-True gate `Query`, `WorkerSettings` staticmethod, Alembic single-head, stub enrichers, dead events, orphan bridges) to `_ast_probes.py`.
@@ -33,7 +33,6 @@ IGNORE_PREFIXES = (
     "node_modules/",
     ".venv/",
     "backend/.venv/",
-    "backend/static/workstation-agents/",
     "Users/",
     "_tmp",
     "tmp_",
@@ -57,47 +56,11 @@ SOURCE_ROOT_ALLOW = (
     "lib/",
 )
 
-# Domain-routed core checks: script_name -> path prefixes that trigger it in default fast mode.
-CORE_CHECK_DOMAINS: dict[str, tuple[str, ...]] = {
-    "check_service_module_boundary.py": ("backend/app/services/", "backend/app/routers/", "backend/app/modules/"),
-    "check_api_permission_coverage.py": ("backend/app/routers/", "backend/app/shared/api_permission"),
-    "check_ai_tool_module_boundary.py": ("backend/app/services/ai_tools/",),
-    "check_tool_permission.py": ("backend/app/services/ai_tools/",),
-    "check_tool_writes_db.py": ("backend/app/services/ai_tools/",),
-    "check_frontend_snake_case_interfaces.py": ("frontend/src/",),
-    "check_alembic_expand_contract.py": ("backend/alembic/versions/",),
-    "check_backend_antipatterns.py": ("backend/app/",),
-    "check_deps_unpinned.py": ("backend/requirements", "pyproject.toml"),
-    "check_naive_datetime.py": ("backend/app/",),
-    "check_streaming_no_get_db.py": ("backend/app/routers/", "backend/app/services/"),
-    "check_unbounded_limits.py": ("backend/app/routers/", "backend/app/services/"),
-    "check_docs_stats.py": ("backend/alembic/versions/", "backend/app/modules/", "AGENTS.md"),
-    "check_file_growth.py": ("backend/app/", "frontend/src/"),
-    "check_file_size.py": ("backend/app/", "frontend/src/"),
-    "check_module_api_direct_imports.py": ("backend/app/",),
-    "check_bank_versioning.py": ("backend/app/models/", "backend/app/services/bank/"),
-    "check_agent_prompts.py": ("packages/", ".claude/", ".agents/", "docs/"),
-    "check_eventbus_balance.py": ("backend/app/services/", "backend/app/routers/"),
-}
-
-REPO_CHECK_EXTRA_ARGS: dict[str, list[str]] = {
-    "check_api_permission_coverage.py": ["--verbose"],
-    "check_ai_tool_module_boundary.py": ["--verbose"],
-}
-
-EXCLUDED_AUTO_CHECKS = frozenset({
-    "check_audit_columns.py",
-    "check_backend_cold_start.py",
-    "check_coverage_baseline.py",
-    "check_coverage_ratchet.py",
-    "check_pyright_baseline.py",
-    "check_ruff_baseline.py",
-    "check_openapi_paths.py",
-    "check_glb_bounds.py",
-    "check_quality_data_integrity.py",
-    "check_secrets.py",
-    "check_secrets_entropy.py",
-})
+# Optional repo-configured domain checks loaded from `.gemini-devkit.json` (`guardrails.domain_checks`).
+# Default built-in checks stay generic across any repository.
+CORE_CHECK_DOMAINS: dict[str, tuple[str, ...]] = {}
+REPO_CHECK_EXTRA_ARGS: dict[str, list[str]] = {}
+EXCLUDED_AUTO_CHECKS: frozenset[str] = frozenset()
 
 
 def _is_relevant_repo_file(rel: str) -> bool:
@@ -190,18 +153,32 @@ def discover_repo_checks(repo: pathlib.Path, touched: list[str], all_gates: bool
     scripts_dir = repo / "scripts"
     if not scripts_dir.is_dir():
         return []
+    guardrails = _load_devkit_guardrails(repo)
+    extra_args_map: dict[str, list[str]] = {**REPO_CHECK_EXTRA_ARGS}
+    raw_extra = guardrails.get("domain_check_args") or {}
+    if isinstance(raw_extra, dict):
+        for k, v in raw_extra.items():
+            if isinstance(v, list):
+                extra_args_map[str(k)] = [str(x) for x in v]
+    excluded = set(EXCLUDED_AUTO_CHECKS) | {str(x) for x in (guardrails.get("excluded_auto_checks") or [])}
     if all_gates:
         return [
-            (p.name, REPO_CHECK_EXTRA_ARGS.get(p.name, []))
+            (p.name, extra_args_map.get(p.name, []))
             for p in sorted(scripts_dir.glob("check_*.py"))
-            if p.name not in EXCLUDED_AUTO_CHECKS
+            if p.name not in excluded
         ]
+    domains: dict[str, tuple[str, ...]] = dict(CORE_CHECK_DOMAINS)
+    cfg_domains = guardrails.get("domain_checks") or {}
+    if isinstance(cfg_domains, dict):
+        for name, prefixes in cfg_domains.items():
+            if isinstance(prefixes, list) and prefixes:
+                domains[str(name)] = tuple(str(p) for p in prefixes)
     selected: list[tuple[str, list[str]]] = []
-    for name, prefixes in CORE_CHECK_DOMAINS.items():
+    for name, prefixes in domains.items():
         if not (scripts_dir / name).is_file():
             continue
         if any(f.startswith(prefixes) for f in touched):
-            selected.append((name, REPO_CHECK_EXTRA_ARGS.get(name, [])))
+            selected.append((name, extra_args_map.get(name, [])))
     return selected
 
 
@@ -659,8 +636,9 @@ def check_orm_alembic_and_ssot(repo: pathlib.Path, touched: list[str], added: se
             elif parent_rel not in tracked_migs and parent_rel not in touched_set:
                 issues.append(f"[ALEMBIC_UNTRACKED_PARENT] {tm} depends on untracked migration `{parent_rel}` (`{parent_rev}`)")
 
-    # (c) `current_user.<attr>` existence check
-    user_model_fp = repo / "backend/app/models/system/user.py"
+    # (c) `current_user.<attr>` existence check (configured via `guardrails.user_model_path` or common fallback)
+    user_rel = str(_load_devkit_guardrails(repo).get("user_model_path") or "backend/app/models/system/user.py")
+    user_model_fp = repo / user_rel
     be_py = [f for f in touched if f.startswith("backend/app/") and f.endswith(".py")]
     if be_py and user_model_fp.is_file():
         user_attrs = {"id", "created_at", "updated_at", "is_deleted", "__tablename__"}
@@ -690,38 +668,52 @@ def check_orm_alembic_and_ssot(repo: pathlib.Path, touched: list[str], added: se
                         if node.value.id == "current_user" and not node.attr.startswith("_") and node.attr not in user_attrs:
                             issues.append(f"[ORM_MISSING_ATTR] {rel}:L{node.lineno} accesses `current_user.{node.attr}` not on `User` model")
 
-    # (d) Workflow SSOT catalog parity check (only when workflow files touched)
-    wf_touched = any(f.startswith(("backend/app/services/workflow/", "backend/app/routers/workflow/", "backend/app/seeds/domains/workflow/")) for f in touched)
-    if wf_touched and (repo / "backend/app/seeds/domains/system/seed_enterprise_role_matrix.py").is_file():
-        py = _select_python(repo)
-        ssot_probe = (
-            "import json, os, re, sys\nfrom collections import defaultdict\n"
-            "sys.path.insert(0, os.path.abspath('backend'))\nissues = []\n"
-            "with open('backend/app/seeds/domains/system/seed_enterprise_role_matrix.py', encoding='utf-8') as f:\n"
-            "    std_roles = set(re.findall(r'[\"\\x27]code[\"\\x27]\\s*:\\s*[\"\\x27]([a-z0-9_]+)[\"\\x27]', f.read()))\n"
-            "try:\n    from app.seeds.domains.workflow.seed_approval_matrices import BUILTIN_APPROVAL_MATRICES\n"
-            "    m_roles = {a['value'] for m in BUILTIN_APPROVAL_MATRICES for r in m.get('rules', []) for a in r.get('approvers', []) if a.get('type')=='role' and a.get('value')}\n"
-            "    bad = sorted(m_roles - std_roles)\n"
-            "    if bad: issues.append(f'[SSOT_ROLE_DRIFT] seed_approval_matrices.py non-standard roles: {bad[:8]}')\nexcept Exception: pass\n"
-            "try:\n    from app.services.workflow.builtin_templates import BUILTIN_WORKFLOW_TEMPLATES\n    by_ent = defaultdict(list)\n"
-            "    for t in BUILTIN_WORKFLOW_TEMPLATES:\n        if t.get('entity_type'): by_ent[t['entity_type']].append((t.get('key'), bool(t.get('is_default'))))\n"
-            "    for et, items in sorted(by_ent.items()):\n"
-            "        if len(items) > 1 and sum(1 for _, d in items if d) != 1:\n"
-            "            issues.append(f'[SSOT_MULTI_TEMPLATE_DEFAULT] entity_type `{et}` has {len(items)} templates without unique is_default=True')\nexcept Exception: pass\n"
-            "print(json.dumps(issues, ensure_ascii=False))\n"
-        )
-        env = dict(os.environ)
-        env.setdefault("DEBUG", "true")
-        env.setdefault("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/db")
-        env.setdefault("DATABASE_URL_SYNC", "postgresql://u:p@localhost/db")
-        env.setdefault("SECRET_KEY", "a9f4c2e8b1d7035682a4f9c1e3b5d709a1c3e5f709b2d4f681a3c5e709b4d6f8")
-        r = subprocess.run([py, "-c", ssot_probe], cwd=repo, env=env, capture_output=True, text=True, check=False)
-        if r.returncode == 0 and r.stdout.strip():
-            try:
-                issues.extend(json.loads(r.stdout.strip().splitlines()[-1]))
-            except json.JSONDecodeError:
-                pass
+    return issues
 
+
+def _load_devkit_guardrails(repo: pathlib.Path) -> dict[str, Any]:
+    cfg_p = repo / ".gemini-devkit.json"
+    if not cfg_p.is_file():
+        return {}
+    try:
+        raw = json.loads(cfg_p.read_text("utf-8", errors="replace"))
+        return raw.get("guardrails", {}) if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def check_workstation_agent_mirror_sync(repo: pathlib.Path, touched: list[str]) -> list[str]:
+    """Verify touched source files stay byte-synced with configured `guardrails.mirror_sync_rules` in `.gemini-devkit.json`."""
+    guardrails = _load_devkit_guardrails(repo)
+    rules = guardrails.get("mirror_sync_rules") or []
+    if not isinstance(rules, list) or not rules:
+        return []
+    from _cache_store import file_sha256
+    issues: list[str] = []
+    for rel in touched:
+        src_fp = repo / rel
+        if not src_fp.is_file():
+            continue
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            pat = str(rule.get("source_regex") or "").strip()
+            mirror_tpl = str(rule.get("mirror_template") or "").strip()
+            if not pat or not mirror_tpl:
+                continue
+            m = re.match(pat, rel)
+            if not m:
+                continue
+            try:
+                mirror_rel = m.expand(mirror_tpl)
+            except re.error:
+                continue
+            mirror_fp = repo / mirror_rel
+            if mirror_fp.parent.is_dir():
+                if not mirror_fp.is_file():
+                    issues.append(f"[MIRROR_DESYNC] {rel} is missing from configured mirror `{mirror_rel}`")
+                elif file_sha256(src_fp) != file_sha256(mirror_fp):
+                    issues.append(f"[MIRROR_DESYNC] {rel} differs from configured mirror `{mirror_rel}`; sync before delivery")
     return issues
 
 
@@ -746,14 +738,27 @@ def main() -> int:
     repo = pathlib.Path(ns.repo).resolve()
     touched, added, eff_base = discover_touched_files(repo, ns.files, base_ref=ns.base)
 
+    guardrails = _load_devkit_guardrails(repo)
+    extra_high_risk = set(guardrails.get("high_risk_paths") or [])
+    perm_map_rel = str(guardrails.get("permission_map_path") or "").strip()
+    if perm_map_rel:
+        extra_high_risk.add(perm_map_rel)
     high_risk_touched = any(
         f.startswith("backend/alembic/versions/")
-        or f in ("backend/app/main.py", "backend/app/shared/api_permission_map.py")
+        or f == "backend/app/main.py"
+        or f in extra_high_risk
         for f in touched
     )
     use_l3_whole = (not ns.no_cache) and (not ns.all_gates) and (not high_risk_touched)
     script_self = pathlib.Path(__file__).resolve()
-    ast_probe_path = script_self.parent / "_ast_probes.py"
+    ast_probe_paths = [
+        p for p in (
+            script_self.parent / "_ast_probes.py",
+            script_self.parent / "_ast_probes_rules.py",
+            script_self.parent / "_ast_probes_types.py",
+        )
+        if p.is_file()
+    ]
     checks_for_fp = discover_repo_checks(repo, touched, all_gates=ns.all_gates)
     gate_paths = [repo / "scripts" / name for name, _ in checks_for_fp if (repo / "scripts" / name).is_file()]
 
@@ -766,7 +771,7 @@ def main() -> int:
             fp_hash = compute_worktree_fingerprint(
                 repo,
                 touched,
-                extra_paths=[script_self, ast_probe_path, *gate_paths],
+                extra_paths=[script_self, *ast_probe_paths, *gate_paths],
                 base_ref=eff_base,
             )
             l3_key = f"{'real' if ns.real_app_probe else 'fast'}:{fp_hash}"
@@ -796,8 +801,11 @@ def main() -> int:
             )
             fe_shell_issues = scan_shell_lines_and_frontend(repo, touched, added)
             orm_ssot_issues = check_orm_alembic_and_ssot(repo, touched, added, eff_base)
+            agent_mirror_issues = check_workstation_agent_mirror_sync(repo, touched)
 
-            all_issues = sort_violations_by_severity(delta_gate_issues + ast_sec_issues + fe_shell_issues + orm_ssot_issues)
+            all_issues = sort_violations_by_severity(
+                delta_gate_issues + ast_sec_issues + fe_shell_issues + orm_ssot_issues + agent_mirror_issues
+            )
             report = {
                 "passed": len(all_issues) == 0,
                 "mode": "all_gates" if ns.all_gates else "domain_fast",

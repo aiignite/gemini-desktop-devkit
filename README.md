@@ -1,9 +1,9 @@
 # Gemini Desktop DevKit (`gemini-desktop-devkit`)
 
-面向 **macOS Google `Gemini.app`（Task 模式）** 的通用化极速开发、6 大架构防漏契约、渐进式文件操作、多智能体蜂群与 **CUA/纯手工双通道装配**独立工具包。
+面向 **macOS Google `Gemini.app`（Task 模式）** 与 **Gemini 云端沙箱（Cloud VM）** 的通用化极速开发、双平面并行蜂群、Gemini 原生长上下文/多模态工程化与 **CUA/纯手工双通道装配**独立工具包。
 
-> **当前版本：`v1.6.0`（2026-12-16）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
-> 完全剥离特定业务硬编码，可一键复制到任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库中使用；内置 **13 大通用全局 Skill（7 大多文件核心技能 + 5 个确定性 Python 3.9+ 本地驻留脚本 + 6 份按需参考卡，支持 `--lite`/`--local-review`/`--strict` 分级门禁、Scoped 快照冷启动审计与 KV-Cache 共享前缀模板）**、**9 工具全免弹窗 `dev-turbo` MCP**，并提供 `init-config` 与 `sync-local-skills` 跨工具技能同步。
+> **当前版本：`v2.0.0`（2026-12-25）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill**、**12 工具全免弹窗 `dev-turbo` MCP**、**Cloud VM 可测试并行蜂群补丁桥**与 `~/.gemini-devkit` 跨仓库可移植软链。
 
 ---
 
@@ -11,10 +11,10 @@
 
 | 维度 | 包含组件 | 解决的痛点 |
 | :--- | :--- | :--- |
-| **本地极速引擎 + 9 工具零弹窗 MCP** | `engine/dev_turbo.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py`、`dev_turbo_mcp.py` | 单轮 `<0.5s` 设计/审计探针（含 3 跳拓扑 + Python AST/大位集循环 + Three.js 3D 材质/剖切着色器雷达）、`trace --callers-only` 全调用方扫描、`debt` 技术债账本、`check-docs` 文档路径真实性校验，以及 `hooks.gate_cmds` 与 `verify_cmd` 联动门禁 |
-| **13 大通用全局 Skill 全家桶** | `gemini-plan`、`gemini-workflow`、`gemini-dev-engine`、`gemini-swarm`、`gemini-file-ops`、`gemini-ponytail`、`gemini-ponytail-review`、`gemini-ponytail-audit`、`gemini-ponytail-debt`、`gemini-domain-router`、`gemini-frontend-design`、`gemini-media-intake`、`gemini-deep-research` | 完整闭环 `/plan → /fast → /swarm → /gemini-workflow → /gemini-ponytail-review`，统一内置免确认工具 + `RequiresNetworkAccess: false` 离线脚本优先策略，固化 6 大架构防漏契约 |
-| **新项目一键脚手架与技能镜像** | `gemini_devkit_setup.py init-config` / `sync-local-skills` | 自动探测目标仓库技术栈生成 `.gemini-devkit.json` + `.agent/workflows/ponytail-swarm-loop.md`，并将 13 个通用技能一键镜像到 `<repo>/.claude/skills/` |
-| **CUA 自动化 / 纯手工双模装配器** | `installer/gemini_devkit_setup.py` + `cua_automator.py` + `skill_packager.py` | SQLite `mode=ro` 只读幂等 Diff + `cua-driver` 无障碍树自动填表，或零依赖 `manual-guide --interactive` 剪贴板向导 |
+| **本地极速引擎 + Cloud 补丁桥 + 12 工具零弹窗 MCP** | `engine/dev_turbo.py`、`dev_turbo_v2.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py`、`dev_turbo_mcp.py` | 面向 Gemini 1M+ 长上下文的 `domain-pack` 全源码确定性打包（Prefix KV-Cache 友好）、`apply-patch` 原子 `.patch` 回合（含 `git apply --check` + AST/JSON 语法失败自动回滚）、`<10ms` `task-tick` 进度打卡、`<0.3s` 3 跳静态审计雷达、`trace --callers-only`、`debt` 账本与并发门禁验证 |
+| **9 大正交通用全局 Skill** | `gemini-workspace`、`gemini-plan`、`gemini-code`、`gemini-swarm`、`gemini-workflow`、`gemini-review`、`gemini-frontend`、`gemini-multimodal`、`gemini-research` | 彻底消除重叠技能与双平面弹窗矛盾：Mac 父代理严格只跑本地离线命令与 `contrib://` 零 Token 传包；纯云端 `invoke_subagent` 自由使用 Cloud VM `execute_bash` 跑 `pytest` + `_ast_probes.py` 并导出可原子回合的 `.patch` |
+| **跨仓库可移植性与零硬编码** | `~/.gemini-devkit` 软链 + `.gemini-devkit.json` + `examples/aiignite-plm.gemini-devkit.example.json` | 全部 9 个技能按 `${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}` 三级自动寻址；权限映射、巨石基线、镜像同步与云端核心文件均由目标项目 `.gemini-devkit.json` 声明 |
+| **CUA 自动化 / 纯手工双模装配器** | `installer/gemini_devkit_setup.py` + `cua_automator.py` + `skill_packager.py` | 一键 `bootstrap` / `init-config` / `sync-local-skills` / `build` / `verify`，支持 `cua-driver` 无障碍树自动填表或零权限 `manual-guide --interactive` 剪贴板向导 |
 
 ---
 
@@ -23,66 +23,53 @@
 ```text
 gemini-desktop-devkit/
 ├── README.md                              # 本入口文档
-├── CHANGELOG.md                           # 版本演进与架构防漏优化记录 (v1.0.0 -> v1.3.0)
+├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.0.0)
 ├── config/
-│   ├── devkit.config.example.json         # 目标项目 .gemini-devkit.json 模板（含 gate_cmds / check_doc_code_paths）
+│   ├── devkit.config.example.json         # 通用目标项目 .gemini-devkit.json 模板
 │   └── mcp-catalog.template.json          # 6 大 MCP 声明式配置模板
+├── examples/
+│   └── aiignite-plm.gemini-devkit.example.json  # 企业级全栈项目声明式配置样例
 ├── engine/
-│   ├── dev_turbo.py                       # 上下文探针 / 3跳审计 / callers-only追踪 / debt账本 / check-docs / 并发验证
-│   ├── audit_engine.py                    # <0.3s 3 跳拓扑 + Python AST/大位集 + Three.js 3D WebGL + TS 死文件雷达
+│   ├── dev_turbo.py                       # 架构映射 / 上下文探针 / 3跳审计 / trace / debt / check-docs / verify
+│   ├── dev_turbo_v2.py                    # Gemini 1M+ domain-pack / 原子 apply-patch / <10ms task-tick
+│   ├── audit_engine.py                    # <0.3s 3 跳拓扑 + Python AST + Three.js 3D WebGL + TS 死文件雷达
 │   ├── patch_engine.py                    # 零行号锚点 + Python/TS AST 符号级原子补丁
-│   ├── swarm_ctl.py                       # 通用多智能体蜂群协调与看板镜像
-│   ├── dev_turbo_mcp.py                   # 9 工具全免弹窗本地 MCP Server (v1/v2 兼容)
+│   ├── swarm_ctl.py                       # 多智能体蜂群协调与看板镜像
+│   ├── dev_turbo_mcp.py                   # 12 工具全免弹窗本地 MCP Server (v1/v2 兼容)
 │   └── run_dev_turbo_mcp.sh               # 自适应 Node LTS / Python venv 启动脚本
-├── skills/                                # 13 大通用 Skill（严格符合 Gemini.app UploadSkill <=500字与 kebab-case 规则）
-│   ├── gemini-dev-engine/SKILL.md
-│   ├── gemini-swarm/SKILL.md
-│   ├── gemini-deep-research/SKILL.md
-│   ├── gemini-plan/SKILL.md
-│   ├── gemini-file-ops/SKILL.md
-│   ├── gemini-frontend-design/SKILL.md
-│   ├── gemini-media-intake/SKILL.md
-│   ├── gemini-ponytail/SKILL.md
-│   ├── gemini-ponytail-audit/SKILL.md
-│   ├── gemini-ponytail-debt/SKILL.md
-│   ├── gemini-ponytail-review/SKILL.md
-│   ├── gemini-domain-router/SKILL.md
-│   └── gemini-workflow/SKILL.md
+├── skills/                                # 9 大正交通用 Skill（严格符合 Gemini.app UploadSkill 规则）
+│   ├── gemini-workspace/                  # 双平面路由 + 驻留脚本 (verify_seams_and_gates / _ast_probes / _cache_store / md_to_canvas_html)
+│   ├── gemini-plan/                       # 契约优先 /plan + design_preflight.py + freeze_signatures.py + 多模态规格解析
+│   ├── gemini-code/                       # 高完整性编码 + 反同义反复 TDD + YAGNI (--standard/--lean/--strict)
+│   ├── gemini-swarm/                      # Cloud VM 可测试并行蜂群 + KV-Cache 共享前缀模板
+│   ├── gemini-workflow/                   # .agent/workflows/*.md 编排 + pack_repo_snapshot.py (--cloud-testable)
+│   ├── gemini-review/                     # 4 模合一红队门禁 (diff/spec/audit/debt) + build_3hop_review_pack.py + 唯一 SSOT 参考卡
+│   ├── gemini-frontend/                   # 前端工程 + Playwright 截图 -> Gemini 多模态视觉自检闭环
+│   ├── gemini-multimodal/                 # PDF/线框图/截图工程摄取 + 生成媒体归档与 ffprobe 校验
+│   └── gemini-research/                   # 多轨道并发深度调研 + 零 Token Canvas HTML 报告
 ├── installer/                             # 基于 cua-driver / 纯手工双模自动化装配 CLI
-│   ├── gemini_devkit_setup.py             # 主命令行入口（含 init-config / sync-local-skills / build / verify）
-│   ├── env_detector.py                    # 环境与 TCC 权限体检
-│   ├── skill_packager.py                  # Skill 严格合规校验（支持多行/列表 YAML）+ .zip 打包
-│   ├── mcp_renderer.py                    # 模板渲染 + 只读幂等 Diff + 密钥脱敏
-│   └── cua_automator.py                   # Gemini.app 原生 UI 自动化状态机
-├── docs/                                  # 完整方案与操作手册
-│   ├── architecture-and-design.md
-│   ├── skills-reference.md
-│   ├── mcp-configuration-guide.md
-│   └── cua-automation-guide.md
-└── tests/                                 # 离线自动化测试套件
+├── docs/                                  # 架构设计、Skill 手册、MCP 指南与 CUA 自动化手册
+└── tests/                                 # 离线自动化测试套件（含零 PLM 泄漏与版本一致性门禁）
 ```
 
 ---
 
 ## 5 分钟快速上手
 
-### 0. 新电脑初始化依赖
+### 0. 初始化独立环境与 `~/.gemini-devkit` 可移植软链
 ```bash
 pip install -e .
-# 或自动创建独立 .venv 并安装 mcp / httpx / pytest：
+# 或自动创建独立 .venv（安装 mcp / httpx / pytest）并建立 ~/.gemini-devkit 软链：
 python3 installer/gemini_devkit_setup.py bootstrap --repo /path/to/your-repo
 ```
 
-### 1. 为任意新项目一键生成 `.gemini-devkit.json`、工作流与本地技能镜像
+### 1. 为任意新项目生成 `.gemini-devkit.json`、工作流与本地技能镜像
 ```bash
-# 自动识别 Python / TypeScript / Monorepo 栈，生成 .gemini-devkit.json 与 .agent/workflows/ponytail-swarm-loop.md
 python3 installer/gemini_devkit_setup.py init-config --repo /path/to/your-repo
-
-# 可选：将 13 个通用技能镜像到目标仓库 .claude/skills/（供 Claude Code / Cursor 共享同一套契约）
 python3 installer/gemini_devkit_setup.py sync-local-skills --repo /path/to/your-repo
 ```
 
-### 2. 环境体检、打包 13 大 Skill 与渲染 MCP 配置（无副作用）
+### 2. 环境体检、打包 9 大 Skill 与渲染 MCP 配置
 ```bash
 python3 installer/gemini_devkit_setup.py doctor --repo /path/to/your-repo
 python3 installer/gemini_devkit_setup.py build --repo /path/to/your-repo
@@ -91,22 +78,28 @@ python3 installer/gemini_devkit_setup.py diff --repo /path/to/your-repo
 
 ### 3. 日常高频本地 CLI 速查（100% 免确认弹窗、`RequiresNetworkAccess: false`）
 ```bash
-# 单轮上下文与本地技能探测 / 3 跳静态审计雷达
-python3 engine/dev_turbo.py ctx <keywords...> --repo /path/to/your-repo
-python3 engine/dev_turbo.py audit-pack <targets...> --repo /path/to/your-repo
+# Gemini 1M+ 确定性全源码域打包（1-2 跳导入 + 匹配单测，Prefix KV-Cache 友好）
+python3 engine/dev_turbo.py domain-pack src/auth src/billing --budget-kb 120 --repo /path/to/your-repo
 
-# 仅追踪生产调用点（排除定义行） / 扫描 shortcut 技术债触发条件 / 校验设计文档代码路径
+# 原子应用 Cloud VM 子代理产出的 .patch（自动 git apply --check + AST/JSON 校验失败回滚）
+python3 engine/dev_turbo.py apply-patch /tmp/worker_1.patch /tmp/worker_2.patch --repo /path/to/your-repo
+
+# <10ms 更新规划清单 task.md（串联在验证命令后零额外往返）
+python3 engine/dev_turbo.py task-tick --file /path/to/task.md --done "Wave 1" --active "Wave 2"
+
+# 打包 Cloud VM 可测试快照（自动携带匹配单测、conftest/pyproject 与 _ast_probes.py）
+python3 skills/gemini-workflow/scripts/pack_repo_snapshot.py --repo /path/to/your-repo --auto-3hop --cloud-testable --out /tmp/swarm_snap.tar.gz
+
+# 3 跳静态审计雷达 / 全调用方追踪 / 技术债账本 / 并发验证
+python3 engine/dev_turbo.py audit-pack src/ --repo /path/to/your-repo
 python3 engine/dev_turbo.py trace "<symbol>" --callers-only --repo /path/to/your-repo
 python3 engine/dev_turbo.py debt --strict --repo /path/to/your-repo
-python3 engine/dev_turbo.py check-docs docs/design/my-spec.md --repo /path/to/your-repo
-
-# 并发验证（自动联动 hooks.verify_cmd + hooks.gate_cmds + 文档路径存在性校验）
 python3 engine/dev_turbo.py verify <changed_files...> --repo /path/to/your-repo
 ```
 
-### 4. 配置到 `Gemini.app`（支持「纯手工剪贴板向导」或「CUA 自动化」）
+### 4. 配置到 `Gemini.app`（纯手工剪贴板向导或 CUA 自动化）
 ```bash
-# 方式 A：零 CUA 依赖纯手工向导（生成 dist/MANUAL_SETUP.md 或自动 pbcopy 逐步粘贴）
+# 方式 A：零 CUA 依赖纯手工向导
 python3 installer/gemini_devkit_setup.py manual-guide --repo /path/to/your-repo --interactive
 python3 installer/gemini_devkit_setup.py install-skills --skill-mode manual
 
@@ -115,17 +108,16 @@ python3 installer/gemini_devkit_setup.py install-mcp --repo /path/to/your-repo
 python3 installer/gemini_devkit_setup.py install-skills --skill-mode ui
 ```
 
-### 5. 端到端握手与合规验收（13 技能 + 9 工具 stdio JSON-RPC 握手）
+### 5. 端到端握手与合规验收（9 技能 + 12 工具 stdio JSON-RPC 握手）
 ```bash
 python3 installer/gemini_devkit_setup.py verify --repo /path/to/your-repo
 ```
 
 ---
 
-## 进阶文档导航
+## 延伸阅读
 
-- [完整架构与设计方案](docs/architecture-and-design.md)
-- [13 大通用全局 Skill 规范与路由手册](docs/skills-reference.md)
-- [MCP 配置方法与 9 工具免弹窗注解指南](docs/mcp-configuration-guide.md)
-- [基于 `cua-driver` 的 UI 自动化与排障指南](docs/cua-automation-guide.md)
-- [版本演进与防返工优化说明 (`CHANGELOG.md`)](CHANGELOG.md)
+- [架构与双平面优化方案 (`docs/architecture-and-design.md`)](docs/architecture-and-design.md)
+- [9 大通用全局 Skill 文档与打包规范 (`docs/skills-reference.md`)](docs/skills-reference.md)
+- [MCP 服务器配置与 12 工具免弹窗注解指南 (`docs/mcp-configuration-guide.md`)](docs/mcp-configuration-guide.md)
+- [CUA 自动化装配指南 (`docs/cua-automation-guide.md`)](docs/cua-automation-guide.md)

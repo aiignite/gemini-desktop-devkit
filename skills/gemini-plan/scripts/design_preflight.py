@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""design_preflight.py — Deterministic Fact Table & Anti-False-Target Preflight for `plm-design-fast`.
+"""design_preflight.py — Deterministic Fact Table & Anti-False-Target Preflight for `gemini-plan`.
 
 Compatible with Python 3.9-3.13+ (including macOS /usr/bin/python3).
 Runs offline before writing a `docs/design/` blueprint so the author never guesses:
-  1. Exact line counts vs. 1,000-line `--strict-lines` budget.
-  2. Matching `api_permission_map.py` rules (`ENFORCE_RULES`, `SENSITIVE_READ_RULES`, `EXEMPT_RULES`).
+  1. Exact line counts vs. 1,000-line `--strict-lines` budget (and optional repo baseline).
+  2. Matching RBAC permission-map rules (when `guardrails.permission_map_path` is configured in `.gemini-devkit.json`).
   3. Unowned downstream local `app.services.*` imports (hidden SQL/transaction sinks).
   4. 1-hop upstream callers & associated test files (via `git grep`).
-  5. ADR-001 `service_module_boundary_baseline.json` watch-list hits.
+  5. Optional module-boundary watch-list hits (when `guardrails.boundary_baseline` is configured).
   6. Hotspot reality hints (actual `await`, `setInterval`, `flushSync`, `begin_nested`+`commit`, `# noqa: F841`).
 """
 from __future__ import annotations
@@ -44,98 +44,36 @@ def _extract_files_from_spec(spec_path: pathlib.Path) -> list[str]:
     return found
 
 
+def _import_shared_store():
+    ws_scripts = pathlib.Path(__file__).resolve().parents[2] / "gemini-workspace/scripts"
+    if ws_scripts.is_dir() and str(ws_scripts) not in sys.path:
+        sys.path.insert(0, str(ws_scripts))
+    import _cache_store
+    return _cache_store
+
+
 def _get_devkit_cache(repo: pathlib.Path, disabled: bool = False):
     try:
-        file_ops_scripts = pathlib.Path(__file__).resolve().parents[2] / "gemini-file-ops/scripts"
-        if file_ops_scripts.is_dir() and str(file_ops_scripts) not in sys.path:
-            sys.path.insert(0, str(file_ops_scripts))
-        from _cache_store import DevkitCache, file_sha256
-        return DevkitCache(repo, disabled=disabled), file_sha256
+        cs = _import_shared_store()
+        return cs.DevkitCache(repo, disabled=disabled), cs.file_sha256
     except Exception:
         return None, None
 
 
-def _parse_api_permission_map(repo: pathlib.Path, cache=None, sha_fn=None) -> dict[str, list[tuple[str, str, str]]]:
-    """Return {'enforce': [(prefix, module, actions)], 'sensitive_read': [...], 'exempt': [...]}."""
-    out: dict[str, list[tuple[str, str, str]]] = {"enforce": [], "sensitive_read": [], "exempt": []}
-    pm_path = repo / "backend/app/shared/api_permission_map.py"
-    if not pm_path.is_file():
-        return out
-    ckey = f"perm_map:{sha_fn(pm_path)[:16]}" if (cache is not None and sha_fn is not None) else ""
-    if cache is not None and ckey:
-        cached = cache.get_kv("l2_perm_map", ckey)
-        if isinstance(cached, dict):
-            return {k: [tuple(x) for x in v] for k, v in cached.items()}
-    src = pm_path.read_text("utf-8", errors="replace")
-    for kind, fn in (("enforce", "enforce"), ("sensitive_read", "sensitive_read"), ("exempt", "exempt")):
-        pat = re.compile(rf"\b{fn}\(\s*[\"']([^\"']+)[\"']\s*,\s*[\"']([^\"']*)[\"']([^)]*)\)", re.S)
-        for m in pat.finditer(src):
-            pref, mod_or_reason, rest = m.group(1), m.group(2), m.group(3)
-            tier_m = re.search(r'tier\s*=\s*["\']([^"\']+)["\']', rest)
-            extra = f"tier={tier_m.group(1)}" if tier_m else ""
-            out[kind].append((pref, mod_or_reason, extra))
-    if cache is not None and ckey:
-        cache.set_kv("l2_perm_map", ckey, out)
-    return out
+def _parse_permission_map(repo: pathlib.Path, cache=None, sha_fn=None) -> dict[str, list[tuple[str, str, str]]]:
+    return _import_shared_store().parse_permission_map(repo, cache=cache)
 
 
 def _match_perm_rules(prefixes: set[str], perm_map: dict[str, list[tuple[str, str, str]]]) -> list[str]:
-    hits: list[str] = []
-    for raw_p in sorted(prefixes):
-        p = raw_p.removeprefix("/api/v1")
-        for kind in ("sensitive_read", "enforce", "exempt"):
-            best: tuple[str, str, str] | None = None
-            for pref, mod, extra in perm_map[kind]:
-                if p == pref or p.startswith(pref.rstrip("/") + "/") or (pref.endswith("/") and p.startswith(pref)):
-                    if best is None or len(pref) > len(best[0]):
-                        best = (pref, mod, extra)
-            if best:
-                tag = f"{kind.upper()} `{best[0]}` -> `{best[1]}`" + (f" ({best[2]})" if best[2] else "")
-                if tag not in hits:
-                    hits.append(tag)
-    return hits
+    return _import_shared_store().match_perm_rules(prefixes, perm_map)
 
 
 def _load_boundary_baseline(repo: pathlib.Path, cache=None, sha_fn=None) -> set[str]:
-    bp = repo / "scripts/service_module_boundary_baseline.json"
-    if not bp.is_file():
-        return set()
-    ckey = f"boundary:{sha_fn(bp)[:16]}" if (cache is not None and sha_fn is not None) else ""
-    if cache is not None and ckey:
-        cached = cache.get_kv("l2_boundary_baseline", ckey)
-        if isinstance(cached, list):
-            return set(cached)
-    try:
-        raw = json.loads(bp.read_text("utf-8", errors="replace"))
-    except Exception:
-        return set()
-    hits: set[str] = set()
-    txt = json.dumps(raw)
-    for m in FILE_REF_RE.finditer(txt):
-        hits.add(m.group(1))
-    if cache is not None and ckey:
-        cache.set_kv("l2_boundary_baseline", ckey, sorted(hits))
-    return hits
+    return _import_shared_store().load_boundary_baseline(repo, cache=cache)
 
 
 def _load_file_growth_baseline(repo: pathlib.Path, cache=None, sha_fn=None) -> dict[str, int]:
-    gp = repo / "scripts/monolith_line_baseline.json"
-    if not gp.is_file():
-        return {}
-    ckey = f"file_growth:{sha_fn(gp)[:16]}" if (cache is not None and sha_fn is not None) else ""
-    if cache is not None and ckey:
-        cached = cache.get_kv("l2_file_growth_baseline", ckey)
-        if isinstance(cached, dict):
-            return {str(k): int(v) for k, v in cached.items()}
-    try:
-        raw = json.loads(gp.read_text("utf-8", errors="replace"))
-    except Exception:
-        return {}
-    files = raw.get("files") if isinstance(raw, dict) else {}
-    out = {str(k): int(v) for k, v in (files or {}).items()}
-    if cache is not None and ckey:
-        cache.set_kv("l2_file_growth_baseline", ckey, out)
-    return out
+    return _import_shared_store().load_file_growth_baseline(repo, cache=cache)
 
 
 def _git_grep_refs(repo: pathlib.Path, rel: str) -> tuple[list[str], list[str]]:
@@ -469,7 +407,7 @@ def main() -> int:
     target_set = set(targets)
     cache, sha_fn = _get_devkit_cache(repo, disabled=ns.no_cache)
     try:
-        perm_map = _parse_api_permission_map(repo, cache=cache, sha_fn=sha_fn)
+        perm_map = _parse_permission_map(repo, cache=cache, sha_fn=sha_fn)
         boundary_set = _load_boundary_baseline(repo, cache=cache, sha_fn=sha_fn)
         growth_map = _load_file_growth_baseline(repo, cache=cache, sha_fn=sha_fn)
     finally:

@@ -157,7 +157,7 @@ def _extract_2hop_callee_bodies(
             if cand is None:
                 continue
             crel = str(cand.relative_to(repo))
-            if crel in selected_set:
+            if crel == rel:
                 continue
             try:
                 clines = cand.read_text("utf-8", errors="replace").splitlines()
@@ -187,7 +187,31 @@ def _extract_2hop_callee_bodies(
     return "\n".join(blocks)
 
 
-def _discover_auto_3hop_scope(repo: pathlib.Path, base_ref: str, max_files: int = 250) -> tuple[list[str], int]:
+def _load_cloud_core_files(repo: pathlib.Path) -> list[str]:
+    """Read optional `cloud_core_files` from `.gemini-devkit.json` plus generic project metadata files."""
+    core_refs: list[str] = []
+    for meta_file in ("AGENTS.md", "CLAUDE.md", "pyproject.toml", "pytest.ini", "package.json"):
+        p = repo / meta_file
+        if p.is_file() and p.stat().st_size <= 128 * 1024:
+            core_refs.append(meta_file)
+    cfg_p = repo / ".gemini-devkit.json"
+    if cfg_p.is_file():
+        try:
+            cfg = json.loads(cfg_p.read_text("utf-8"))
+            for rel in cfg.get("cloud_core_files", []):
+                if isinstance(rel, str) and (repo / rel).is_file() and rel not in core_refs:
+                    core_refs.append(rel)
+        except Exception:
+            pass
+    return core_refs
+
+
+def _discover_auto_3hop_scope(
+    repo: pathlib.Path,
+    base_ref: str,
+    max_files: int = 250,
+    cloud_testable: bool = False,
+) -> tuple[list[str], int]:
     """Resolve priority-ordered touched files + core contracts + 1-hop Python imports + domain tests."""
     touched: set[str] = set()
     st = subprocess.run(["git", "-c", "core.quotepath=false", "status", "-uall", "--porcelain"], cwd=repo, capture_output=True, text=True, check=False)
@@ -203,40 +227,42 @@ def _discover_auto_3hop_scope(repo: pathlib.Path, base_ref: str, max_files: int 
             if rel and (repo / rel).is_file():
                 touched.add(rel)
 
-    core_refs: list[str] = []
-    agents_md = repo / "AGENTS.md"
-    if agents_md.is_file() and agents_md.stat().st_size <= 128 * 1024:
-        core_refs.append("AGENTS.md")
-    if any(f.startswith("backend/app/") for f in touched):
-        for core_ref in (
-            "backend/app/shared/api_permission_map.py",
-            "backend/app/shared/permission_catalog.py",
-            "backend/app/config.py",
-        ):
-            if (repo / core_ref).is_file():
-                core_refs.append(core_ref)
+    core_refs = _load_cloud_core_files(repo)
+    if cloud_testable:
+        for cf in ("conftest.py", "tests/conftest.py", "backend/conftest.py", "backend/tests/conftest.py"):
+            if (repo / cf).is_file() and cf not in core_refs:
+                core_refs.append(cf)
 
     imports_1hop: set[str] = set()
     domain_tests: set[str] = set()
-    import_re = re.compile(r"^\s*(?:from|import)\s+(app\.[A-Za-z0-9_.]+)", re.M)
+    import_re = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_.]+)", re.M)
     for rel in sorted(touched):
         fp = repo / rel
         if not fp.is_file() or fp.suffix != ".py":
             continue
         txt = fp.read_text("utf-8", errors="replace")
         for mod in import_re.findall(txt):
-            mod_path = "backend/" + mod.replace(".", "/")
-            for cand in (mod_path + ".py", mod_path + "/__init__.py"):
-                if (repo / cand).is_file():
-                    imports_1hop.add(cand)
-                    break
+            mod_rel = mod.replace(".", "/")
+            for prefix in ("", "backend/", "src/"):
+                for cand in (f"{prefix}{mod_rel}.py", f"{prefix}{mod_rel}/__init__.py"):
+                    if (repo / cand).is_file():
+                        imports_1hop.add(cand)
+                        break
         stem = fp.stem
         for tcand in (
+            f"tests/test_{stem}.py",
+            f"tests/{fp.parent.name}/test_{stem}.py",
             f"backend/tests/test_{stem}.py",
             f"backend/tests/{fp.parent.name}/test_{stem}.py",
         ):
             if (repo / tcand).is_file():
                 domain_tests.add(tcand)
+        if cloud_testable:
+            for root_name in ("tests", "backend/tests"):
+                troot = repo / root_name
+                if troot.is_dir():
+                    for matched in sorted(troot.rglob(f"*test*{stem}*.py"))[:6]:
+                        domain_tests.add(str(matched.relative_to(repo)))
 
     ordered: list[str] = []
     seen: set[str] = set()
@@ -288,6 +314,7 @@ def main() -> int:
     ap.add_argument("--format", choices=("auto", "bundle-md", "tar.gz"), default="auto", help="Output format: auto detects .md/.txt as bundle-md (zero-popup plain text), else tar.gz")
     ap.add_argument("--scope", nargs="*", default=[], help="Optional repo-relative subdirectories/files to limit snapshot")
     ap.add_argument("--auto-3hop", action="store_true", help="Auto-pack touched files + 1-hop Python imports + core auth/config contracts")
+    ap.add_argument("--cloud-testable", action="store_true", help="Bundle matching tests, conftest/pyproject, and _ast_probes.py for Cloud VM pytest + static checks")
     ap.add_argument("--max-files", type=int, default=0, help="Max files in --auto-3hop closure (default: 250 when --auto-3hop is set, 0 = unlimited)")
     ap.add_argument("--extra-file", action="append", default=[], help="Optional external file(s) (e.g. review_3hop.md) to bundle into .snapshot_meta/")
     ap.add_argument("--max-file-mb", type=float, default=1.0, help="Skip individual files larger than this MB (default: 1.0)")
@@ -308,11 +335,20 @@ def main() -> int:
 
     effective_scope = list(ns.scope)
     files_capped = 0
-    if ns.auto_3hop:
+    if ns.auto_3hop or ns.cloud_testable:
         cap = ns.max_files if ns.max_files > 0 else 250
-        auto_files, files_capped = _discover_auto_3hop_scope(repo, ns.base, max_files=cap)
+        auto_files, files_capped = _discover_auto_3hop_scope(
+            repo, ns.base, max_files=cap, cloud_testable=bool(ns.cloud_testable)
+        )
         effective_scope.extend(auto_files)
         effective_scope = sorted(dict.fromkeys(effective_scope))
+    extra_files = list(ns.extra_file)
+    if ns.cloud_testable:
+        ws_dir = pathlib.Path(__file__).resolve().parents[2] / "gemini-workspace/scripts"
+        for probe_name in ("_ast_probes.py", "_ast_probes_rules.py", "_ast_probes_types.py"):
+            probe_p = ws_dir / probe_name
+            if probe_p.is_file() and str(probe_p) not in extra_files:
+                extra_files.append(str(probe_p))
 
     cmd = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     if effective_scope:
@@ -368,7 +404,7 @@ def main() -> int:
     out_format = ns.format
     if out_format == "auto":
         out_format = "bundle-md" if out_p.suffix.lower() in {".md", ".txt"} else "tar.gz"
-    snap_hash = _compute_snapshot_input_hash(selected, status_bytes, diff_bytes, ns.extra_file, ns.max_part_mb, out_format)
+    snap_hash = _compute_snapshot_input_hash(selected, status_bytes, diff_bytes, extra_files, ns.max_part_mb, out_format)
     cache_hit = False
     archive_records: list[dict[str, object]] = []
     total_shards = len(shards)
@@ -376,9 +412,9 @@ def main() -> int:
     cache = None
     if not ns.no_cache:
         try:
-            file_ops_scripts = pathlib.Path(__file__).resolve().parents[2] / "gemini-file-ops/scripts"
-            if file_ops_scripts.is_dir() and str(file_ops_scripts) not in sys.path:
-                sys.path.insert(0, str(file_ops_scripts))
+            ws_scripts = pathlib.Path(__file__).resolve().parents[2] / "gemini-workspace/scripts"
+            if ws_scripts.is_dir() and str(ws_scripts) not in sys.path:
+                sys.path.insert(0, str(ws_scripts))
             from _cache_store import DevkitCache
             cache = DevkitCache(repo, disabled=False)
             cached = cache.get_kv("repo_snapshot_v1", f"{out_p}:{snap_hash}")
@@ -403,7 +439,7 @@ def main() -> int:
                             if diff_bytes:
                                 out_fh.write("=== FILE: .snapshot_meta/git_diff.patch ===\n")
                                 out_fh.write(diff_bytes.decode("utf-8", "replace").rstrip("\n") + "\n\n")
-                        for ef in sorted(ns.extra_file):
+                        for ef in sorted(extra_files):
                             ep = pathlib.Path(ef).expanduser().resolve()
                             if ep.is_file():
                                 out_fh.write(f"=== FILE: .snapshot_meta/{ep.name} ===\n")
@@ -427,7 +463,7 @@ def main() -> int:
                                     _add_bytes(tf, ".snapshot_meta/git_status.txt", status_bytes)
                                 if diff_bytes:
                                     _add_bytes(tf, ".snapshot_meta/git_diff.patch", diff_bytes)
-                            for ef in sorted(ns.extra_file):
+                            for ef in sorted(extra_files):
                                 ep = pathlib.Path(ef).expanduser().resolve()
                                 if ep.is_file():
                                     tf.add(ep, arcname=f".snapshot_meta/{ep.name}", recursive=False, filter=_normalize_tarinfo)
@@ -447,6 +483,7 @@ def main() -> int:
         "ok": True,
         "repo": str(repo),
         "auto_3hop": bool(ns.auto_3hop),
+        "cloud_testable": bool(ns.cloud_testable),
         "snapshot_sha256": snap_hash,
         "cache_hit": cache_hit,
         "shard_count": total_shards,

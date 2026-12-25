@@ -1,0 +1,28 @@
+---
+name: gemini-review
+description: 'Unified read-only red-team quality gate with 4 modes: diff review, blueprint review (--spec), repo audit (--audit), and shortcut debt (--debt). Hunts 6 failure classes across 3-hop context via cold-start Cloud subagents (代码审查/审查PR/审蓝图/全仓体检/查技术债). Skip when editing or implementing production code.'
+---
+# gemini-review
+
+Unified read-only adversarial review, architecture audit, and technical-debt ledger skill. Never edits production code. Priority order: **correct -> safe -> holds under load -> tested -> fast -> lean**.
+
+## 1. Four Operating Modes
+- **Mode 1 — `diff` (Default)**: Review staged/unstaged changes or a PR/commit range with 3-hop caller/callee & route-shadowing verification.
+- **Mode 2 — `spec` (`--spec <blueprint.md|dir>`)**: Review a design blueprint before coding; checks line budgets, permission rules, sibling routers, and unowned downstream callees.
+- **Mode 3 — `audit` (`--audit [path|repo]`)**: Whole-repo or subsystem red-team audit with parallel Cloud read-only tracks (Backend/Security, Frontend/UI, DB/Tests/Bloat).
+- **Mode 4 — `debt` (`--debt [paths...]`)**: Scan `shortcut:` / `ponytail:` comments via `dev_turbo.py debt --json`, flagging any entry missing a measurable upgrade trigger.
+
+## 2. Deterministic Context Packing & Cold-Start Cloud Review
+Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>/packages/gemini-desktop-devkit`).
+1. **Local Fact Gathering (1 Command, Zero Popups)**:
+   - For `diff` / `spec`: run `python3 "$DEVKIT/skills/gemini-review/scripts/build_3hop_review_pack.py" --repo . [--base HEAD~1..HEAD | --spec <path>] --out "$GEMINI_WORKSPACE_DIR/review_3hop.md"`.
+   - For `audit`: pack a plain-text or sharded snapshot via `pack_repo_snapshot.py --repo . [--auto-3hop] --out "$GEMINI_WORKSPACE_DIR/audit_snapshot.tar.gz"` + run `dev_turbo.py audit-pack` / `verify_seams_and_gates.py --repo . --all-gates`.
+   - For `debt`: run `python3 "$DEVKIT/engine/dev_turbo.py" debt --repo . --json` (report findings directly; no Cloud subagent needed).
+2. **Cold-Start Cloud Subagent Verification (`Author != Reviewer`)**:
+   - Upload `$GEMINI_WORKSPACE_DIR/review_3hop.md` (or `audit_snapshot.tar.gz`) zero-token via `client:view_file(AsUri=true)` -> `contrib://...`.
+   - Parent NEVER calls Cloud VM `execute_bash`. Spawn 1 (diff/spec) or 2–3 parallel (audit) pure-Cloud read-only subagents with a **byte-identical `[SHARED PREFIX]`** (KV-Cache friendly) passing the `contrib://...` URI.
+   - Each Cloud subagent unpacks/reads inside its own `/working_dir/`, hunts all 6 failure classes from `references/redteam-6classes-and-format.md`, and returns `<= 4 KB` structured findings.
+
+## 3. Output Contract
+- Always follow `references/redteam-6classes-and-format.md` (exact `file:line` + 4-part finding: What / Problem / Fix / If skipped + Verdict / Lean / Not checked).
+- Render long audit reports as offline Canvas HTML via `md_to_canvas_html.py` -> `client:view_file(AsUri=true)` -> `render_artifact`.

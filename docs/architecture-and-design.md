@@ -1,63 +1,57 @@
-# Gemini App Desktop 通用极速开发与架构防漏工具方案
+# Gemini App Desktop v2.0 双平面极速开发与 Cloud VM 蜂群架构方案
 
-> 版本: 1.3.0 | 日期: 2026-12-11 | 状态: active  
-> 适用范围: macOS `Gemini.app`（`com.google.GeminiMacOS`）Task 模式 + 任意代码仓库（Python / TypeScript / Go / Rust / Monorepo）
-
----
-
-## 1. 背景与核心工程痛点
-
-在云端驱动的 `Gemini.app` Desktop Task 模式中执行大型全栈架构设计、算法优化与多波次编码时，传统工作流面临四大痛点：
-
-1. **云端—本机高频往返延迟**：串行单文件探查动辄消耗 10+ 轮往返与数分钟等待。
-2. **外置 MCP 确认弹窗打断**：未声明只读免确认注解或通过外置 MCP 泛搜会触发人工确认框，打断自动化流水线。
-3. **大型跨波次改造的 6 类结构性漏检**：
-   - 未追踪全量生产调用方默认参数（如 `plant=None`）与兄弟事件入口（单选 vs 多选、`pointerup` vs `pointermove`）；
-   - `verify_cmd` 自定义钩子短路导致跨模块架构门禁（如 `ModuleAPI` 边界、依赖清单最低版本下限）漏跑；
-   - SQL 改写未核对既有迁移索引**前导列**，或主键重映射违反 PostgreSQL 非延迟外键写序；
-   - Python 大整数位剥离循环（`while m: m & -m`）在目标规模 $N_{\text{target}}$ 下退化为 $O(W^2)$；
-   - Three.js / WebGL 共享材质仅按 `material.uuid` 缓存导致跨零件串色，或滑块 `useEffect` cleanup 清空 `clippingPlanes` 引发每帧双倍 Shader 重编译；
-   - 设计文档引用失效代码路径，或 `>= 15` 文件大波次缺少冷启动独立审查即自评 `implemented`。
-4. **新项目接入与多工具同步繁琐**：缺少一键生成 `.gemini-devkit.json`、`.agent/workflows/` 及镜像本地 `.claude/skills/` 的自动化命令。
+> 版本: 2.0.0 | 日期: 2026-12-25 | 状态: active  
+> 适用范围: macOS `Gemini.app`（`com.google.GeminiMacOS`）Task 模式 + Cloud VM 沙箱 + 任意代码仓库（Python / TypeScript / Go / Rust / Monorepo）
 
 ---
 
-## 2. 四层通用架构设计
+## 1. 背景与 v2.0 架构重构目标
+
+相比 IDE 内置代理（如 Antigravity），macOS `Gemini.app` Desktop 同时具备**本机文件夹连接**与**云端 Linux VM 沙箱**两个执行平面，但也面临三大固有差距：
+
+1. **双平面弹窗矛盾**：当 Mac 已连接工作区时，父代理在云端直接调用 `execute_bash` 会触发敏感确认弹窗；而纯云端 `invoke_subagent` 没有挂载 Mac 目录，可无弹窗自由运行 Linux Bash/Git/Pytest。
+2. **上下文与模型优势错配**：盲目沿用“80 次微型片段读取”浪费 Gemini 的 **1M+ 长上下文**与 **Prefix KV-Cache**；同时前端/规划未充分释放 Gemini 原生**多模态视觉与 PDF 理解**能力。
+3. **技能膨胀与仓库耦合**：旧版 13 个技能存在功能重叠（如 3 个 ponytail 技能与重复参考卡），且脚本路径硬编码在特定仓库下导致跨项目失效。
+
+**v2.0.0 的核心解法**：确立严格的**双平面职责边界**、将 13 技能精炼为 **9 大正交技能**、扩展 `dev-turbo` 至 **12 个零弹窗原语**，并完成 100% 通用化与 `~/.gemini-devkit` 跨仓库软链。
+
+---
+
+## 2. 双平面与四层通用架构
 
 ```mermaid
 flowchart LR
-    L1["L1 本地极速与防漏引擎<br/>dev_turbo / audit_engine / patch_engine / swarm_ctl"] --> L2["L2 9工具零弹窗 MCP 层<br/>dev-turbo + 可选 agy-fast / ast-grep / cua-driver"]
-    L2 --> L3["L3 13大通用全局 Skill<br/>gemini-plan / gemini-workflow / dev-engine / swarm / gemini-ponytail 全家桶"]
-    L3 --> L4["L4 仓库本地 SSOT 适配层<br/>.gemini-devkit.json (gate_cmds) + .agent/workflows + .claude/skills"]
+    subgraph Mac["本机 Mac 平面（父代理 · 零 Cloud execute_bash）"]
+        L1["L1 极速引擎 & Cloud 补丁桥<br/>dev_turbo / dev_turbo_v2 / patch_engine"] --> L2["L2 12工具零弹窗 MCP<br/>dev_domain_pack / dev_apply_patch / dev_task_tick"]
+    end
+    subgraph Cloud["Gemini Cloud VM 平面（纯云端 subagent · 自由 execute_bash）"]
+        W1["Cloud Worker 1..N<br/>解包 -> 改码 -> pytest + _ast_probes -> stage_for_device(.patch)"]
+        R1["Cold-Start Cloud Reviewer<br/>6类红队审计 -> <=4KB 结构化报告"]
+    end
+    L2 -- "client:view_file(AsUri=true) -> contrib:// (--cloud-testable)" --> W1
+    L2 -- "client:view_file(AsUri=true) -> contrib:// (review_3hop.md)" --> R1
+    W1 -- "contrib:// (.patch) -> client:write_to_file -> dev_apply_patch" --> L1
 ```
 
 | 层级 | 核心资产 | 职责边界 |
 | :--- | :--- | :--- |
-| **L1 本地极速引擎** | `engine/dev_turbo.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py` | `<0.5s` 上下文探针、`<0.3s` 3 跳静态审计雷达（含 Python 大位集与 Three.js 3D WebGL 陷阱）、`trace --callers-only`、`debt` 账本、`check-docs` 文档路径校验、`<30ms` AST 原子补丁、`verify_cmd + gate_cmds` 联动门禁 |
-| **L2 零弹窗 MCP 层** | `dev-turbo`（9 个 `readOnlyHint=True, destructiveHint=False` 工具）及外置目录模板 | 日常默认优先内置免确认工具 + `RequiresNetworkAccess: false` 离线脚本；`dev-turbo` MCP 提供 9 个零弹窗本机加速原语 |
-| **L3 通用全局 Skill 层** | `skills/*/SKILL.md`（13 项全覆盖） | 闭环覆盖架构设计（`gemini-plan`）、工作流编排（`gemini-workflow`）、并行蜂群（`gemini-swarm`）、极简编码与审查审计（`gemini-ponytail` / `review` / `audit` / `debt`）、前端设计、深度调研与媒体归档 |
-| **L4 仓库本地 SSOT 层** | `.gemini-devkit.json`、`.agent/workflows/`、`AGENTS.md`、`.claude/skills/` | 通过 `init-config` 与 `sync-local-skills` 一键初始化；项目独有规则与门禁命令通过 `hooks.gate_cmds` 声明式接入 |
+| **L1 本地极速引擎 + Cloud 桥** | `engine/dev_turbo.py`、`dev_turbo_v2.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py` | 1M+ `domain-pack` 确定性打包、原子 `apply-patch`（含语法回滚）、`<10ms` `task-tick`、`<0.3s` 3 跳静态雷达、`trace --callers-only`、`debt` 账本与并发门禁 |
+| **L2 12 工具零弹窗 MCP 层** | `dev-turbo`（12 个 `readOnlyHint=True, destructiveHint=False` 工具）及可选外部 MCP | 日常优先本地离线命令与 12 个免确认 MCP 原语，杜绝中断式确认弹窗 |
+| **L3 9 大正交全局 Skill 层** | `skills/*/SKILL.md`（9 项零重叠） | 完整覆盖 `workspace` / `plan` / `code` / `swarm` / `workflow` / `review` / `frontend` / `multimodal` / `research` |
+| **L4 仓库本地 SSOT 适配层** | `.gemini-devkit.json`、`.agent/workflows/`、`AGENTS.md`、`.claude/skills/` | 通过 `init-config` 与 `sync-local-skills` 一键初始化；业务专属权限映射、巨石基线、镜像规则与门禁均声明式接入 |
 
 ---
 
-## 3. 目标项目可插拔接入契约（`.gemini-devkit.json`）
+## 3. Gemini 模型原生能力释放设计
 
-可通过 `gemini_devkit_setup.py init-config --repo /path/to/repo` 自动探测生成：
-
-- `skill_roots`：默认扫描 `.claude/skills`、`.cursor/skills`、`.agents/skills`；
-- `verify_lanes`：可插拔配置 `python_syntax`、`ruff_undefined`、`tsc`、`pytest`、`vitest`；
-- `guardrails`：
-  - `max_new_file_lines`（默认 `1000`）与 `monolith_baseline`；
-  - `forbid_ts_any`（默认 `true`）与 `check_ts_relative_imports`（默认 `true`，`<5ms` 拦截断链相对导入）；
-  - `check_doc_code_paths`（默认 `true`，自动拦截 Markdown 文档中不存在的本地代码路径 `MISSING_DOC_CODE_PATH`）；
-- `hooks`：
-  - `design_pack_cmd` / `audit_pack_cmd` / `verify_cmd`：桥接项目级专属极速守护进程；
-  - **`gate_cmds`**：无论是否配置 `verify_cmd` 均强制联动的架构/边界/清单门禁列表（支持 `when_prefix` 按改动路径前缀按需触发）。
+1. **1M+ 长上下文 `domain-pack`**：替代 20+ 次碎片读取，一次性打包目标模块 + 1–2 跳导入 + 匹配单测（默认 `120 KB`，按路径确定性排序、零易变时间戳），既消除跨文件猜签名，又天然适配 **Prefix KV-Cache**。
+2. **Cloud VM 可测试蜂群（`--cloud-testable`）**：`pack_repo_snapshot.py --auto-3hop --cloud-testable` 自动打包单测、`conftest.py`、`pyproject.toml` 与 `_ast_probes.py`；纯云端 Worker 在交付 `.patch` 前就在云端 Linux VM 跑完真实单测与静态探针，Mac 端通过 `dev_turbo.py apply-patch` 原子合入。
+3. **原生多模态闭环**：`gemini-plan` 与 `gemini-multimodal` 直接解析 PDF 规范/线框图/架构图；`gemini-frontend` 引入 Playwright 渲染截图 → Gemini 视觉自检修复闭环。
 
 ---
 
-## 4. CUA 自动化与纯手工双通道安全原则
+## 4. 目标项目可插拔接入契约（`.gemini-devkit.json`）
 
-1. **绝不篡改 `Gemini.app` 内部 SQLite/CoreData 数据库**：仅以 `mode=ro` 只读计算幂等 Diff。
-2. **双通道自由切换**：既支持 `cua-driver` 无障碍树自动化录入，也支持零系统权限要求的 `manual-guide --interactive` 剪贴板向导。
-3. **密钥零落盘**：所有 Token / API Key 仅通过环境变量注入，预览产物自动掩码脱敏。
+- `cloud_core_files`：声明同步进 Cloud 快照的额外核心契约文件；
+- `guardrails`：支持 `max_new_file_lines`、`monolith_baseline`、`boundary_baseline`、`permission_map_path`、`high_risk_paths`、`mirror_sync_rules`、`forbid_ts_any`、`check_ts_relative_imports`、`check_doc_code_paths`；
+- `hooks`：支持 `design_pack_cmd`、`audit_pack_cmd`、`verify_cmd` 及按改动前缀触发的 `gate_cmds`。

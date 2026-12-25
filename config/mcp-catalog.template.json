@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "2.0",
   "description": "Declarative local MCP server catalog for Gemini.app Desktop (macOS). Placeholders like ${DEVKIT_DIR}, ${REPO_DIR}, ${HOME}, ${NODE_LTS_BIN}, ${PYTHON_BIN}, ${AGY_FAST_ENTRY}, ${AST_GREP_BIN}, ${AST_GREP_MCP_PY}, ${AST_GREP_MCP_ENTRY}, ${CUA_DRIVER_BIN}, ${PLAYWRIGHT_MCP_ENTRY}, and ${ENV:VAR} are resolved at build/install time.",
   "servers": [
     {
@@ -15,7 +15,7 @@
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1"
       },
-      "description": "Universal <60ms lazy-boot zero-popup local dev engine: <0.5s design/contract packing, <0.3s 3-hop static audit radar (dev_audit_pack), 32KB multi-file slice harvesting, <30ms AST/anchor-hunk atomic patching, concurrent verification, local swarm dispatch, and safe git diff."
+      "description": "Universal <60ms lazy-boot 12-tool zero-popup local dev engine: Gemini 1M+ deterministic domain packing (dev_domain_pack), <0.5s design packing (dev_design_pack), <0.3s 3-hop static audit radar (dev_audit_pack), slice harvesting (dev_pack_slices), all-caller symbol tracing (dev_trace_symbol), shortcut debt ledger (dev_debt_scan), atomic AST patching (dev_ast_patch), Cloud VM .patch merge with syntax rollback (dev_apply_patch), <10ms task ticking (dev_task_tick), concurrent verification (dev_fast_verify), local swarm dispatch (dev_swarm_dispatch), and safe git diff (dev_git_safe_diff)."
     },
     {
       "id": "agy-fast",

@@ -1,16 +1,16 @@
 # 6 Adversarial Red-Team Failure Classes & Report Format
 
-Shared authoritative reference for `gemini-ponytail-review` and `gemini-ponytail-audit`. Priority order: **correct -> safe -> holds under load -> tested -> fast -> lean**.
+Shared authoritative reference for `gemini-review` (diff, spec, and audit modes). Priority order: **correct -> safe -> holds under load -> tested -> fast -> lean**.
 
 ## 1. Six Mandatory Hunting Dimensions
 
 1. **Broken Seams, Undefined Names, Route Shadowing & Unwired Runtime**:
    - **Undefined Names & Runtime Crashes**: `UNDEFINED_NAME` (F821 — e.g., referencing an unimported `Project` ORM class inside a sync engine, causing guaranteed 500 `NameError` at runtime);
-   - **Worker / Scheduler Instantiation Crashes**: `@staticmethod` on `redis_settings` or class-attribute mismatches in ARQ `WorkerSettings` (`aps_tasks.py`), or `ARQ_QUEUE_ENABLED=False` leaving prod queues dormant;
+   - **Worker / Scheduler Instantiation Crashes**: `@staticmethod` on `redis_settings` or class-attribute mismatches in async job `WorkerSettings`, or queue flags defaulting to disabled in prod;
    - **Dead Events & Orphan Modules**: `DEAD_EVENT_PUBLISH` (publishing outbox/event strings with zero subscribers across `backend/app/`) or `ORPHAN_BACKEND_MODULE` (`0` non-test callers across backend/frontend);
    - Duplicate `(method, path)` on a new router mounted after an existing router on the same prefix (100% shadowed in FastAPI), or dual-hub/queue split;
    - Wrong kwargs or non-existent ORM attributes hidden behind `inspect.signature` guessing, `SimpleNamespace` test fakes, or `except (Exception, TypeError): pass / doc_id = None`;
-   - Cross-domain SSOT catalog drift (role codes vs. `seed_enterprise_role_matrix.py`, permission mappings vs. `ALL_PERMISSION_CODES` / `ENTITY_TYPE_REGISTRY`, multi-template entities missing unique `is_default=True`);
+   - Cross-domain SSOT catalog drift (role/permission registries out of sync with seeds or entity registries, multi-template entities missing unique `is_default=True`);
    - Orphan frontend components (`0` non-test imports), `snake_case` TS interfaces breaking `client.ts` `camelCase` transforms, or fake 2D SVG placeholders in place of 3D `.glb` views.
 
 2. **Security Holes, RBAC Gaps, Fail-Open Bypasses & Observe-Mode Traps**:
@@ -33,7 +33,7 @@ Shared authoritative reference for `gemini-ponytail-review` and `gemini-ponytail
 
 5. **Scale & Event-Loop Stalls at $N_{\text{target}}$**:
    - Batch endpoints missing `max_length` caps or running serial `for`-loop N+1 DB queries;
-   - Multi-MB Base64/meshes stuffed into PostgreSQL JSONB instead of streaming to `doc_documents`; full-file `read_bytes()` log polling, sync `subprocess.run`/`time.sleep`, or heavy CPU loops blocking `asyncio`; binary corruption from blind `\r\n -> \n` normalization; unindexed or unbounded SQL/solver loops.
+   - Multi-MB Base64/meshes stuffed into PostgreSQL JSONB instead of streaming to object/document storage; full-file `read_bytes()` log polling, sync `subprocess.run`/`time.sleep`, or heavy CPU loops blocking `asyncio`; binary corruption from blind `\r\n -> \n` normalization; unindexed or unbounded SQL/solver loops.
 
 6. **Tautological ("Fake Green") Tests, Doc-vs-Code Drift & Lean Waste**:
    - Sub-router-only tests hiding route shadowing, `SimpleNamespace` faking ORM models, regex/self-check eval suites (`parse(serialize(x))`) passing without real runtime execution, `archive=False` skipping DB sinks, or missing negative tests for empty/omitted inputs;
@@ -61,9 +61,9 @@ When dispatching `>= 2` concurrent Cloud read-only audit/review tracks, keep the
 
 ```text
 [SHARED PREFIX — KEEP BYTE-IDENTICAL ACROSS CONCURRENT TRACKS]
-Shared Extracted Snapshot Dir (world-readable, prepared by parent via `materialize_contrib` + `chmod -R a+rX`): `/working_dir/<parent_conv_id>/audit_src/`
-Step 1: Inspect files directly under `/working_dir/<parent_conv_id>/audit_src/` (fallback: if a `contrib://` URI is passed and `materialize_contrib` is declared, extract via `tar -xzf` in `/working_dir/<your_conv_id>/`).
-Step 2: Hunt all 6 failure classes (Broken Seams/F821, Security/RBAC/Fail-Open, Production Fakery/Stubs, DB Schema/Multi-Worker, Scale/Event-Loop, Fake-Green Tests) within `<= 15` steps.
+Shared Snapshot URI (uploaded once by Mac-connected parent via `client:view_file(AsUri=true)`): `<contrib://...>`
+Step 1: Unpack or read `<contrib://...>` inside your own Cloud VM `/working_dir/<your_conv_id>/` (pure-Cloud subagents have no Mac mount and may run `execute_bash` freely).
+Step 2: Hunt all 6 failure classes (Broken Seams/F821, Security/RBAC/Fail-Open, Production Fakery/Stubs, DB Schema/Multi-Worker, Scale/Event-Loop, Fake-Green Tests) within `<= 15` steps (run bundled `.snapshot_meta/_ast_probes.py` if present).
 Output Cap: Return ONLY ranked findings (`file:line` + 4-part summary) strictly `<= 4 KB` (`<= 1,500` words).
 
 [TRACK-SPECIFIC ASSIGNMENT]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """freeze_signatures.py — Verbatim AST Call-Signature, ORM Column & Occupied Route Freezer.
 
-Bundled with `plm-design-fast` (and used in `gemini-swarm` Wave 0.5). Compatible with Python 3.9–3.13+ (including macOS /usr/bin/python3).
+Bundled with `gemini-plan` (and used in `gemini-swarm` Wave 0.5). Compatible with Python 3.9–3.13+ (including macOS /usr/bin/python3).
 Eliminates cross-shard and existing-service parameter guessing by dumping exact:
   1. Python function / class method signatures (positional, `*` kw-only, defaults, return types)
   2. SQLAlchemy ORM `__tablename__` + `mapped_column` schemas (PK, FK, nullable)

@@ -15,6 +15,7 @@ import os
 import pathlib
 import pwd
 import re
+import shlex
 import sqlite3
 from typing import Any
 
@@ -116,6 +117,21 @@ def _resolve_string(template: str, var_map: dict[str, str], environ: dict[str, s
     return out, sorted(set(missing))
 
 
+def _quote_cmd_tokens(template: str, var_map: dict[str, str], environ: dict[str, str]) -> tuple[str, list[str]]:
+    """Resolve template placeholders per whitespace token and shlex.quote any resolved token containing spaces."""
+    missing: list[str] = []
+    out_tokens: list[str] = []
+    for raw_tok in template.split():
+        resolved, tok_missing = _resolve_string(raw_tok, var_map, environ)
+        missing.extend(tok_missing)
+        if "=" in resolved and not resolved.startswith(("-", "/")):
+            ek, ev = resolved.split("=", 1)
+            if any(c.isspace() for c in ev):
+                resolved = f"{ek}={shlex.quote(ev)}"
+        elif any(c.isspace() for c in resolved):
+            resolved = shlex.quote(resolved)
+        out_tokens.append(resolved)
+    return " ".join(out_tokens), sorted(set(missing))
 def render_mcp_catalog(
     template_path: pathlib.Path,
     devkit_dir: pathlib.Path,
@@ -140,17 +156,19 @@ def render_mcp_catalog(
         if srv.get("optional") and sid not in opt_set and sid not in only_set:
             continue
 
-        cmd_resolved, missing = _resolve_string(str(srv["command"]), var_map, env_src)
+        cmd_resolved, missing = _quote_cmd_tokens(str(srv["command"]), var_map, env_src)
         env_resolved: dict[str, str] = {}
         for ek, ev in (srv.get("env") or {}).items():
             rv, em = _resolve_string(str(ev), var_map, env_src)
             env_resolved[ek] = rv
             missing.extend(em)
 
-        # Prefix inline env vars for Gemini.app single-line local MCP command field
+        # Prefix inline env vars for Gemini.app single-line local MCP command field (quote values with spaces)
         full_command = cmd_resolved
         if env_resolved and not cmd_resolved.startswith("/usr/bin/env "):
-            prefix = " ".join(f"{k}={v}" for k, v in env_resolved.items())
+            prefix = " ".join(
+                f"{k}={shlex.quote(v) if any(c.isspace() for c in v) else v}" for k, v in env_resolved.items()
+            )
             full_command = f"/usr/bin/env {prefix} {cmd_resolved}"
 
         rendered.append(
@@ -284,10 +302,11 @@ def write_manual_setup_guide(
             "",
         ]
 
+    skill_count = len(skill_manifest.get("skills", []))
     lines += [
         "---",
         "",
-        "## 二、手工导入 6 大通用全局 Skill",
+        f"## 二、手工导入 {skill_count} 大通用全局 Skill",
         "",
         "**方式 A（原生上传，推荐）**：打开 `Gemini.app` 主窗口 → 左侧栏 **自定义（Customize）** → 点击 **上传 skill（Upload skill）** → 选择以下任意 `.zip` 文件（或对应源目录）：",
         "",

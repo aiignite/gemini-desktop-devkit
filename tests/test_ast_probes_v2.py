@@ -4,7 +4,7 @@ import pathlib
 import sys
 
 DEVKIT_ROOT = pathlib.Path(__file__).resolve().parents[1]
-FILE_OPS_SCRIPTS = DEVKIT_ROOT / "skills/gemini-file-ops/scripts"
+FILE_OPS_SCRIPTS = DEVKIT_ROOT / "skills/gemini-workspace/scripts"
 if str(FILE_OPS_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(FILE_OPS_SCRIPTS))
 

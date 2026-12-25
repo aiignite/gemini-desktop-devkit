@@ -2,6 +2,31 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.0.0] - 2026-12-25
+
+### Breaking / Major Redesign — Dual-Plane Mac + Cloud VM Architecture, 9 Orthogonal Golden Skills, 12-Tool Zero-Popup MCP & 100% Genericization
+- **Clean Dual-Plane Separation (Eliminating the Parent-Bash Contradiction)**:
+  - **Mac-Connected Parent Agent**: NEVER calls Cloud VM `execute_bash` or `materialize_contrib` (eliminating confirmation popups); runs local probes, batch writes, and verification via offline `client:run_command` or zero-popup `dev-turbo-mcp`, transfers snapshots/artifacts via `client:view_file(AsUri=true)` -> `contrib://`, and receives Cloud `.patch` files via `client:write_to_file(ContribUri=...)` + atomic `dev_turbo.py apply-patch`.
+  - **Pure-Cloud Subagents (`invoke_subagent`)**: Have no Mac folder mounted and freely execute `execute_bash` inside their own Cloud Linux VM `/working_dir/` — unpacking snapshots, running `git`, pure-Python/SQLite `pytest`, `_ast_probes.py`, and exporting verified `.patch` archives via `stage_for_device`.
+- **13 -> 9 Orthogonal Golden Skills (Zero Overlap, Single SSOT)**:
+  - `gemini-workspace` (merges `gemini-file-ops` + `gemini-domain-router`; hosts resident scripts `verify_seams_and_gates.py`, `_ast_probes.py`, `_cache_store.py`, `md_to_canvas_html.py`)
+  - `gemini-plan` (adds `domain-pack` long-context intake + native multimodal PDF/wireframe parsing)
+  - `gemini-code` (merges `gemini-dev-engine` + `gemini-ponytail` with `--standard` / `--lean` / `--strict` modes)
+  - `gemini-swarm` (upgraded to **Cloud VM testable dev workers** + byte-identical `[SHARED PREFIX]` KV-Cache alignment)
+  - `gemini-workflow` (updates default routing to `gemini-code` / `gemini-swarm` + `--cloud-testable` snapshot packing)
+  - `gemini-review` (merges `gemini-ponytail-review` + `gemini-ponytail-audit` + `gemini-ponytail-debt` into 4 modes: `diff` / `spec` / `audit` / `debt`, with a single SSOT `references/redteam-6classes-and-format.md`)
+  - `gemini-frontend` (upgrades `gemini-frontend-design` with headless Playwright screenshot -> Gemini multimodal visual self-critique loop)
+  - `gemini-multimodal` (upgrades `gemini-media-intake` to cover both PDF/wireframe/screenshot engineering intake and generated media archival/verification)
+  - `gemini-research` (renamed & refined from `gemini-deep-research`)
+- **Gemini-Native Engine & Cloud Bridge Primitives (`engine/dev_turbo_v2.py` + `dev_turbo_mcp.py` 9 -> 12 Tools)**:
+  - `dev_turbo.py domain-pack` / `dev_domain_pack`: byte-deterministic full-source 1–2 hop domain packer (`--budget-kb 120`, sorted paths, zero timestamps) built for Gemini 1M+ context & Prefix KV-Cache.
+  - `dev_turbo.py apply-patch` / `dev_apply_patch`: atomic unified `.patch` applicator (`git apply --check` + post-apply Python AST & JSON syntax validation with full rollback on error).
+  - `dev_turbo.py task-tick` / `dev_task_tick`: `<10ms` Markdown checklist updater (`[x]` / `[/]` / `[ ]`) for `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md`.
+  - `pack_repo_snapshot.py --cloud-testable`: bundles matching unit tests, `conftest.py`, `pyproject.toml`, and `_ast_probes.py` so Cloud VM workers run real tests before exporting `.patch`.
+- **Portable Resolution & 100% De-PLM Genericization**:
+  - `installer/gemini_devkit_setup.py bootstrap` / `build` automatically maintains `~/.gemini-devkit -> <devkit_dir>`; all 9 skills resolve scripts portably via `${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}` -> `<repo>/packages/gemini-desktop-devkit`.
+  - Stripped all AIIgnitePLM hardcodings from `skills/` and `engine/`; moved PLM-specific `permission_map_path`, `boundary_baseline`, `cloud_core_files`, and `mirror_sync_rules` into `.gemini-devkit.json` and `examples/aiignite-plm.gemini-devkit.example.json`, guarded by an automated zero-leakage invariant test.
+
 ## [1.6.0] - 2026-12-16
 
 ### Changed — Quota/Latency Efficiency, Resident Script Execution, Tiered Workflows & UTF-8 Path Hardening

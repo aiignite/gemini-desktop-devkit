@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
 gemini_devkit_setup.py — Unified CLI for building, diffing, initializing, installing,
-and verifying the universal Gemini Desktop DevKit (13 Skills + MCP servers).
+and verifying the universal Gemini Desktop DevKit v2.0 (9 Orthogonal Skills + 12-Tool MCP).
 
 Subcommands:
-  bootstrap          Create isolated DevKit `.venv` (`mcp`, `httpx`, `pytest`) & print setup hints
+  bootstrap          Create isolated DevKit `.venv` (`mcp`, `httpx`, `pytest`), link `~/.gemini-devkit` & print hints
   doctor             Inspect Gemini.app, cua-driver permissions, Python/Node/rg/MCP prerequisites
   init-config        Auto-detect target repo stack and scaffold `.gemini-devkit.json` + `.agent/workflows/`
   sync-local-skills  Mirror packaged DevKit skills into `<repo>/.claude/skills/` (or `--target-dir`)
-  build              Validate & package 13 universal Skills (.zip) and render local MCP config
+  build              Validate & package 9 universal Skills (.zip), link `~/.gemini-devkit` & render MCP config
   diff               Read-only comparison against Gemini.app's local MCP store (zero mutation)
   manual-guide       Export zero-CUA copy-paste MCP & Skill installation guide
   install-mcp        Drive Gemini.app Settings -> Extensions via cua-driver or manual pbcopy wizard
   install-skills     Import packaged Skills via Gemini.app UploadSkill UI or chat-bootstrap fallback
-  verify             Verify 13 Skill packages, 9-tool dev-turbo MCP zero-popup annotations & stdio handshake
+  verify             Verify 9 Skill packages, 12-tool dev-turbo MCP zero-popup annotations & stdio handshake
   all                Run build -> install-mcp -> install-skills -> verify
 """
 from __future__ import annotations
@@ -43,26 +43,49 @@ SKILLS_SRC_DIR = DEVKIT_DIR / "skills"
 DIST_DIR = DEVKIT_DIR / "dist"
 
 DEFAULT_WORKFLOW_TEMPLATE = """---
-description: End-to-end zero-popup Contract-First Design -> Wave A/B Swarm -> Gate Verify -> Cold-Start Ponytail Review pipeline
+description: End-to-end zero-popup Contract-First Plan -> Cloud/Local Code or Swarm -> Gate Verify -> Cold-Start Review pipeline
 ---
-# Ponytail Swarm Delivery Loop
+# Gemini Desktop DevKit v2.0 Delivery Loop
 
-1. **Wave 0 — Fast Design & Contract Lock (`gemini-plan`)**
-   - Run `dev_turbo.py ctx <keywords...>` (with `RequiresNetworkAccess: false`) to harvest local skills, symbol outlines, and existing indexes/constraints in `<0.5s`.
-   - Trace all callers (`dev_turbo.py trace <symbol> --callers-only`) and sibling UI event handlers (`pointermove`/`pointerup`/keyboard) before changing default arguments or shared helpers.
-   - Split deliverables exceeding 4 epics or 25 files into **Wave A** (core contracts + P0 path) and **Wave B** (secondary adapters + P1/P2 polish).
+1. **Wave 0 — Fast Design & Contract Lock (`gemini-plan` + `gemini-workspace`)**
+   - Run `dev_turbo.py domain-pack <targets> --budget-kb 120` (with `RequiresNetworkAccess: false`) to pack full 1–2 hop source & tests into one KV-Cache friendly bundle, plus `design_preflight.py` and `freeze_signatures.py`.
+   - Trace all callers (`dev_turbo.py trace <symbol> --callers-only`) before changing default arguments or shared helpers.
+   - Split deliverables exceeding 20 files into sequential volumes (`<= 20` files each).
 
-2. **Wave 1..N — Zero-Popup Implementation (`gemini-dev-engine` / `gemini-swarm` + `gemini-ponytail`)**
-   - Apply approved spec items faithfully (approved spec overrides YAGNI deletion); use `gemini-ponytail` discipline inside each task to avoid speculative abstractions and tag deliberate trade-offs with `# shortcut: <reason>, <upgrade trigger>`.
-   - Prefer confirmation-free built-in file/search tools and offline `RequiresNetworkAccess: false` scripts (`patch_engine.py`, `dev_turbo.py`).
+2. **Wave 1..N — Zero-Popup Implementation (`gemini-code` or Cloud VM `gemini-swarm`)**
+   - For `<= 10` single-layer files, run `gemini-code` directly on Mac with batched writes (`dev_ast_patch`) and `dev_turbo.py task-tick`.
+   - For `> 10` files or multi-tier (`Agent/BE/FE`) stacks, pack a testable snapshot (`pack_repo_snapshot.py --auto-3hop --cloud-testable`), dispatch parallel Cloud VM workers with byte-identical `[SHARED PREFIX]`, and merge verified `.patch` files atomically via `dev_turbo.py apply-patch`.
+   - Tag any deliberate deferral with `# shortcut: <reason>; upgrade when <measurable trigger>`.
 
-3. **Gate Verification (`dev_turbo.py verify`)**
-   - Run `dev_turbo.py verify <changed_files...> --pytest ... --vitest ...` to verify syntax, file-line caps, zero TS `any`, Markdown doc code-path validity, and `hooks.gate_cmds`.
-   - Audit dependency manifest floor versions whenever newly used library APIs require a newer minor release.
+3. **Gate Verification (`dev_turbo.py verify` + `verify_seams_and_gates.py`)**
+   - Run 1 combined local verify command (`pytest -q --tb=short` + incremental `tsc` / `vitest` + `verify_seams_and_gates.py --repo . --stable-output`).
 
-4. **Cold-Start Quality Review (`gemini-ponytail-review`)**
-   - Inspect `git --no-ext-diff diff` plus connected callers, sibling handlers, target-scale complexity, and test assertions before closing out `artifacts/planner/task.md`.
+4. **Cold-Start Quality Review (`gemini-review`)**
+   - Run `build_3hop_review_pack.py` and dispatch an independent cold-start Cloud Reviewer (`Must fix == 0`) before marking specs `implemented`.
 """
+
+
+def _ensure_devkit_symlink(dry_run: bool = False) -> str:
+    """Safely maintain `~/.gemini-devkit -> DEVKIT_DIR` so skills resolve portably in any repository."""
+    link_path = pathlib.Path.home() / ".gemini-devkit"
+    try:
+        if link_path.is_symlink():
+            current = link_path.resolve()
+            if current == DEVKIT_DIR.resolve():
+                return f"symlink_ok:{link_path} -> {DEVKIT_DIR}"
+            if dry_run:
+                return f"would_update_symlink:{link_path} -> {DEVKIT_DIR}"
+            link_path.unlink()
+            link_path.symlink_to(DEVKIT_DIR)
+            return f"updated_symlink:{link_path} -> {DEVKIT_DIR}"
+        if link_path.exists():
+            return f"preserved_existing_dir:{link_path}"
+        if dry_run:
+            return f"would_create_symlink:{link_path} -> {DEVKIT_DIR}"
+        link_path.symlink_to(DEVKIT_DIR)
+        return f"created_symlink:{link_path} -> {DEVKIT_DIR}"
+    except OSError as exc:
+        return f"symlink_skipped:{exc}"
 
 
 def _resolve_repo_arg(repo_arg: str) -> pathlib.Path:
@@ -80,7 +103,7 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "devkit-verify", "version": "1.3"},
+                "clientInfo": {"name": "devkit-verify", "version": "2.0.0"},
             },
         }
     )
@@ -142,9 +165,17 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
         )
     ]
     tool_names = [t.get("name") for t in tools]
-    required_tools = {"dev_design_pack", "dev_audit_pack", "dev_trace_symbol", "dev_debt_scan"}
+    required_tools = {
+        "dev_design_pack",
+        "dev_domain_pack",
+        "dev_audit_pack",
+        "dev_trace_symbol",
+        "dev_debt_scan",
+        "dev_apply_patch",
+        "dev_task_tick",
+    }
     return {
-        "ok": len(tools) >= 9 and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
+        "ok": len(tools) >= 12 and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
         "tool_count": len(tools),
         "tool_names": tool_names,
         "missing_zero_popup_annotations": missing_zero_popup,
@@ -180,7 +211,7 @@ def _build_all(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]
 
 
 def cmd_init_config(args: argparse.Namespace) -> int:
-    """Scaffold `.gemini-devkit.json` and `.agent/workflows/ponytail-swarm-loop.md` for a target repository."""
+    """Scaffold `.gemini-devkit.json` and `.agent/workflows/devkit-delivery-loop.md` for a target repository."""
     repo_dir = _resolve_repo_arg(args.repo)
     if not repo_dir.is_dir():
         print(json.dumps({"ok": False, "error": f"Repository directory not found: {repo_dir}"}, indent=2))
@@ -271,7 +302,7 @@ def cmd_init_config(args: argparse.Namespace) -> int:
         written.append(str(cfg_path))
 
     if not args.no_workflows:
-        wf_path = repo_dir / ".agent" / "workflows" / "ponytail-swarm-loop.md"
+        wf_path = repo_dir / ".agent" / "workflows" / "devkit-delivery-loop.md"
         if wf_path.is_file() and not args.force:
             skipped.append(str(wf_path))
         else:
@@ -375,6 +406,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
             actions.append("Installed Python packages: mcp, httpx, pytest")
         else:
             actions.append("DevKit venv already has mcp & httpx")
+    actions.append(_ensure_devkit_symlink(dry_run=args.dry_run))
 
     report = env_detector.detect_environment(DEVKIT_DIR, repo_dir=_resolve_repo_arg(args.repo))
     install_hints: dict[str, str] = {}
@@ -416,6 +448,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
+    symlink_status = _ensure_devkit_symlink(dry_run=getattr(args, "dry_run", False))
     _, skill_manifest, rendered_mcp, diff_plan = _build_all(args)
     out = {
         "ok": skill_manifest["ok"],
@@ -423,6 +456,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         "skill_errors": skill_manifest["errors"],
         "mcp_servers_rendered": len(rendered_mcp["servers"]),
         "dist_dir": str(DIST_DIR),
+        "devkit_home_symlink": symlink_status,
         "mcp_actions": {item["name"]: item["action"] for item in diff_plan},
     }
     print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -639,13 +673,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_init = sub.add_parser("init-config", parents=[common], help="Scaffold .gemini-devkit.json and .agent/workflows/")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing .gemini-devkit.json / workflow")
-    p_init.add_argument("--no-workflows", action="store_true", help="Skip creating .agent/workflows/ponytail-swarm-loop.md")
+    p_init.add_argument("--no-workflows", action="store_true", help="Skip creating .agent/workflows/devkit-delivery-loop.md")
 
     p_sync = sub.add_parser("sync-local-skills", parents=[common], help="Mirror DevKit skills into <repo>/.claude/skills/")
     p_sync.add_argument("--target-dir", default=".claude/skills", help="Relative target directory inside repo")
     p_sync.add_argument("--force", action="store_true", help="Overwrite existing skill directories in target-dir")
 
-    sub.add_parser("build", parents=[common], help="Validate/package 13 skills (.zip) and render MCP catalog")
+    sub.add_parser("build", parents=[common], help="Validate/package 9 skills (.zip), link ~/.gemini-devkit & render MCP catalog")
     sub.add_parser("diff", parents=[common], help="Read-only diff against Gemini.app local MCP store")
 
     p_mg = sub.add_parser("manual-guide", parents=[common], help="Export copy-paste manual setup card (zero CUA dependency)")
@@ -660,7 +694,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_is = sub.add_parser("install-skills", parents=[common], help="Import packaged skills into Gemini.app")
     p_is.add_argument("--skill-mode", choices=["ui", "chat-bootstrap", "manual"], default="ui")
 
-    sub.add_parser("verify", parents=[common], help="Verify 13 skill archives and live 9-tool dev-turbo MCP stdio handshake")
+    sub.add_parser("verify", parents=[common], help="Verify 9 skill archives and live 12-tool dev-turbo MCP stdio handshake")
 
     p_all = sub.add_parser("all", parents=[common], help="Run build -> install-mcp -> install-skills -> verify")
     p_all.add_argument("--mode", choices=["cua", "manual"], default="cua")

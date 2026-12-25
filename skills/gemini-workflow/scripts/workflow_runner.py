@@ -187,10 +187,10 @@ def cmd_save(
                 lines.append(f"   - gate: `{gate_cmd}`")
     else:
         lines.extend([
-            "1. **Plan & Preflight** (`gemini-plan`, `gemini-file-ops`):",
+            "1. **Plan & Preflight** (`gemini-plan`, `gemini-workspace`):",
             "   - Run `design_preflight.py` and `freeze_signatures.py`.",
-            "2. **Implement & Verify** (`gemini-dev-engine` / `gemini-swarm`):",
-            "   - gate: `python3 packages/gemini-desktop-devkit/skills/gemini-file-ops/scripts/verify_seams_and_gates.py --repo .`",
+            "2. **Implement & Verify** (`gemini-code` / `gemini-swarm`):",
+            "   - gate: `python3 ${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}/skills/gemini-workspace/scripts/verify_seams_and_gates.py --repo .`",
         ])
 
     out_p = wf_dir / f"{slug}.md"
@@ -228,7 +228,7 @@ def cmd_plan(
         "path": str(wf_p.relative_to(repo)),
         "invoke_swarm": invoke_swarm,
         "swarm_reasons": reasons,
-        "recommended_execution_skill": "gemini-swarm" if invoke_swarm else "gemini-dev-engine",
+        "recommended_execution_skill": "gemini-swarm" if invoke_swarm else "gemini-code",
         "stages": stages,
         "scripts": meta.get("scripts") or [],
     }
