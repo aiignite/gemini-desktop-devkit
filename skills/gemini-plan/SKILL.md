@@ -8,7 +8,7 @@ Contract-first architecture skill (`<= 20` source files per volume). Pair with `
 
 ## 1. Execution Mode Gate (Plan-First vs Combined)
 - **Default Phase 1 Only**: Unless the user explicitly requests combined execution (`规划并实施` / `设计并实施` / `plan and implement`), load ONLY `gemini-plan` + `gemini-workspace`, produce the verified blueprint + HTML preview, and **STOP for user approval**.
-- **Explicit Combined Override**: Co-load `gemini-code` (or `gemini-swarm` if multi-tier `> 10` files) and transition directly from Step 3 into implementation.
+- **Explicit Combined Override**: Co-load `gemini-code` (or `gemini-swarm` if `> 15` files / `>= 3` tiers) and transition directly from Step 3 into implementation.
 
 ## 2. Hard Design Invariants
 - **Zero Guessed Facts**: Every file path, line count (`<= 1,000L` or `.gemini-devkit.json` baseline), API route, ORM column, auth/permission rule, and downstream callee MUST come from deterministic script output—never from memory.
@@ -17,12 +17,9 @@ Contract-first architecture skill (`<= 20` source files per volume). Pair with `
 - **Host Agents & 3D/WebGL**: Only when touching desktop host agents, commercial CAD/CAE/CLI drivers, or 3D/WebGL canvases, read `references/host-agent-and-3d-rules.md`.
 
 ## 3. 3-Step Fast Pipeline
-1. **Step 1 — 1-Turn Domain Pack & Preflight**:
-   - Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>/packages/gemini-desktop-devkit`).
-   - Run 1 chained local command:
-     - `python3 "$DEVKIT/engine/dev_turbo.py" domain-pack <targets> --budget-kb 120 --out "$GEMINI_WORKSPACE_DIR/_domain_pack.md"`
-     - `python3 "$DEVKIT/skills/gemini-plan/scripts/design_preflight.py" --repo . --files <targets>`
-     - `python3 "$DEVKIT/skills/gemini-plan/scripts/freeze_signatures.py" --repo . --files <contracts>`
+1. **Step 1 — 1-Turn Plan Preflight Pack (MCP First, Zero Extra Read Turn)**:
+   - **Preferred (1 MCP Call -> Direct into 1M+ Context)**: Call `dev_plan_pack(targets=[...], contract_files=[...], budget_kb=120)` — runs `domain-pack` + `design_preflight.py` + `freeze_signatures.py` in parallel and returns all facts in 1 turn without writing/re-reading temp files.
+   - **CLI Fallback (if MCP unavailable)**: Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` and run 1 chained command (`domain-pack` + `design_preflight.py` + `freeze_signatures.py`).
    - Inspect only matched local repo skills (`dev_turbo.py skills <keyword>`) and existing doc indexes (`docs/spec-design-index.md` / `docs/INDEX.md` if present).
 2. **Step 2 — Author Executable Blueprint**:
    - Follow `references/blueprint-9section-spec.md`: delta tables + verbatim AST-frozen signatures + target load ($N_{\text{target}}$) + exact file ownership + `1:1` DoD test matrix (`<= 350` lines; `<= 450` lines for multi-wave volumes).

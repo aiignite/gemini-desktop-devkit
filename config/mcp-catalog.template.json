@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.1",
+  "schema_version": "2.3",
   "description": "Declarative local MCP server catalog for Gemini.app Desktop (macOS). Placeholders like ${DEVKIT_DIR}, ${REPO_DIR}, ${HOME}, ${NODE_LTS_BIN}, ${PYTHON_BIN}, ${AGY_FAST_ENTRY}, ${AST_GREP_BIN}, ${AST_GREP_MCP_PY}, ${AST_GREP_MCP_ENTRY}, ${CUA_DRIVER_BIN}, ${PLAYWRIGHT_MCP_ENTRY}, and ${ENV:VAR} are resolved at build/install time.",
   "servers": [
     {
@@ -15,7 +15,7 @@
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1"
       },
-      "description": "Universal <60ms lazy-boot 13-tool zero-popup local dev engine: Gemini 1M+ deterministic domain packing (dev_domain_pack), <0.5s design packing (dev_design_pack), <0.3s 3-hop static audit radar (dev_audit_pack), slice harvesting (dev_pack_slices), all-caller symbol tracing (dev_trace_symbol), shortcut debt ledger (dev_debt_scan), atomic AST patching (dev_ast_patch), Cloud VM .patch merge with Owned-Files gate & rollback (dev_apply_patch), <10ms task ticking (dev_task_tick), multi-role Swarm Overview Pane & Watchdog stall detector (dev_swarm_board), concurrent verification (dev_fast_verify), local swarm dispatch (dev_swarm_dispatch), and safe git diff (dev_git_safe_diff)."
+      "description": "Universal <60ms lazy-boot 17-tool zero-popup local dev engine: parallel batch search (dev_batch_search), compact concurrent checks (dev_run_checks), 1-turn plan preflight (dev_plan_pack), persistent Cloud snapshot packer (dev_snapshot_pack), Gemini 1M+ domain pack (dev_domain_pack), 3-hop static audit radar (dev_audit_pack), slice harvesting (dev_pack_slices), symbol tracing (dev_trace_symbol), debt ledger (dev_debt_scan), atomic AST patch + inline verify & best_effort (dev_ast_patch), Cloud .patch merge (dev_apply_patch), <10ms task tick (dev_task_tick), Swarm Overview sync & Watchdog (dev_swarm_board), concurrent verify + seams (dev_fast_verify), local swarm dispatch (dev_swarm_dispatch), design pack (dev_design_pack), and safe git diff (dev_git_safe_diff)."
     },
     {
       "id": "agy-fast",

@@ -1,6 +1,6 @@
 ---
 name: gemini-code
-description: 'High-integrity coding engine fusing anti-tautological TDD, cross-layer parity, security & lean YAGNI (--lean/--strict). Load for <=10-file implementation, bugfixes, refactors (写代码/修bug/重构/实现功能), or as per-worker contract in gemini-swarm. Skip when Phase 1 planning stops before coding, for read-only reviews, or >10-file multi-tier swarms.'
+description: 'High-integrity coding engine fusing anti-tautological TDD, cross-layer parity, security & lean YAGNI (--lean/--strict). Load for <=15-file implementation, bugfixes, refactors (写代码/修bug/重构/实现功能), or as per-worker contract in gemini-swarm. Skip when Phase 1 planning stops before coding, for read-only reviews, or >15-file multi-tier swarms.'
 ---
 # gemini-code
 
@@ -13,9 +13,9 @@ Phase-2 coding engine unifying engineering integrity, real-persistence TDD, and 
 
 | Scope | Execution Mode | Mandatory Verification |
 |-------|---------------|------------------------|
-| `<= 5` files, single layer | Direct batched local edit | Local tests + `verify_seams_and_gates.py` |
-| `6–10` files, single layer | 2-wave local edit (Core -> API/UI) | Local gates + 1 cold-start `gemini-review` pass |
-| `> 10` files or cross-tier (`Agent/BE/FE`) | Escalate to `gemini-swarm` | Cloud VM worker tests + Local `apply-patch` + `gemini-review` |
+| `<= 5` files, single layer | 1-turn `dev_ast_patch(..., run_verify=True, verify_seams=True)` | Local tests + seams gate |
+| `6–15` files, single/dual layer | 2-wave local `dev_ast_patch(best_effort=True, run_verify=True)` (avoids Cloud bridge tax) | Local gates + 1 cold-start `gemini-review` pass |
+| `> 15` files or `>= 3` weakly-coupled tiers (`Agent/BE/FE`) | Escalate to `gemini-swarm` (or zero-bridge `dev_swarm_dispatch` for 10–15 files with API key) | Cloud VM worker tests + Local `dev_apply_patch` + Wave-3 Dual Red-Team |
 
 ## 2. Hard Coding & Anti-Tautological TDD Invariants
 1. **Verbatim Signatures & Zero Speculative Glue**:
@@ -31,8 +31,8 @@ Phase-2 coding engine unifying engineering integrity, real-persistence TDD, and 
    - Assert real persistence (`SELECT` row count `> 0`, non-null FKs), frozen external spec fixtures, and **negative security/scope guards** (invalid provenance -> HTTP 400 + 0 DB rows; all-empty optional scope filters -> zero cross-project table scan)—never `parse(serialize(x))` self-checks.
    - Never fabricate metrics (`100.0` on zero samples -> return `None` + `no_sample`), never claim an external solver/backend (e.g., `z3_smt`) solely from `importlib.util.find_spec` without executing it, and never leave new `*_agent/` or service helpers unwired from a real runtime entrypoint.
 
-## 3. Batched Execution & Gate Loop
-1. Write/patch all wave files in 1 atomic `dev_ast_patch` or Python batch script; update `task.md` via `dev_turbo.py task-tick`.
-2. Run 1 combined local verify command (`pytest -q --tb=short` + `tsc` / `vitest` + `verify_seams_and_gates.py --repo . --stable-output`). Fix every failure before re-running.
+## 3. 1-Turn Batched Edit+Verify & Gate Loop
+1. Prefer **1-turn edit + verify** via `dev_ast_patch(edits=..., best_effort=True, run_verify=True, verify_pytest=..., verify_seams=True)` (cuts 1 full LLM round-trip per wave); update `task.md` via `dev_task_tick` MCP.
+2. If running additional frontend/monorepo gates, combine via `dev_run_checks` or `dev_fast_verify(include_seams=True)` (CLI fallback only when MCP unavailable). Fix every failure before re-running.
 3. **Pre-`implemented` Parity Gate**: Before marking any blueprint/spec `implemented`, verify every planned `F`-item and DoD clause against the live diff (explicitly split unimplemented items into the next version—zero silent downgrades), test real glue entrypoints (`cli.run_cli`, `app.main:app` + `403` RBAC, new UI panels), and sync any configured static distribution mirrors per `.gemini-devkit.json` with aligned `__version__`.
 4. For `> 5` files or `--strict` changes, invoke `gemini-review` (`Must fix == 0`) before reporting completion.

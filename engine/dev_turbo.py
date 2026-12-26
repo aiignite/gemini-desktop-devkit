@@ -185,27 +185,31 @@ def _ignore_set(cfg: dict[str, Any]) -> set[str]:
     return set(cfg.get("ignore_dirs") or DEFAULT_IGNORE_DIRS)
 
 
+_GIT_LS_CACHE: dict[tuple[str, int, int, int], list[pathlib.Path]] = {}
+
+
 def list_repo_files(repo: pathlib.Path, cfg: dict[str, Any], limit: int = 50000) -> list[pathlib.Path]:
     ignored = _ignore_set(cfg)
-    if (repo / ".git").exists():
+    idx_fp = repo / ".git/index"
+    if idx_fp.is_file():
         try:
+            st = idx_fp.stat()
+            ckey = (str(repo.resolve()), st.st_mtime_ns, st.st_size, limit)
+            if ckey in _GIT_LS_CACHE:
+                return list(_GIT_LS_CACHE[ckey])
             r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=str(repo), capture_output=True, check=False, timeout=15)
             if r.returncode == 0 and r.stdout:
-                out: list[pathlib.Path] = []
-                for raw in r.stdout.split(b"\x00"):
-                    if not raw:
-                        continue
-                    rel = raw.decode("utf-8", "surrogateescape")
-                    parts = rel.split("/")
-                    if parts[-1].startswith(".DS_Store") or any(p in ignored for p in parts[:-1]):
-                        continue
-                    fp = repo / rel
-                    if fp.is_file():
-                        out.append(fp)
-                        if len(out) >= limit:
-                            break
+                out = [
+                    repo / rel
+                    for raw in r.stdout.split(b"\x00")
+                    if raw
+                    for rel in (raw.decode("utf-8", "surrogateescape"),)
+                    if not rel.rsplit("/", 1)[-1].startswith(".DS_Store") and not any(p in ignored for p in rel.split("/")[:-1]) and (repo / rel).is_file()
+                ][:limit]
                 if out:
-                    return out
+                    _GIT_LS_CACHE.clear()
+                    _GIT_LS_CACHE[ckey] = out
+                    return list(out)
         except (OSError, subprocess.SubprocessError):
             pass
     results: list[pathlib.Path] = []

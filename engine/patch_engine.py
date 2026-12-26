@@ -40,6 +40,26 @@ def _safe_resolve(repo: pathlib.Path, rel_path: str) -> pathlib.Path:
     return target
 
 
+def _replace_unique_stripped_block(text: str, old: str, new: str) -> str | None:
+    """Recover from minor indentation/trailing-space drift when a multi-line target is unique after stripping."""
+    old_lines = [ln.strip() for ln in old.splitlines()]
+    if not any(old_lines):
+        return None
+    src_lines = text.splitlines(keepends=True)
+    n = len(old_lines)
+    matches: list[int] = []
+    for i in range(0, len(src_lines) - n + 1):
+        if all(src_lines[i + j].strip() == old_lines[j] for j in range(n)):
+            matches.append(i)
+            if len(matches) > 1:
+                return None
+    if len(matches) != 1:
+        return None
+    pos = matches[0]
+    trailing_nl = "\n" if (src_lines[pos + n - 1].endswith("\n") and not new.endswith("\n")) else ""
+    return "".join(src_lines[:pos]) + new + trailing_nl + "".join(src_lines[pos + n :])
+
+
 def _apply_hunk(text: str, hunk: dict[str, Any]) -> str:
     if "old" in hunk:
         old = str(hunk["old"])
@@ -48,6 +68,10 @@ def _apply_hunk(text: str, hunk: dict[str, Any]) -> str:
             raise ValueError("Hunk 'old' must be non-empty")
         count = text.count(old)
         if count == 0:
+            if not hunk.get("replace_all", False):
+                recovered = _replace_unique_stripped_block(text, old, new)
+                if recovered is not None:
+                    return recovered
             raise ValueError(f"Target literal not found: {old[:80]!r}")
         if count > 1 and not hunk.get("replace_all", False):
             raise ValueError(
@@ -206,8 +230,9 @@ def apply_ast_or_hunk_specs(
     edits: list[dict[str, Any]],
     *,
     dry_run: bool = False,
+    best_effort: bool = False,
 ) -> dict[str, Any]:
-    """Atomically validate and apply a batch of file edits inside `repo`."""
+    """Validate and apply a batch of file edits inside `repo` (atomic by default; partial write on best_effort)."""
     staged: list[tuple[pathlib.Path, str, str, int, int]] = []
     errors: list[dict[str, str]] = []
 
@@ -238,8 +263,8 @@ def apply_ast_or_hunk_specs(
         except Exception as exc:
             errors.append({"index": str(idx), "path": rel, "error": str(exc)})
 
-    if errors:
-        return {"ok": False, "dry_run": dry_run, "files": [], "errors": errors}
+    if errors and not best_effort:
+        return {"ok": False, "dry_run": dry_run, "best_effort": False, "files": [], "errors": errors}
 
     summary: list[dict[str, Any]] = []
     for target, rel, after, old_lines, new_lines in staged:
@@ -255,4 +280,11 @@ def apply_ast_or_hunk_specs(
             }
         )
 
-    return {"ok": True, "dry_run": dry_run, "files": summary, "errors": []}
+    return {
+        "ok": len(errors) == 0,
+        "partial_ok": bool(summary and errors),
+        "dry_run": dry_run,
+        "best_effort": best_effort,
+        "files": summary,
+        "errors": errors,
+    }

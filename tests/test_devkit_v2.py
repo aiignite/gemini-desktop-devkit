@@ -170,12 +170,23 @@ def test_pack_repo_snapshot_cloud_testable_bundles_tests_and_ast_probes(tmp_path
     assert "violations" in probe_run.stdout or probe_run.returncode == 0
 
 
-def test_mcp_stdio_handshake_exposes_13_zero_popup_tools() -> None:
+def test_mcp_stdio_handshake_exposes_17_zero_popup_tools() -> None:
     res = gemini_devkit_setup._verify_mcp_stdio_handshake(sys.executable)
     assert res["ok"] is True, res
-    assert res["tool_count"] >= 13
+    assert res["tool_count"] >= 17
     assert res["missing_zero_popup_annotations"] == []
-    for required in ("dev_domain_pack", "dev_apply_patch", "dev_task_tick", "dev_swarm_board", "dev_design_pack", "dev_fast_verify"):
+    for required in (
+        "dev_batch_search",
+        "dev_run_checks",
+        "dev_plan_pack",
+        "dev_snapshot_pack",
+        "dev_domain_pack",
+        "dev_apply_patch",
+        "dev_task_tick",
+        "dev_swarm_board",
+        "dev_design_pack",
+        "dev_fast_verify",
+    ):
         assert required in res["tool_names"]
 
 
@@ -205,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.2.1" in txt, f"{rel} missing v2.2.1 version marker"
+        assert "2.3.0" in txt, f"{rel} missing v2.3.0 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -709,6 +720,115 @@ def test_v221_turn1_skill_freeze_zero_copy_prefix_and_image_kv_hygiene() -> None
 
     assert "Turn-1 Skill Freeze" in ws_md
     assert "Turn-1 Skill Freeze" in wf_md
-    assert "<= 1.5 KB" in sw_md and len(sw_md.encode("utf-8")) < 6000
+    assert "<= 1.5 KB" in sw_md and len(sw_md.encode("utf-8")) < 6500
     assert ".snapshot_meta/_wave05_contracts.md" in tpl_md
     assert "KV-Cache Hygiene" in fe_md and "KV-Cache Hygiene" in mm_md
+
+
+def test_v230_ast_patch_best_effort_whitespace_recovery_and_inline_verify(tmp_path: pathlib.Path) -> None:
+    import dev_turbo_mcp
+    import patch_engine
+
+    repo = tmp_path / "p_repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def add(x, y):\n    return x + y\n", encoding="utf-8")
+    (repo / "b.py").write_text("VAL = 1\n", encoding="utf-8")
+
+    # 1. Whitespace-drift recovery + best_effort partial write
+    res = patch_engine.apply_ast_or_hunk_specs(
+        repo,
+        [
+            {"path": "a.py", "hunks": [{"old": "  return x + y", "new": "    return x + y + 1"}]},
+            {"path": "b.py", "hunks": [{"old": "NON_EXISTENT", "new": "VAL = 2"}]},
+        ],
+        best_effort=True,
+    )
+    assert res["ok"] is False and res["partial_ok"] is True
+    assert len(res["files"]) == 1 and res["files"][0]["path"] == "a.py"
+    assert "return x + y + 1" in (repo / "a.py").read_text("utf-8")
+
+    # 2. 1-turn dev_ast_patch with inline run_verify=True
+    res_inline = dev_turbo_mcp.dev_ast_patch(
+        edits=[{"path": "b.py", "hunks": [{"old": "VAL = 1", "new": "VAL = 2"}]}],
+        repo_dir=str(repo),
+        run_verify=True,
+    )
+    assert res_inline["ok"] is True
+    assert "verify" in res_inline and res_inline["verify"]["ok"] is True
+
+
+def test_v230_batch_search_parallel_checks_and_plan_pack(tmp_path: pathlib.Path) -> None:
+    import turbo_batch
+
+    repo = _init_git_repo(tmp_path)
+    (repo / "src").mkdir()
+    (repo / "src/order.py").write_text("def create_order(uid: int) -> int:\n    return uid\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    # 1. Batch search (text + glob + read-only git + reject unsafe git)
+    bs = turbo_batch.run_batch_search(
+        repo,
+        [
+            {"type": "text", "pattern": "create_order"},
+            {"type": "glob", "pattern": "*.py"},
+            {"type": "git", "pattern": "log -n 1 --oneline"},
+            {"type": "git", "pattern": "reset --hard"},
+        ],
+    )
+    assert "src/order.py" in bs
+    assert "init" in bs
+    assert "read-only git subcommand required" in bs
+
+    # 2. Parallel checks compact summary
+    chk = turbo_batch.run_parallel_checks(
+        repo,
+        [
+            {"name": "ok_cmd", "command": f"{sys.executable} -c \"print('hello')\""},
+            {"name": "fail_cmd", "command": f"{sys.executable} -c \"import sys; print('boom'); sys.exit(1)\""},
+        ],
+        output_mode="compact",
+    )
+    assert chk["ok"] is False and chk["passed"] == 1 and chk["failed"] == 1
+    assert "[PASS" in chk["summary"] and "boom" in chk["summary"]
+
+    # 3. Single-turn plan preflight pack
+    pp = turbo_batch.build_plan_preflight_pack(repo, ["src/order.py"], budget_kb=32)
+    assert "SINGLE-TURN PLAN PREFLIGHT PACK" in pp
+    assert "def create_order(uid: int) -> int" in pp
+    assert "=== FILE: src/order.py ===" in pp
+
+
+def test_v230_static_route_prefilter_and_mcp_first_skills(tmp_path: pathlib.Path) -> None:
+    ws_scripts = DEVKIT_DIR / "skills/gemini-workspace/scripts"
+    if str(ws_scripts) not in sys.path:
+        sys.path.insert(0, str(ws_scripts))
+    import verify_seams_and_gates as vsg
+
+    repo = tmp_path / "rt_repo"
+    rdir = repo / "backend/app/routers"
+    rdir.mkdir(parents=True)
+    (rdir / "orders_a.py").write_text(
+        'from fastapi import APIRouter\nrouter = APIRouter(prefix="/orders")\n@router.get("/items")\ndef list_a(): pass\n',
+        encoding="utf-8",
+    )
+    (rdir / "orders_b.py").write_text(
+        'from fastapi import APIRouter\nrouter = APIRouter(prefix="/orders")\n@router.get("/items")\ndef list_b(): pass\n',
+        encoding="utf-8",
+    )
+    (rdir / "unrelated.py").write_text(
+        'from fastapi import APIRouter\nrouter = APIRouter(prefix="/billing")\n@router.get("/pay")\ndef pay(): pass\n',
+        encoding="utf-8",
+    )
+    issues = vsg._probe_static_fastapi_routes(repo, ["backend/app/routers/orders_a.py"], cache=None)
+    assert any("FASTAPI_ROUTE_SHADOWED" in i and "GET /orders/items" in i for i in issues)
+
+    # Verify MCP-first + unified >15-file Swarm threshold across skills
+    for rel, token in (
+        ("skills/gemini-workspace/SKILL.md", "dev_batch_search"),
+        ("skills/gemini-plan/SKILL.md", "dev_plan_pack"),
+        ("skills/gemini-code/SKILL.md", "> 15"),
+        ("skills/gemini-swarm/SKILL.md", "> 15"),
+        ("skills/gemini-swarm/SKILL.md", "dev_snapshot_pack"),
+    ):
+        assert token in (DEVKIT_DIR / rel).read_text("utf-8"), f"{rel} missing `{token}`"

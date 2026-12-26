@@ -14,10 +14,10 @@ Unified read-only adversarial review, architecture audit, and technical-debt led
 
 ## 2. Deterministic Context Packing & Cold-Start Cloud Review
 Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>/packages/gemini-desktop-devkit`).
-1. **Local Fact Gathering (1 Command, Zero Popups)**:
-   - For `diff` / `spec`: run `python3 "$DEVKIT/skills/gemini-review/scripts/build_3hop_review_pack.py" --repo . [--base HEAD~1..HEAD | --spec <path>] --out "$GEMINI_WORKSPACE_DIR/review_3hop.md"`.
-   - For `audit`: pack a plain-text or sharded snapshot via `pack_repo_snapshot.py --repo . [--auto-3hop] --out "$GEMINI_WORKSPACE_DIR/audit_snapshot.tar.gz"` + run `dev_turbo.py audit-pack` / `verify_seams_and_gates.py --repo . --all-gates`.
-   - For `debt`: run `python3 "$DEVKIT/engine/dev_turbo.py" debt --repo . --json` (report findings directly; no Cloud subagent needed).
+1. **Local Fact Gathering (Persistent MCP First, Zero Popups)**:
+   - For `diff` / `spec`: run `python3 "$DEVKIT/skills/gemini-review/scripts/build_3hop_review_pack.py" --repo . [--base HEAD~1..HEAD | --spec <path>] --out "$GEMINI_WORKSPACE_DIR/review_3hop.md"` plus `dev_fast_verify(include_seams=True)` / `dev_batch_search` for sibling callers.
+   - For `audit`: call `dev_audit_pack` + `dev_snapshot_pack(out="$GEMINI_WORKSPACE_DIR/audit_snapshot.tar.gz", auto_3hop=True)` + `dev_fast_verify(include_seams=True)` (CLI fallback only if MCP unavailable).
+   - For `debt`: call `dev_debt_scan` MCP (fallback `dev_turbo.py debt --repo . --json`; report directly, no Cloud subagent needed).
 2. **Cold-Start Cloud Subagent Verification (`Author != Reviewer`)**:
    - Upload `$GEMINI_WORKSPACE_DIR/review_3hop.md` (or `audit_snapshot.tar.gz`) zero-token via `client:view_file(AsUri=true)` -> `contrib://...`.
    - Parent NEVER calls Cloud VM `execute_bash`. Spawn 1 (diff/spec) or `<= 3` parallel (audit) pure-Cloud read-only subagents with a **byte-identical `[SHARED PREFIX]`** (KV-Cache friendly) passing the `contrib://...` URI.

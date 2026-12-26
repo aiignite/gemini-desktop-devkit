@@ -230,7 +230,7 @@ def _probe_static_fastapi_routes(
     touched: list[str],
     cache: Any | None = None,
 ) -> list[str]:
-    """<0.15s AST static route-shadowing graph replacing 16.85s `app.main` cold import in fast mode."""
+    """<25ms prefix-prefiltered AST static route-shadowing graph replacing 16.85s `app.main` cold import."""
     touched_routers = [f for f in touched if f.startswith("backend/app/routers/") and f.endswith(".py")]
     if not touched_routers:
         return []
@@ -245,10 +245,46 @@ def _probe_static_fastapi_routes(
     issues: list[str] = []
     new_entries: list[tuple[pathlib.Path, str, object]] = []
 
+    # Step 1: Parse touched routers first to extract their exact route prefixes (usually 1-3 prefixes)
+    touched_prefixes: set[str] = set()
+    scan_all = False
+    for trel in sorted(touched_set):
+        tfp = repo / trel
+        if not tfp.is_file():
+            continue
+        t_routes = _extract_router_static_routes(tfp, trel)
+        if cache is not None:
+            new_entries.append((tfp, trel, t_routes))
+        for route_key, owner in t_routes:
+            parts = route_key.split(" ", 1)
+            path_part = parts[1] if len(parts) == 2 else ""
+            segs = [s for s in path_part.split("/") if s]
+            if segs:
+                touched_prefixes.add("/" + segs[0])
+            else:
+                scan_all = True
+            if route_key in seen:
+                issues.append(f"[FASTAPI_ROUTE_SHADOWED] `{route_key}` registered twice: `{seen[route_key]}` shadows `{owner}`")
+            else:
+                seen[route_key] = owner
+
+    if not seen:
+        return issues
+
+    # Step 2: Substring-prefilter remaining routers so 760 unrelated files skip ast.parse() completely
     for rfp in sorted(routers_dir.rglob("*.py")):
         rrel = str(rfp.relative_to(repo))
+        if rrel in touched_set:
+            continue
         routes = cache.get_file("static_routes", rfp, rrel, ver) if cache is not None else None
         if routes is None:
+            if not scan_all and touched_prefixes:
+                try:
+                    raw_txt = rfp.read_text("utf-8", errors="ignore")
+                except OSError:
+                    continue
+                if not any(pref in raw_txt for pref in touched_prefixes):
+                    continue
             routes = _extract_router_static_routes(rfp, rrel)
             if cache is not None:
                 new_entries.append((rfp, rrel, routes))

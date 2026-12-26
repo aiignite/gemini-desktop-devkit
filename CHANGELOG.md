@@ -2,6 +2,23 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.0] - 2026-12-27
+
+### Added & Optimized — Antigravity-Parity Round-Trip Speed & Persistent 17-Tool Zero-Popup MCP
+- **1-Turn Edit + Inline Verify & `best_effort` Patching (`engine/patch_engine.py` + `dev_turbo_mcp.py`)**:
+  - Added `best_effort=True` partial-write support and unique stripped-line whitespace-drift recovery to `apply_ast_or_hunk_specs` so a single whitespace miss no longer discards 5 valid file edits.
+  - Added inline `run_verify` / `verify_pytest` / `verify_vitest` / `verify_tsc` / `verify_seams` to `dev_ast_patch` (and `include_seams` to `dev_fast_verify`), cutting edit->verify cycles from 2 LLM round-trips down to **1 turn**—matching Antigravity's `agy-fast apply_edits(verify=...)`.
+- **4 New Persistent Zero-Popup MCP Tools (`engine/turbo_batch.py`, `13 -> 17` Tools)**:
+  - `dev_batch_search`: runs up to 20 parallel `text`/`regex`/`glob`/read-only `git` queries in 1 call (parity with `agy-fast batch_search`).
+  - `dev_run_checks`: concurrent non-interactive command runner returning compact 1-line PASS summaries + bounded failure logs (parity with `agy-fast run_checks`).
+  - `dev_plan_pack`: single-turn `/plan` preflight combining `domain-pack` + `design_preflight.py` + `freeze_signatures.py` in parallel directly into Gemini's 1M+ context (eliminating the write-then-read extra turn).
+  - `dev_snapshot_pack`: persistent MCP wrapper for `pack_repo_snapshot.py`, avoiding cold CLI subprocesses and `Checking command status` polls.
+- **Prefix-Prefiltered Static Route Probe & `.git/index` Cache (`verify_seams_and_gates.py`, `dev_turbo.py`)**:
+  - `_probe_static_fastapi_routes` now extracts exact route prefixes from touched routers first and substring-prefilters remaining routers before `ast.parse()`, cutting cold 761-router scans from 1.2s–9.7s down to ~20ms.
+  - Added in-process `.git/index` `(mtime_ns, size)` memoization to `dev_turbo.list_repo_files()` (`< 1ms` repeat calls in persistent MCP).
+- **MCP-First Skills & Unified `> 15`-File Gemini Cloud Swarm Threshold (`gemini-workspace`, `gemini-plan`, `gemini-code`, `gemini-swarm`, `gemini-review`)**:
+  - Switched all 5 core skills to **Persistent MCP First, CLI Fallback Only** and unified the Cloud Swarm escalation threshold at **`> 15` files or `>= 3` weakly-coupled tiers** across `gemini-code`, `gemini-swarm`, and `gemini-workflow` to avoid paying the 10-step Cloud bridge tax on medium tasks.
+
 ## [2.2.1] - 2026-12-27
 
 ### Performance & KV-Cache Optimization — Full Remediation of `/ponytail-audit` (13 Findings)

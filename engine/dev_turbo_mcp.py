@@ -57,6 +57,12 @@ def _v2():
     return dev_turbo_v2
 
 
+def _batch():
+    import turbo_batch
+
+    return turbo_batch
+
+
 ZERO_POPUP_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=True,
     destructiveHint=False,
@@ -279,21 +285,47 @@ def dev_debt_scan(
 
 
 @mcp.tool(
-    description="Atomic multi-file writer & AST/anchor-hunk patcher (<30ms).",
+    description="Atomic multi-file patcher (<30ms) with best_effort, whitespace recovery & optional inline verify.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_ast_patch(
     edits: list[dict[str, Any]],
     repo_dir: str = "",
     dry_run: bool = False,
+    best_effort: bool = False,
+    run_verify: bool = False,
+    verify_pytest: str = "",
+    verify_vitest: str = "",
+    verify_tsc: bool | None = None,
+    verify_seams: bool = False,
 ) -> dict[str, Any]:
-    _, patch_engine = _engines()
+    dev_turbo, patch_engine = _engines()
     repo = _resolve_repo(repo_dir)
-    return patch_engine.apply_ast_or_hunk_specs(repo, edits, dry_run=dry_run)
+    res = patch_engine.apply_ast_or_hunk_specs(repo, edits, dry_run=dry_run, best_effort=best_effort)
+    should_verify = (
+        not dry_run
+        and (res.get("ok") or res.get("partial_ok"))
+        and (run_verify or bool(verify_pytest) or bool(verify_vitest) or verify_tsc is True or verify_seams)
+    )
+    if should_verify:
+        touched = [str(f["path"]) for f in res.get("files") or [] if f.get("path")]
+        v_res = dev_turbo.run_verify(
+            repo,
+            files=touched,
+            pytest_args=verify_pytest,
+            vitest_args=verify_vitest,
+            run_tsc=verify_tsc,
+        )
+        if verify_seams:
+            v_res["seams"] = _batch().run_seam_verify(repo, files=touched)
+            v_res["ok"] = bool(v_res.get("ok")) and bool(v_res["seams"].get("ok"))
+        res["verify"] = v_res
+        res["ok"] = bool(res.get("ok")) and bool(v_res.get("ok"))
+    return res
 
 
 @mcp.tool(
-    description="Concurrent verify gate: syntax, ruff F821, guardrails, gate_cmds, pytest/vitest/tsc.",
+    description="Concurrent verify gate: syntax, ruff F821, guardrails, gate_cmds, pytest/vitest/tsc + optional seams.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_fast_verify(
@@ -301,17 +333,22 @@ def dev_fast_verify(
     pytest_args: str = "",
     vitest_args: str = "",
     tsc: bool | None = None,
+    include_seams: bool = False,
     repo_dir: str = "",
 ) -> dict[str, Any]:
     dev_turbo, _ = _engines()
     repo = _resolve_repo(repo_dir)
-    return dev_turbo.run_verify(
+    res = dev_turbo.run_verify(
         repo,
         files=files or [],
         pytest_args=pytest_args,
         vitest_args=vitest_args,
         run_tsc=tsc,
     )
+    if include_seams:
+        res["seams"] = _batch().run_seam_verify(repo, files=files or [])
+        res["ok"] = bool(res.get("ok")) and bool(res["seams"].get("ok"))
+    return res
 
 
 async def dispatch_swarm_workers(
@@ -593,6 +630,88 @@ def dev_swarm_board(
         stall_timeout_sec=stall_timeout_sec,
         sync_task=sync_task,
         render_html=render_html,
+    )
+
+
+@mcp.tool(
+    description="Parallel multi-query search (<=20 text/regex/glob/read-only git queries in 1 call).",
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_batch_search(
+    queries: list[dict[str, Any]],
+    repo_dir: str = "",
+    max_chars: int = 24000,
+) -> str:
+    return _batch().run_batch_search(_resolve_repo(repo_dir), queries=queries, max_chars=max_chars)
+
+
+@mcp.tool(
+    description="Concurrent non-interactive command runner with compact 1-line PASS summaries.",
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_run_checks(
+    commands: list[dict[str, Any]],
+    output_mode: str = "compact",
+    concurrency: int = 4,
+    timeout_sec: int = 60,
+    repo_dir: str = "",
+) -> dict[str, Any]:
+    return _batch().run_parallel_checks(
+        _resolve_repo(repo_dir),
+        commands=commands,
+        output_mode=output_mode,
+        concurrency=concurrency,
+        timeout_sec=timeout_sec,
+    )
+
+
+@mcp.tool(
+    description="1-turn /plan preflight pack: domain-pack + design_preflight + AST freeze_signatures in 1 call.",
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_plan_pack(
+    targets: list[str],
+    contract_files: list[str] | None = None,
+    budget_kb: int = 120,
+    include_tests: bool = True,
+    max_hops: int = 2,
+    out_path: str = "",
+    repo_dir: str = "",
+) -> str:
+    return _batch().build_plan_preflight_pack(
+        _resolve_repo(repo_dir),
+        targets=targets,
+        contract_files=contract_files,
+        budget_kb=budget_kb,
+        include_tests=include_tests,
+        max_hops=max_hops,
+        out_path=out_path,
+    )
+
+
+@mcp.tool(
+    description="Pack deterministic Cloud VM snapshot (.tar.gz or bundle-md) via persistent MCP.",
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_snapshot_pack(
+    out: str,
+    scope: list[str] | None = None,
+    auto_3hop: bool = True,
+    cloud_testable: bool = False,
+    extra_files: list[str] | None = None,
+    base: str = "HEAD",
+    fmt: str = "auto",
+    repo_dir: str = "",
+) -> dict[str, Any]:
+    return _batch().run_snapshot_pack(
+        _resolve_repo(repo_dir),
+        out=out,
+        scope=scope,
+        auto_3hop=auto_3hop,
+        cloud_testable=cloud_testable,
+        extra_files=extra_files,
+        base=base,
+        fmt=fmt,
     )
 
 
