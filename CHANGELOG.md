@@ -2,6 +2,19 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.2.1] - 2026-12-27
+
+### Performance & KV-Cache Optimization — Full Remediation of `/ponytail-audit` (13 Findings)
+- **True Prefix KV-Cache Hit Rate (`engine/dev_turbo_mcp.py` + `skills/gemini-swarm/` + `gemini-workspace` / `gemini-workflow`)**:
+  - Fixed `dispatch_swarm_workers` inverted prompt order: moved byte-identical `contracts_md` into the shared `system` prompt (with Anthropic `cache_control: {"type": "ephemeral"}`) and placed per-worker instructions strictly at the bottom so sibling workers share Prefix KV-Cache.
+  - Replaced `<= 12 KB` copy-pasted contracts in `worker-prompt-template.md` with a **Zero-Copy `<= 1.5 KB` `[SHARED PREFIX]`** pointing to `.snapshot_meta/_wave05_contracts.md`, cutting `@lead` output-token generation by ~90% and eliminating 1-char copy drift.
+  - Restored the **Turn-1 Skill Freeze** rule in `gemini-workspace` & `gemini-workflow`, added **Multimodal KV-Cache Hygiene** (`>100k` token / bulk screenshot subagent delegation) to `gemini-frontend` & `gemini-multimodal`, slimmed `gemini-swarm/SKILL.md` by ~40%, and shortened all 13 MCP tool descriptions to reduce per-turn tool schema overhead.
+- **`domain-pack` Budget Priority & Infra Compaction (`engine/dev_turbo_v2.py`)**:
+  - Excluded redundant `AGENTS.md`/`CLAUDE.md` by default (`--include-rules` opt-in), prioritized **1-hop same-domain imports > 1-hop other > 2-hop** (stopping alphabetical `config.py` from starving domain models), and automatically compacted oversized (`> 24 KB`) non-seed infra Python dependencies into AST outlines while preserving lexicographic KV-Cache output stability.
+- **20× Snapshot Speedup, Full Repo Enumeration & Concurrent Gates (`pack_repo_snapshot.py`, `dev_turbo.py`, `audit_engine.py`, `build_3hop_review_pack.py`)**:
+  - Eliminated the `O(T * M)` nested `rglob()` inside `pack_repo_snapshot.py --cloud-testable` via single-pass pre-indexed test matching, and upgraded snapshot cache hashing to content SHA-256 (for `<= 300` files) including 2-hop callee bodies.
+  - Replaced `dev_turbo.py::list_repo_files(limit=8000)` with `git ls-files` (cap `50,000`), parallelized `hooks.gate_cmds` inside `run_verify`'s thread pool, removed volatile `elapsed_ms` from `audit-pack` stdout, cached the `md_to_canvas_html` module in `dev_turbo_v2.py`, and generalized `--spec` API route matching in `build_3hop_review_pack.py`.
+
 ## [2.2.0] - 2026-12-26
 
 ### Changed — Gemini-Native Swarm Roster ("3 Mandatory Core + 1 On-Demand") & Mandatory Wave-3 Dual Red-Team Gate

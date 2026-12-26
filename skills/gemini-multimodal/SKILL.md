@@ -17,6 +17,6 @@ Use when generating, editing, or reviewing images, TTS audio, or video clips:
 1. **Standard Archival Layout**: Save generated assets under `<repo>/outputs/inbox/<YYYY-MM-DD>-<slug>/` (or user-specified output path) with a concise `manifest.json` recording prompt/source, dimensions/duration, and format.
 2. **Objective Local Media Verification (1 Command)**:
    - Check file integrity, resolution, codec, and duration via `ffprobe` / `file` / Python PIL (never assume a generated asset is valid without checking non-zero bytes and dimensions).
-3. **Visual Spot-Check**:
-   - Inspect generated key images/thumbnails with Gemini vision to verify text legibility, framing, aspect ratio, and absence of visual artifacts before presenting to the user.
+3. **Visual Spot-Check (KV-Cache Hygiene)**:
+   - In short sessions (`< 100k` tokens), spot-check `<= 2` key images/thumbnails directly with Gemini vision; in long sessions (`> 100k` tokens) or bulk media QA, delegate image inspection to a read-only Cloud subagent returning text-only verdicts to avoid multimodal KV-cache resets. Verify text legibility, framing, aspect ratio, and absence of visual artifacts before presenting to the user.
    - Present final visual artifacts via `client:view_file(AsUri=true)` or clean file links.

@@ -235,6 +235,17 @@ def _discover_auto_3hop_scope(
 
     imports_1hop: set[str] = set()
     domain_tests: set[str] = set()
+    # Pre-index test files ONCE in memory (O(M) instead of O(T*M) nested rglob per touched file!)
+    indexed_tests: list[tuple[str, str]] = []
+    if cloud_testable:
+        for root_name in ("tests", "backend/tests"):
+            troot = repo / root_name
+            if troot.is_dir():
+                for tf in sorted(troot.rglob("*.py")):
+                    tname = tf.name.lower()
+                    if "test" in tname:
+                        indexed_tests.append((tname, str(tf.relative_to(repo))))
+
     import_re = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_.]+)", re.M)
     for rel in sorted(touched):
         fp = repo / rel
@@ -257,12 +268,15 @@ def _discover_auto_3hop_scope(
         ):
             if (repo / tcand).is_file():
                 domain_tests.add(tcand)
-        if cloud_testable:
-            for root_name in ("tests", "backend/tests"):
-                troot = repo / root_name
-                if troot.is_dir():
-                    for matched in sorted(troot.rglob(f"*test*{stem}*.py"))[:6]:
-                        domain_tests.add(str(matched.relative_to(repo)))
+        if cloud_testable and indexed_tests:
+            low_stem = stem.lower()
+            matched_cnt = 0
+            for tname, trel in indexed_tests:
+                if low_stem in tname:
+                    domain_tests.add(trel)
+                    matched_cnt += 1
+                    if matched_cnt >= 6:
+                        break
 
     ordered: list[str] = []
     seen: set[str] = set()
@@ -284,20 +298,29 @@ def _compute_snapshot_input_hash(
     extra_files: list[str],
     max_part_mb: float,
     out_format: str = "tar.gz",
+    callee_bytes: bytes = b"",
 ) -> str:
     import hashlib
     h = hashlib.sha256()
-    h.update(f"snap_v2|fmt={out_format}|part={max_part_mb}".encode("utf-8"))
+    h.update(f"snap_v3|fmt={out_format}|part={max_part_mb}".encode("utf-8"))
+    use_content_hash = len(selected) <= 300
     for rel, fp, sz in selected:
         try:
-            st = fp.stat()
-            h.update(f"|f:{rel}:{st.st_mtime_ns}:{sz}".encode("utf-8", "surrogateescape"))
+            if use_content_hash:
+                fh = hashlib.sha256(fp.read_bytes()).hexdigest()[:16]
+                h.update(f"|f:{rel}:{sz}:{fh}".encode("utf-8", "surrogateescape"))
+            else:
+                st = fp.stat()
+                h.update(f"|f:{rel}:{st.st_mtime_ns}:{sz}".encode("utf-8", "surrogateescape"))
         except OSError:
             pass
     h.update(b"|st:")
     h.update(hashlib.sha256(status_bytes).digest())
     h.update(b"|df:")
     h.update(hashlib.sha256(diff_bytes).digest())
+    if callee_bytes:
+        h.update(b"|cal:")
+        h.update(hashlib.sha256(callee_bytes).digest())
     for ef in sorted(extra_files):
         ep = pathlib.Path(ef).expanduser().resolve()
         if ep.is_file():
@@ -404,7 +427,16 @@ def main() -> int:
     out_format = ns.format
     if out_format == "auto":
         out_format = "bundle-md" if out_p.suffix.lower() in {".md", ".txt"} else "tar.gz"
-    snap_hash = _compute_snapshot_input_hash(selected, status_bytes, diff_bytes, extra_files, ns.max_part_mb, out_format)
+    callee_md = _extract_2hop_callee_bodies(repo, selected) if (out_format == "bundle-md" and ns.auto_3hop) else ""
+    snap_hash = _compute_snapshot_input_hash(
+        selected,
+        status_bytes,
+        diff_bytes,
+        extra_files,
+        ns.max_part_mb,
+        out_format,
+        callee_bytes=callee_md.encode("utf-8") if callee_md else b"",
+    )
     cache_hit = False
     archive_records: list[dict[str, object]] = []
     total_shards = len(shards)
@@ -444,11 +476,9 @@ def main() -> int:
                             if ep.is_file():
                                 out_fh.write(f"=== FILE: .snapshot_meta/{ep.name} ===\n")
                                 out_fh.write(ep.read_text("utf-8", errors="replace").rstrip("\n") + "\n\n")
-                        if ns.auto_3hop:
-                            callee_md = _extract_2hop_callee_bodies(repo, selected)
-                            if callee_md.strip():
-                                out_fh.write("=== FILE: .snapshot_meta/callee_bodies_2hop.md ===\n")
-                                out_fh.write(callee_md.rstrip("\n") + "\n\n")
+                        if callee_md.strip():
+                            out_fh.write("=== FILE: .snapshot_meta/callee_bodies_2hop.md ===\n")
+                            out_fh.write(callee_md.rstrip("\n") + "\n\n")
                     for rel, fp, _ in items:
                         out_fh.write(f"=== FILE: {rel} ===\n")
                         out_fh.write(fp.read_text("utf-8", errors="replace").rstrip("\n") + "\n\n")

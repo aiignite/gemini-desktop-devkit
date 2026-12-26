@@ -159,40 +159,23 @@ def check_doc_code_paths(repo: pathlib.Path, doc_files: list[str]) -> list[str]:
 def load_devkit_config(repo: pathlib.Path) -> dict[str, Any]:
     cfg_path = repo / ".gemini-devkit.json"
     base: dict[str, Any] = {
-        "project_name": repo.name,
-        "map_output": "docs/AI_MAP.md",
-        "skill_roots": list(DEFAULT_SKILL_ROOTS),
-        "doc_roots": ["docs", "README.md", "AGENTS.md", "CLAUDE.md"],
+        "project_name": repo.name, "map_output": "docs/AI_MAP.md",
+        "skill_roots": list(DEFAULT_SKILL_ROOTS), "doc_roots": ["docs", "README.md", "AGENTS.md", "CLAUDE.md"],
         "ignore_dirs": sorted(DEFAULT_IGNORE_DIRS),
         "verify_lanes": {
-            "python_syntax": True,
-            "ruff_undefined": "ruff check --select F821 {py_files}",
-            "tsc": "",
-            "pytest": "pytest {pytest_args} -q",
-            "vitest": "npx vitest run {vitest_args}",
+            "python_syntax": True, "ruff_undefined": "ruff check --select F821 {py_files}",
+            "tsc": "", "pytest": "pytest {pytest_args} -q", "vitest": "npx vitest run {vitest_args}",
         },
         "guardrails": {
-            "max_new_file_lines": 1000,
-            "monolith_baseline": "",
-            "forbid_ts_any": True,
-            "check_ts_relative_imports": True,
-            "check_doc_code_paths": True,
+            "max_new_file_lines": 1000, "monolith_baseline": "", "forbid_ts_any": True,
+            "check_ts_relative_imports": True, "check_doc_code_paths": True,
         },
-        "hooks": {
-            "design_pack_cmd": "",
-            "audit_pack_cmd": "",
-            "verify_cmd": "",
-            "gate_cmds": [],
-        },
+        "hooks": {"design_pack_cmd": "", "audit_pack_cmd": "", "verify_cmd": "", "gate_cmds": []},
     }
     if cfg_path.is_file():
         try:
-            user_cfg = json.loads(cfg_path.read_text("utf-8"))
-            for k, v in user_cfg.items():
-                if isinstance(v, dict) and isinstance(base.get(k), dict):
-                    base[k] = {**base[k], **v}
-                else:
-                    base[k] = v
+            for k, v in json.loads(cfg_path.read_text("utf-8")).items():
+                base[k] = {**base[k], **v} if (isinstance(v, dict) and isinstance(base.get(k), dict)) else v
         except Exception:
             pass
     return base
@@ -202,17 +185,37 @@ def _ignore_set(cfg: dict[str, Any]) -> set[str]:
     return set(cfg.get("ignore_dirs") or DEFAULT_IGNORE_DIRS)
 
 
-def list_repo_files(repo: pathlib.Path, cfg: dict[str, Any], limit: int = 8000) -> list[pathlib.Path]:
+def list_repo_files(repo: pathlib.Path, cfg: dict[str, Any], limit: int = 50000) -> list[pathlib.Path]:
     ignored = _ignore_set(cfg)
+    if (repo / ".git").exists():
+        try:
+            r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=str(repo), capture_output=True, check=False, timeout=15)
+            if r.returncode == 0 and r.stdout:
+                out: list[pathlib.Path] = []
+                for raw in r.stdout.split(b"\x00"):
+                    if not raw:
+                        continue
+                    rel = raw.decode("utf-8", "surrogateescape")
+                    parts = rel.split("/")
+                    if parts[-1].startswith(".DS_Store") or any(p in ignored for p in parts[:-1]):
+                        continue
+                    fp = repo / rel
+                    if fp.is_file():
+                        out.append(fp)
+                        if len(out) >= limit:
+                            break
+                if out:
+                    return out
+        except (OSError, subprocess.SubprocessError):
+            pass
     results: list[pathlib.Path] = []
     for root, dirs, files in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if d not in ignored and not d.startswith(".git"))
         for fname in sorted(files):
-            if fname.startswith(".DS_Store"):
-                continue
-            results.append(pathlib.Path(root) / fname)
-            if len(results) >= limit:
-                return results
+            if not fname.startswith(".DS_Store"):
+                results.append(pathlib.Path(root) / fname)
+                if len(results) >= limit:
+                    return results
     return results
 
 
@@ -682,8 +685,7 @@ def _run_gate_cmds(
     if not gate_specs:
         return [], []
     files_str = " ".join(shlex.quote(f) for f in target_files)
-    results: list[dict[str, Any]] = []
-    issues: list[str] = []
+    runnable: list[tuple[int, str, str]] = []
 
     for idx, spec in enumerate(gate_specs, 1):
         if isinstance(spec, str):
@@ -706,22 +708,39 @@ def _run_gate_cmds(
             continue
         if prefixes and not target_files and not always:
             continue
-
         rendered = cmd_tpl.format(repo=shlex.quote(str(repo)), files=files_str).strip()
+        runnable.append((idx, name, rendered))
+
+    if not runnable:
+        return [], []
+
+    def _exec_gate(item: tuple[int, str, str]) -> tuple[int, dict[str, Any], str | None]:
+        idx, name, rendered = item
         st = time.monotonic()
         r = subprocess.run(rendered, shell=True, cwd=str(repo), capture_output=True, text=True, timeout=90)
         out = (r.stdout + ("\n" + r.stderr if r.stderr else "")).strip()
         ok = r.returncode == 0
-        results.append({
+        rec = {
             "name": name,
             "ok": ok,
             "command": rendered,
             "returncode": r.returncode,
             "elapsed_sec": round(time.monotonic() - st, 2),
             "output": out[-1200:],
-        })
-        if not ok:
-            issues.append(f"gate[{name}]: " + (out[-600:] or f"exited with code {r.returncode}"))
+        }
+        issue = None if ok else (f"gate[{name}]: " + (out[-600:] or f"exited with code {r.returncode}"))
+        return idx, rec, issue
+
+    ordered_out: list[tuple[int, dict[str, Any], str | None]] = []
+    max_w = min(4, len(runnable))
+    if max_w == 1:
+        ordered_out.append(_exec_gate(runnable[0]))
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
+            ordered_out = sorted(ex.map(_exec_gate, runnable), key=lambda x: x[0])
+
+    results = [rec for _, rec, _ in ordered_out]
+    issues = [iss for _, _, iss in ordered_out if iss]
     return results, issues
 
 
@@ -848,8 +867,8 @@ def run_verify(
             "output": out[-1600:],
         }
 
-    futures: dict[str, concurrent.futures.Future[dict[str, Any]]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+    futures: dict[str, concurrent.futures.Future[Any]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
         futures["static"] = ex.submit(_lane_static)
         if safe_pytest:
             pt_tpl = str(lanes_cfg.get("pytest") or "pytest {pytest_args} -q")
@@ -861,17 +880,20 @@ def run_verify(
         should_tsc = run_tsc if run_tsc is not None else bool(ts_files and tsc_cmd)
         if should_tsc and tsc_cmd:
             futures["tsc"] = ex.submit(_lane_cmd, "tsc", tsc_cmd)
+        if gate_specs:
+            futures["_gates"] = ex.submit(_run_gate_cmds, repo, gate_specs, target_files)
 
         for name, fut in futures.items():
             res = fut.result()
-            lane_results[name] = res
-            if name == "static":
-                issues.extend(res.get("issues", []))
-
-    gate_results, gate_issues = _run_gate_cmds(repo, gate_specs, target_files)
-    if gate_results:
-        lane_results["gates"] = {"ok": len(gate_issues) == 0, "gates": gate_results}
-        issues.extend(gate_issues)
+            if name == "_gates":
+                gate_results, gate_issues = res
+                if gate_results:
+                    lane_results["gates"] = {"ok": len(gate_issues) == 0, "gates": gate_results}
+                    issues.extend(gate_issues)
+            else:
+                lane_results[name] = res
+                if name == "static":
+                    issues.extend(res.get("issues", []))
 
     return {
         "ok": all(v.get("ok", False) for v in lane_results.values()),

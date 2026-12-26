@@ -172,7 +172,7 @@ async def _call_worker_llm(
             "model": cfg["model"],
             "max_tokens": 16384,
             "temperature": 0.1,
-            "system": system_prompt,
+            "system": [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": user_prompt}],
         }
         async with httpx.AsyncClient(timeout=req_timeout) as client:
@@ -199,10 +199,7 @@ async def _call_worker_llm(
 
 
 @mcp.tool(
-    description=(
-        "One-shot <0.5s repository Design & Contract Pack. Returns matched local skills, "
-        "symbol outlines, and target file contracts in a single call."
-    ),
+    description="Fast <0.5s design pack: matched local skills, symbol outlines & contracts.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_design_pack(
@@ -217,12 +214,7 @@ def dev_design_pack(
 
 
 @mcp.tool(
-    description=(
-        "One-shot <0.3s 3-hop Static Audit Radar (Entry -> Core -> Sink + Frontend + Tests). "
-        "Extracts AGENTS.md/CLAUDE.md house rules & manifests, runs Python AST anti-pattern checks "
-        "(async blocking I/O, N+1 SQL, hot-path DDL, strict UTF-8, bigint bit-peel loops), and flags "
-        "3D WebGL material/clipping traps, missing shortcut triggers, and zero-import dead TS/TSX files."
-    ),
+    description="3-hop static audit radar: house rules, AST anti-patterns, WebGL/UX & dead TS files.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_audit_pack(
@@ -236,10 +228,7 @@ def dev_audit_pack(
 
 
 @mcp.tool(
-    description=(
-        "Batch multi-file outline, targeted line-range slices ('src/app.ts:10-90,120-180'), "
-        "and denoised ripgrep anchor packer with a 32KB budget."
-    ),
+    description="Pack multi-file outlines, line slices ('a.ts:10-90'), and ripgrep matches (<=32KB).",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_pack_slices(
@@ -255,10 +244,7 @@ def dev_pack_slices(
 
 
 @mcp.tool(
-    description=(
-        "Denoised symbol call-chain tracer across the repository. Tags each match as `[DEF]` or `[CALL]`, "
-        "and optionally filters to `callers_only=True` for All-Caller & Sibling-Handler audits."
-    ),
+    description="Denoised symbol tracer tagging [DEF]/[CALL] with optional callers_only filter.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_trace_symbol(
@@ -280,10 +266,7 @@ def dev_trace_symbol(
 
 
 @mcp.tool(
-    description=(
-        "Scan repository `# shortcut:` / `// shortcut:` / `ponytail:` technical debt ledger and flag "
-        "entries missing explicit upgrade triggers."
-    ),
+    description="Scan shortcut:/ponytail: technical debt ledger and missing upgrade triggers.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_debt_scan(
@@ -296,11 +279,7 @@ def dev_debt_scan(
 
 
 @mcp.tool(
-    description=(
-        "Zero-line-number atomic multi-file writer & AST/anchor-hunk patcher (<30ms). "
-        "Supports full `content`, `hunks` (old/new, insert_after, start_anchor/end_anchor), "
-        "and `ast_ops` (replace_py_symbol, append_py_class_member, replace_ts_symbol, add_import)."
-    ),
+    description="Atomic multi-file writer & AST/anchor-hunk patcher (<30ms).",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_ast_patch(
@@ -314,10 +293,7 @@ def dev_ast_patch(
 
 
 @mcp.tool(
-    description=(
-        "Concurrent verification gate: runs Python syntax, Ruff undefined-symbol check, "
-        "file-size/TS-`any`/doc-code-path guardrails, `hooks.gate_cmds`, plus optional pytest, vitest, and tsc lanes."
-    ),
+    description="Concurrent verify gate: syntax, ruff F821, guardrails, gate_cmds, pytest/vitest/tsc.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_fast_verify(
@@ -357,11 +333,14 @@ async def dispatch_swarm_workers(
     bundle_dir = repo / ".tmp_agent" / "swarm_bundles"
     bundle_dir.mkdir(parents=True, exist_ok=True)
 
-    sys_prompt = (
+    shared_sys = (
         "You are an autonomous codegen worker. Return ONLY a single valid JSON array `[...]` "
         "compatible with `dev_ast_patch` (`content` for new files, `hunks` or `ast_ops` for existing files). "
         "Respect owned_files strictly and keep files clean, well-typed, and <= 1000 lines."
     )
+    if contracts_md:
+        # Place byte-identical shared contracts in system prompt so ALL sibling workers hit Prefix KV-Cache
+        shared_sys = f"{shared_sys}\n\n## Locked Shared Contracts\n{contracts_md}"
 
     prepared: list[tuple[str, list[str], str, pathlib.Path]] = []
     for idx, w in enumerate(workers, 1):
@@ -372,12 +351,13 @@ async def dispatch_swarm_workers(
             if (w.get("outline_files") or w.get("slices"))
             else ""
         )
+        # Keep shared prefix at top if contracts exist, worker-specific assignment strictly at bottom
         u_prompt = "\n\n".join(
             p
             for p in [
+                f"## Shared Contract Digest\n(See system prompt Locked Shared Contracts)" if contracts_md else "",
                 f"# Worker `{w_name}`\nOwned files: `{owned}`",
                 f"## Task Instructions\n{w.get('instructions', '')}",
-                f"## Locked Contracts\n{contracts_md}" if contracts_md else "",
                 f"## Local File Slices\n{slice_text}" if slice_text else "",
                 "Output ONLY a JSON array `[...]` of file edits.",
             ]
@@ -406,7 +386,7 @@ async def dispatch_swarm_workers(
         wt0 = time.monotonic()
         try:
             raw = await asyncio.wait_for(
-                _call_worker_llm(llm_cfg, sys_prompt, u_prompt, timeout_sec=worker_timeout),
+                _call_worker_llm(llm_cfg, shared_sys, u_prompt, timeout_sec=worker_timeout),
                 timeout=worker_timeout,
             )
             edits = _extract_json_array(raw)
@@ -463,11 +443,7 @@ async def dispatch_swarm_workers(
 
 
 @mcp.tool(
-    description=(
-        "Local-Disk Parallel Swarm Worker Dispatcher. Stages worker bundles locally, calls LLM streams "
-        "concurrently with per-worker timeout isolation (never hangs the whole wave), enforces disjoint owned_files, "
-        "writes atomically, and returns partial-quorum status."
-    ),
+    description="Parallel local LLM worker dispatcher with KV-cached shared contracts & per-worker timeout.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 async def dev_swarm_dispatch(
@@ -489,7 +465,7 @@ async def dev_swarm_dispatch(
 
 
 @mcp.tool(
-    description="Safe read-only Git diff (`--no-ext-diff`) bypassing global `.gitconfig` external-diff crashes.",
+    description="Safe read-only git diff (--no-ext-diff).",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_git_safe_diff(
@@ -516,10 +492,7 @@ def dev_git_safe_diff(
 
 
 @mcp.tool(
-    description=(
-        "Full-source 1-2 hop deterministic domain bundle optimized for Gemini 1M+ long context and Prefix KV-Cache. "
-        "Packs target files/dirs, local imports, and matching tests in sorted byte-deterministic order."
-    ),
+    description="Byte-deterministic 1-2 hop domain source pack (KV-Cache friendly, skips redundant rules).",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_domain_pack(
@@ -527,6 +500,7 @@ def dev_domain_pack(
     budget_kb: int = 120,
     include_tests: bool = True,
     max_hops: int = 2,
+    include_rules: bool = False,
     repo_dir: str = "",
 ) -> str:
     v2 = _v2()
@@ -536,14 +510,12 @@ def dev_domain_pack(
         budget_kb=budget_kb,
         include_tests=include_tests,
         max_hops=max_hops,
+        include_rules=include_rules,
     )
 
 
 @mcp.tool(
-    description=(
-        "Atomically apply one or more unified `.patch` files (e.g. from Cloud VM subagents) with optional Owned-Files "
-        "scope enforcement, `git apply --check`, post-apply Python AST & JSON syntax verification, and rollback."
-    ),
+    description="Atomic unified .patch apply with Owned-Files whitelist, git apply --check & AST rollback.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_apply_patch(
@@ -564,9 +536,7 @@ def dev_apply_patch(
 
 
 @mcp.tool(
-    description=(
-        "<10ms Markdown checklist updater (`[x]` done / `[/]` active / `[ ]` reset) for planner `task.md` files."
-    ),
+    description="<10ms task.md checklist ticker ([x]/[/]/[ ]).",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_task_tick(
@@ -585,10 +555,7 @@ def dev_task_tick(
 
 
 @mcp.tool(
-    description=(
-        "Multi-role Swarm Overview Pane (`BOARD.md` + `BOARD.html` + `board_state.json`), Gemini.app right-side "
-        "`artifacts/planner/task.md` Progress sync, and Anti-Deadlock Watchdog (actions: init, upsert, check-stalls, close)."
-    ),
+    description="Swarm BOARD.md/BOARD.html + task.md Overview sync & Anti-Deadlock Watchdog.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_swarm_board(

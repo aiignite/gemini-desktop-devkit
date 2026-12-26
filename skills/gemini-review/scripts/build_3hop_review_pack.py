@@ -303,7 +303,8 @@ def _run_spec_mode(repo: pathlib.Path, spec_arg: str, max_kb: int, out_path: str
                 spec_refs.append(rel)
         for rm in ROUTE_STR_RE.finditer(txt):
             val = rm.group(1)
-            if any(val.startswith(p) for p in ("/system/", "/quality/", "/projects", "/project-roles", "/rpa", "/srm", "/ai", "/material", "/equipment", "/product-dev")):
+            # Generic route prefix capture (skip obvious static asset paths)
+            if not re.search(r"\.(?:png|jpg|jpeg|svg|css|js|ts|tsx|py|md|json|html|ico)$", val, re.I):
                 spec_prefixes.add(val)
 
     existing_refs = [r for r in spec_refs if (repo / r).is_file()]

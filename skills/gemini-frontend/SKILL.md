@@ -16,8 +16,8 @@ When building or significantly redesigning UI in a runnable frontend project:
 1. **Build & Type-Check First**: Run local incremental `tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo` and targeted `vitest run` in one chained command.
 2. **Capture Real Rendered Screenshots**:
    - If a dev/preview server and Playwright/Chromium are available locally (or headless browser in Cloud VM for standalone HTML), capture desktop (`1440x900`) and mobile/narrow (`390x844`) PNG screenshots into `$GEMINI_WORKSPACE_DIR/ui_check/`.
-3. **Multimodal Visual Critique (Gemini Native Strength)**:
-   - Inspect the rendered PNG via `client:view_file(AbsolutePath=..., AsUri=true)` (or direct image read) and explicitly check:
+3. **Multimodal Visual Critique (Gemini Native Strength + KV-Cache Hygiene)**:
+   - In short sessions (`< 100k` tokens), inspect `<= 2` key PNGs directly via `client:view_file(AbsolutePath=..., AsUri=true)`. In long coding sessions (`> 100k` tokens) or bulk multi-page screenshot QA, delegate visual inspection to a read-only Cloud subagent returning text-only findings to avoid multimodal KV-cache invalidation and 3–7× TTFT spikes. Explicitly check:
      - Layout alignment, clipping, horizontal overflow, z-index/modal stacking
      - Typography hierarchy, contrast ratios, empty/loading/error states, and dark-mode legibility
      - Information density and visual polish (no generic placeholder cards or unaligned controls)

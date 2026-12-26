@@ -44,10 +44,13 @@ def test_domain_pack_is_deterministic_and_includes_imports_and_tests(tmp_path: p
     out1 = dev_turbo_v2.build_domain_pack(repo, ["src/service.py"], budget_kb=64)
     out2 = dev_turbo_v2.build_domain_pack(repo, ["src/service.py"], budget_kb=64)
     assert out1 == out2, "domain-pack output must be byte-deterministic for Prefix KV-Cache stability"
-    assert "=== FILE: AGENTS.md ===" in out1
+    # Default skips redundant AGENTS.md (already loaded in session rules); opt-in via include_rules=True
+    assert "=== FILE: AGENTS.md ===" not in out1
     assert "=== FILE: src/service.py ===" in out1
     assert "=== FILE: src/helper.py ===" in out1
     assert "=== FILE: tests/test_service.py ===" in out1
+    out_rules = dev_turbo_v2.build_domain_pack(repo, ["src/service.py"], budget_kb=64, include_rules=True)
+    assert "=== FILE: AGENTS.md ===" in out_rules
 
 
 def test_apply_patch_applies_valid_patch_and_rolls_back_on_syntax_error(tmp_path: pathlib.Path) -> None:
@@ -202,7 +205,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.2.0" in txt, f"{rel} missing v2.2.0 version marker"
+        assert "2.2.1" in txt, f"{rel} missing v2.2.1 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -622,3 +625,90 @@ def test_v220_swarm_board_groups_wave3_dual_redteam_agents_under_wave3(tmp_path:
     reviewer_pos = txt.index("`@reviewer` (`reviewer`): running")
     assert w1_pos < worker_pos < w2_pos < w3_pos < tester_pos
     assert w3_pos < reviewer_pos
+
+
+def test_v221_domain_pack_prioritizes_same_domain_and_compacts_huge_infra(tmp_path: pathlib.Path) -> None:
+    repo = tmp_path / "proj"
+    (repo / "backend/app/routers/rpa").mkdir(parents=True)
+    (repo / "backend/app/models/rpa").mkdir(parents=True)
+    (repo / "AGENTS.md").write_text("# Huge rules\n" + ("R" * 15000), encoding="utf-8")
+    # Oversized (>24KB) infra file that sorts alphabetically BEFORE models/rpa/
+    (repo / "backend/app/config.py").write_text(
+        "class Settings:\n    DEBUG: bool = False\n" + ("# padding\n" * 3200),
+        encoding="utf-8",
+    )
+    (repo / "backend/app/models/rpa/rpa_agent.py").write_text(
+        "class RpaAgent:\n    id: int\n", encoding="utf-8",
+    )
+    (repo / "backend/app/routers/rpa/rpa_agents.py").write_text(
+        "from app.config import Settings\nfrom app.models.rpa.rpa_agent import RpaAgent\n",
+        encoding="utf-8",
+    )
+
+    out = dev_turbo_v2.build_domain_pack(repo, ["backend/app/routers/rpa/rpa_agents.py"], budget_kb=40)
+    assert "=== FILE: AGENTS.md ===" not in out
+    assert "=== FILE: backend/app/models/rpa/rpa_agent.py ===" in out
+    assert "COMPACT AST OUTLINE" in out
+    assert "class Settings:" in out
+
+
+def test_v221_swarm_dispatch_shared_kv_prefix_and_audit_pack_determinism(tmp_path: pathlib.Path, monkeypatch) -> None:
+    import asyncio
+    import dev_turbo
+    import dev_turbo_mcp
+
+    repo = tmp_path / "kv_repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src/contracts.py").write_text("API_VER = 'v2'\n", encoding="utf-8")
+    (repo / "src/a.py").write_text("A = 1\n", encoding="utf-8")
+    (repo / "src/b.py").write_text("B = 1\n", encoding="utf-8")
+
+    # 1. Verify audit-pack stdout is byte-deterministic (no volatile elapsed_ms)
+    a1 = dev_turbo.build_audit_pack(repo, ["src/a.py"])
+    a2 = dev_turbo.build_audit_pack(repo, ["src/a.py"])
+    assert a1 == a2 and " ms)" not in a1
+
+    # 2. Verify dispatch_swarm_workers puts byte-identical shared contracts in system_prompt across siblings
+    seen_sys: list[str] = []
+    monkeypatch.setattr(
+        dev_turbo_mcp,
+        "_resolve_llm_endpoint",
+        lambda _repo, model_override="": {
+            "provider": "openai_compat", "api_key": "k", "base_url": "http://localhost:9999", "model": "m",
+        },
+    )
+
+    async def fake_llm(_cfg, sys_p: str, user_p: str, timeout_sec: float = 150.0) -> str:
+        seen_sys.append(sys_p)
+        return "[]"
+
+    monkeypatch.setattr(dev_turbo_mcp, "_call_worker_llm", fake_llm)
+    asyncio.run(
+        dev_turbo_mcp.dispatch_swarm_workers(
+            workers=[
+                {"name": "@w1", "owned_files": ["src/a.py"], "instructions": "Task A"},
+                {"name": "@w2", "owned_files": ["src/b.py"], "instructions": "Task B"},
+            ],
+            contract_targets=["src/contracts.py"],
+            repo_dir=str(repo),
+            dry_run=True,
+        )
+    )
+    assert len(seen_sys) == 2 and seen_sys[0] == seen_sys[1]
+    assert "Locked Shared Contracts" in seen_sys[0]
+    assert "src/contracts.py" in seen_sys[0]
+
+
+def test_v221_turn1_skill_freeze_zero_copy_prefix_and_image_kv_hygiene() -> None:
+    ws_md = (DEVKIT_DIR / "skills/gemini-workspace/SKILL.md").read_text("utf-8")
+    wf_md = (DEVKIT_DIR / "skills/gemini-workflow/SKILL.md").read_text("utf-8")
+    sw_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    tpl_md = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
+    fe_md = (DEVKIT_DIR / "skills/gemini-frontend/SKILL.md").read_text("utf-8")
+    mm_md = (DEVKIT_DIR / "skills/gemini-multimodal/SKILL.md").read_text("utf-8")
+
+    assert "Turn-1 Skill Freeze" in ws_md
+    assert "Turn-1 Skill Freeze" in wf_md
+    assert "<= 1.5 KB" in sw_md and len(sw_md.encode("utf-8")) < 6000
+    assert ".snapshot_meta/_wave05_contracts.md" in tpl_md
+    assert "KV-Cache Hygiene" in fe_md and "KV-Cache Hygiene" in mm_md

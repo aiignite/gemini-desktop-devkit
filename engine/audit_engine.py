@@ -783,8 +783,8 @@ def build_universal_audit_pack(
             "  - Track B (Frontend/UX/3D/Routing): Verify all sibling event handlers (`pointermove` vs `pointerup`), 3D shader/material caching, narrow-viewport flex, and SPA link/event wiring."
         )
 
-    elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
-    hdr = f"=== DEV-TURBO AUDIT-PACK (targets={targets}, {len(all_code)} code files, {total_loc:,} LOC, {elapsed_ms} ms) ===\n\n"
+    # Omit volatile elapsed_ms from stdout body so audit-pack output is byte-deterministic for KV-Cache & hash reuse
+    hdr = f"=== DEV-TURBO AUDIT-PACK (targets={targets}, {len(all_code)} code files, {total_loc:,} LOC) ===\n\n"
     full = hdr + "\n\n".join(sections) + "\n"
     if len(full) > max_chars:
         return full[:max_chars] + f"\n\n... [TRUNCATED at {max_chars}/{len(full)} chars]"

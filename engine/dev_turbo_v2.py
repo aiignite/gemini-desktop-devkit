@@ -98,18 +98,53 @@ def _discover_matching_tests(repo: pathlib.Path, rel_files: list[str]) -> list[s
     return sorted(tests)
 
 
+def _compact_py_outline(rel: str, txt: str) -> str:
+    """Compact AST outline for oversized (>24KB) non-seed imported infrastructure files."""
+    try:
+        tree = ast.parse(txt)
+    except SyntaxError:
+        return "\n".join(txt.splitlines()[:80]) + "\n# ... [OUTLINE FALLBACK]"
+    lines = [f"# [COMPACT AST OUTLINE — oversized infra dependency ({len(txt.splitlines())}L)]"]
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            lines.append(f"class {node.name}:  # L{node.lineno}-L{node.end_lineno}")
+            for sub in node.body[:30]:
+                if isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
+                    lines.append(f"    {sub.target.id}: {ast.unparse(sub.annotation) if sub.annotation else 'Any'}  # L{sub.lineno}")
+                elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and not sub.name.startswith("_"):
+                    lines.append(f"    {'async def' if isinstance(sub, ast.AsyncFunctionDef) else 'def'} {sub.name}({ast.unparse(sub.args)})  # L{sub.lineno}")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            lines.append(f"{'async def' if isinstance(node, ast.AsyncFunctionDef) else 'def'} {node.name}({ast.unparse(node.args)})  # L{node.lineno}")
+        elif isinstance(node, ast.Assign):
+            lines.extend(f"{t.id} = ...  # L{node.lineno}" for t in node.targets if isinstance(t, ast.Name) and t.id.isupper())
+    return "\n".join(lines[:140])
+
+
+def _seed_domain_tokens(seed_files: list[str]) -> set[str]:
+    generic = {"app", "src", "backend", "frontend", "packages", "lib", "routers", "services", "models", "schemas", "components", "pages", "utils", "shared", "core", "api", "tests"}
+    toks: set[str] = set()
+    for rel in seed_files:
+        parts = pathlib.PurePosixPath(rel).parts
+        toks.update(seg.lower() for seg in parts[:-1] if len(seg) >= 2 and seg.lower() not in generic)
+        toks.update(p for p in re.split(r"[_-]+", pathlib.PurePosixPath(rel).stem.lower()) if len(p) >= 3 and p not in generic)
+    return toks
+
+
 def build_domain_pack(
     repo: pathlib.Path,
     targets: list[str],
     budget_kb: int = 120,
     include_tests: bool = True,
     max_hops: int = 2,
+    include_rules: bool = False,
 ) -> str:
-    """Pack full readable source of target modules + 1-2 hop imports + tests into one KV-Cache friendly Markdown bundle.
+    """Pack full readable source of target modules + prioritized 1-2 hop imports + tests into one KV-Cache friendly bundle.
 
     Deterministic output: paths sorted lexicographically, zero volatile timestamps, byte-bounded by `budget_kb`.
+    Skips redundant AGENTS.md/CLAUDE.md by default (already loaded in session rules) and compacts >24KB infra deps to AST outlines.
     """
     budget_bytes = max(8 * 1024, int(budget_kb) * 1024)
+    infra_full_cap = 24 * 1024
 
     # 1. Expand targets (files or directories)
     seed_files: list[str] = []
@@ -134,13 +169,16 @@ def build_domain_pack(
                         seed_files.append(rel_c)
 
     seed_files = sorted(dict.fromkeys(seed_files))
+    seed_set = set(seed_files)
+    dom_tokens = _seed_domain_tokens(seed_files)
 
-    # 2. BFS up to max_hops local imports
+    # 2. BFS up to max_hops local imports, preserving hop depth
     visited: set[str] = set(seed_files)
     frontier: list[str] = list(seed_files)
-    hop_files: list[str] = []
+    hop_levels: list[list[str]] = []
     for _ in range(max(0, min(max_hops, 2))):
         next_frontier: list[str] = []
+        level_hits: list[str] = []
         for rel in frontier:
             fp = repo / rel
             if not fp.is_file():
@@ -152,27 +190,40 @@ def build_domain_pack(
             for imp_rel in _resolve_import_candidates(repo, rel, txt):
                 if imp_rel not in visited:
                     visited.add(imp_rel)
-                    hop_files.append(imp_rel)
+                    level_hits.append(imp_rel)
                     next_frontier.append(imp_rel)
+        hop_levels.append(level_hits)
         frontier = next_frontier
 
-    # 3. Optional project rules + matching tests
-    rule_files: list[str] = []
-    for rule_name in ("AGENTS.md", "CLAUDE.md"):
-        rp = repo / rule_name
-        if rp.is_file() and rp.stat().st_size <= 24 * 1024 and rule_name not in visited:
-            rule_files.append(rule_name)
-            visited.add(rule_name)
+    def _is_same_domain(rel: str) -> bool:
+        low = rel.lower()
+        return any(tok in low for tok in dom_tokens)
 
+    prioritized_hops: list[str] = []
+    for lvl in hop_levels:
+        same = sorted(r for r in lvl if _is_same_domain(r))
+        other = sorted(r for r in lvl if not _is_same_domain(r))
+        prioritized_hops.extend(same)
+        prioritized_hops.extend(other)
+
+    # 3. Matching tests + optional project rules (opt-in since AGENTS.md is already in session context)
     test_files: list[str] = []
     if include_tests:
-        for tf in _discover_matching_tests(repo, seed_files + hop_files):
+        for tf in _discover_matching_tests(repo, seed_files + prioritized_hops):
             if tf not in visited:
                 test_files.append(tf)
                 visited.add(tf)
 
-    # Priority ordering: user targets first -> rules -> 1-2 hop imports -> matching tests
-    ordered_candidates = seed_files + rule_files + sorted(hop_files) + sorted(test_files)
+    rule_files: list[str] = []
+    if include_rules:
+        for rule_name in ("AGENTS.md", "CLAUDE.md"):
+            rp = repo / rule_name
+            if rp.is_file() and rp.stat().st_size <= 24 * 1024 and rule_name not in visited:
+                rule_files.append(rule_name)
+                visited.add(rule_name)
+
+    # Priority ordering: seeds -> 1-hop same-domain -> 1-hop other -> 2-hop -> tests -> optional rules
+    ordered_candidates = seed_files + prioritized_hops + sorted(test_files) + rule_files
 
     selected_blocks: list[tuple[str, int, int, str]] = []
     omitted: list[str] = []
@@ -187,6 +238,8 @@ def build_domain_pack(
             content = fp.read_text("utf-8", errors="replace").rstrip("\n")
         except OSError:
             continue
+        if rel not in seed_set and rel.endswith(".py") and len(content.encode("utf-8")) > infra_full_cap:
+            content = _compact_py_outline(rel, content)
         block = f"=== FILE: {rel} ===\n{content}\n\n"
         b_len = len(block.encode("utf-8"))
         remaining = budget_bytes - header_reserve - used_bytes
@@ -613,21 +666,28 @@ def _sync_swarm_progress_to_task_md(task_fp: pathlib.Path, goal: str, block: str
     task_fp.write_text(updated if updated.endswith("\n") else updated + "\n", encoding="utf-8")
 
 
+_HTML_RENDERER_MOD: Any = None
+
+
 def _render_board_html(board_md_fp: pathlib.Path, title: str) -> pathlib.Path | None:
+    global _HTML_RENDERER_MOD
     import importlib.util
 
-    renderer_fp = pathlib.Path(__file__).resolve().parents[1] / "skills/gemini-workspace/scripts/md_to_canvas_html.py"
-    if not renderer_fp.is_file():
-        return None
-    spec = importlib.util.spec_from_file_location("_devkit_md_to_canvas_html", renderer_fp)
-    if spec is None or spec.loader is None:
-        return None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    doc = mod.render_file_doc(board_md_fp, 0)
-    html_text = mod.build_html([doc], title)
+    if _HTML_RENDERER_MOD is None:
+        renderer_fp = pathlib.Path(__file__).resolve().parents[1] / "skills/gemini-workspace/scripts/md_to_canvas_html.py"
+        if not renderer_fp.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("_devkit_md_to_canvas_html", renderer_fp)
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _HTML_RENDERER_MOD = mod
+    doc = _HTML_RENDERER_MOD.render_file_doc(board_md_fp, 0)
+    html_text = _HTML_RENDERER_MOD.build_html([doc], title)
     html_fp = board_md_fp.with_suffix(".html")
-    html_fp.write_text(html_text, encoding="utf-8")
+    if not html_fp.is_file() or html_fp.read_text("utf-8", errors="ignore") != html_text:
+        html_fp.write_text(html_text, encoding="utf-8")
     return html_fp
 
 
@@ -829,6 +889,7 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_dom.add_argument("--repo", default=".")
     p_dom.add_argument("--budget-kb", type=int, default=120, help="Max bundle size in KB (default: 120)")
     p_dom.add_argument("--no-tests", action="store_true", help="Exclude matching unit tests")
+    p_dom.add_argument("--include-rules", action="store_true", help="Include AGENTS.md/CLAUDE.md (omitted by default)")
     p_dom.add_argument("--max-hops", type=int, default=2, help="Local import hop depth (0..2, default: 2)")
     p_dom.add_argument("--out", default="", help="Optional output file path instead of stdout")
 
@@ -871,6 +932,7 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
             budget_kb=args.budget_kb,
             include_tests=not args.no_tests,
             max_hops=args.max_hops,
+            include_rules=bool(args.include_rules),
         )
         if args.out:
             out_p = pathlib.Path(args.out).expanduser().resolve()

@@ -21,7 +21,8 @@ Evaluate quantitative scope before choosing between single-agent `gemini-code` a
   - `--strict` high-risk isolation or explicit `--multi-agent` / `auto_swarm: true` in frontmatter
 
 ## 3. Standard End-to-End Pipeline
-1. **Discover or Save Workflow**:
+1. **Turn-1 Skill Freeze & Workflow Discovery**:
+   - Batch-load all required stage skills in Turn 1 (`gemini-workspace` + `gemini-plan` / `gemini-code` / `gemini-swarm` / `gemini-review`) to preserve Prefix KV-Cache across stages—avoid mid-pipeline `lookup_skills`.
    - `python3 "$DEVKIT/skills/gemini-workflow/scripts/workflow_runner.py" list --repo .`
    - To persist a repeatable pipeline (with optional companion scripts stored in `.agent/workflows/scripts/`), run `workflow_runner.py save --name <slug> --stage "Title|run_cmd|gate_cmd" ...`.
 2. **Plan & Route**:
