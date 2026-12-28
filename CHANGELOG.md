@@ -2,6 +2,15 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.3] - 2026-12-28
+
+### Fixed — Live Right-Side `Gemini.app` Overview Progress Sync (`workspace_dir` + Mandatory 2-Step Sidebar Write)
+- **Persistent MCP `workspace_dir` Support & Explicit Sync Prompting (`engine/dev_turbo_v2.py` + `dev_turbo_mcp.py`)**:
+  - Added `workspace_dir` to `update_swarm_board` / `dev_swarm_board` (and CLI `--workspace-dir`) so persistent MCP servers running without per-chat `GEMINI_WORKSPACE_DIR` env vars resolve `<workspace_dir>/artifacts/swarm` and `<workspace_dir>/artifacts/planner/task.md` cleanly instead of silently falling back to `/tmp` with `progress_synced: false`.
+  - Every `dev_swarm_board` response now returns `overview_sync_required: true` + `overview_sync_hint`, reminding the model even after context compaction that local disk writes alone do NOT refresh `Gemini.app`'s right-side UI and `sidebar_markdown` must be merged into Gemini.app's sidebar `task.md`.
+- **Mandatory 2-Step Overview Sync in `skills/gemini-swarm/SKILL.md`**:
+  - Replaced abstract mirroring wording with an explicit 2-step rule binding all 5 state transitions (Wave 0.5 init, Wave 1 dispatch/worker done/stall, Wave 2 merge, Wave 3 Round 1/2 verdict, and close) to `dev_swarm_board` -> immediate sidebar `task.md` merge.
+
 ## [2.3.2] - 2026-12-28
 
 ### Added — Verifier Rework & Cold-Start Delta Re-Verify Loop + Machine-Enforced Ship Gate

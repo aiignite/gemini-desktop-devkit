@@ -216,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.2" in txt, f"{rel} missing v2.3.2 version marker"
+        assert "2.3.3" in txt, f"{rel} missing v2.3.3 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -918,3 +918,24 @@ def test_v232_verifier_rework_delta_reverify_loop_and_ship_close_gate(tmp_path: 
     tpl_md = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
     assert "Delta Re-Verify" in swarm_md and "Template 4B" in swarm_md and "Wave 1a -> 1b" in swarm_md
     assert "Template 4B — `@reviewer`" in tpl_md and "STILL_BROKEN" in tpl_md
+
+
+def test_v233_swarm_board_workspace_dir_and_overview_sync_hint(tmp_path: pathlib.Path) -> None:
+    ws = tmp_path / "chat_ws"
+    res = dev_turbo_v2.update_swarm_board(
+        "init",
+        workspace_dir=str(ws),
+        goal="Live Overview Sync",
+        wave="Wave 0.5",
+        now_epoch=100.0,
+    )
+    assert res["ok"] is True
+    assert res["progress_synced"] is True
+    assert res["overview_sync_required"] is True
+    assert "sidebar_markdown" in res["overview_sync_hint"]
+    assert res["board_md"] == str((ws / "artifacts/swarm/BOARD.md").resolve())
+    assert res["task_md"] == str((ws / "artifacts/planner/task.md").resolve())
+    assert (ws / "artifacts/planner/task.md").is_file()
+
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    assert "Mandatory 2-Step" in swarm_md and "sidebar_markdown" in swarm_md and "workspace_dir" in swarm_md

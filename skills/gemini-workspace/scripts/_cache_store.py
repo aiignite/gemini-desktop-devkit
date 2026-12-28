@@ -129,42 +129,61 @@ class DevkitCache:
             self._init_db()
 
     def _init_db(self) -> None:
-        try:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self.db_path), timeout=2.0, isolation_level=None)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA busy_timeout=2000")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS file_cache (
-                    namespace TEXT NOT NULL,
-                    rel_path TEXT NOT NULL,
-                    script_ver TEXT NOT NULL,
-                    mtime_ns INTEGER NOT NULL,
-                    size INTEGER NOT NULL,
-                    sha256 TEXT NOT NULL,
-                    payload TEXT NOT NULL,
-                    updated_at REAL NOT NULL,
-                    PRIMARY KEY (namespace, rel_path, script_ver)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        for attempt in range(4):
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
+                conn.execute("PRAGMA busy_timeout=5000")
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS file_cache (
+                        namespace TEXT NOT NULL,
+                        rel_path TEXT NOT NULL,
+                        script_ver TEXT NOT NULL,
+                        mtime_ns INTEGER NOT NULL,
+                        size INTEGER NOT NULL,
+                        sha256 TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        updated_at REAL NOT NULL,
+                        PRIMARY KEY (namespace, rel_path, script_ver)
+                    )
+                    """
                 )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS kv_cache (
-                    namespace TEXT NOT NULL,
-                    cache_key TEXT NOT NULL,
-                    payload TEXT NOT NULL,
-                    updated_at REAL NOT NULL,
-                    PRIMARY KEY (namespace, cache_key)
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS kv_cache (
+                        namespace TEXT NOT NULL,
+                        cache_key TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        updated_at REAL NOT NULL,
+                        PRIMARY KEY (namespace, cache_key)
+                    )
+                    """
                 )
-                """
-            )
-            self._conn = conn
-            self._maybe_prune()
-        except (sqlite3.Error, OSError):
-            self._conn = None
+                self._conn = conn
+                self._maybe_prune()
+                return
+            except sqlite3.OperationalError:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except sqlite3.Error:
+                        pass
+                if attempt < 3:
+                    time.sleep(0.05 * (attempt + 1))
+                else:
+                    self._conn = None
+            except (sqlite3.Error, OSError):
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except sqlite3.Error:
+                        pass
+                self._conn = None
+                return
 
     def _maybe_prune(self) -> None:
         if self._conn is None:

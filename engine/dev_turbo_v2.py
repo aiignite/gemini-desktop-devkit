@@ -704,6 +704,7 @@ def update_swarm_board(
     action: str,
     board_dir: pathlib.Path | None = None,
     *,
+    workspace_dir: str = "",
     goal: str = "",
     wave: str = "",
     agent: str = "",
@@ -724,7 +725,13 @@ def update_swarm_board(
     now_epoch: float | None = None,
 ) -> dict[str, Any]:
     """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`), Watchdog & Verifier Ship gate."""
-    bdir = (board_dir or _default_swarm_board_dir()).resolve()
+    ws_override = workspace_dir.strip()
+    if board_dir is not None:
+        bdir = board_dir.resolve()
+    elif ws_override:
+        bdir = (pathlib.Path(ws_override).expanduser().resolve() / "artifacts" / "swarm")
+    else:
+        bdir = _default_swarm_board_dir().resolve()
     bdir.mkdir(parents=True, exist_ok=True)
     state_fp, board_md_fp = bdir / "board_state.json", bdir / "BOARD.md"
     now_ts = float(now_epoch) if now_epoch is not None else time.time()
@@ -905,7 +912,14 @@ def update_swarm_board(
         "ok": True, "action": action, "board_md": str(board_md_fp),
         "board_html": str(board_html_fp) if board_html_fp else "",
         "state_json": str(state_fp), "task_md": str(task_fp) if task_fp else "",
-        "progress_synced": task_fp is not None, "sidebar_markdown": sidebar_md,
+        "progress_synced": task_fp is not None,
+        "overview_sync_required": True,
+        "overview_sync_hint": (
+            "Local disk writes do NOT refresh Gemini.app's right-side Overview UI. "
+            "Merge `sidebar_markdown` into Gemini.app's active sidebar `task.md` using Gemini's built-in "
+            "file/artifact write tool so Overview -> Progress updates live."
+        ),
+        "sidebar_markdown": sidebar_md,
         "agent_count": len(data["agents"]), "done_agents": done_agents,
         "stalled_agents": stalled_agents, "fallback_local_agents": fallback_local_agents,
         "partial_quorum_ready": bool(done_agents and stalled_agents),
@@ -931,7 +945,7 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
 
     p_brd = sub.add_parser("swarm-board", help="Update Swarm Overview Pane (BOARD.md/task.md), Watchdog & Verifier Ship gate")
     p_brd.add_argument("action", choices=("init", "upsert", "check-stalls", "close"))
-    p_brd.add_argument("--board-dir", default=""); p_brd.add_argument("--goal", default=""); p_brd.add_argument("--wave", default="")
+    p_brd.add_argument("--board-dir", default=""); p_brd.add_argument("--workspace-dir", default=""); p_brd.add_argument("--goal", default=""); p_brd.add_argument("--wave", default="")
     p_brd.add_argument("--agent", default=""); p_brd.add_argument("--role", default="worker"); p_brd.add_argument("--state", default="running")
     p_brd.add_argument("--owned", nargs="*", default=None); p_brd.add_argument("--artifact", default=""); p_brd.add_argument("--note", default="")
     p_brd.add_argument("--conv-id", default=""); p_brd.add_argument("--max-retries", type=int, default=1); p_brd.add_argument("--stall-timeout", type=int, default=240)
@@ -959,7 +973,7 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
     if args.cmd == "swarm-board":
         bdir = pathlib.Path(args.board_dir).expanduser().resolve() if args.board_dir else None
         res = update_swarm_board(
-            action=args.action, board_dir=bdir, goal=args.goal, wave=args.wave, agent=args.agent, role=args.role,
+            action=args.action, board_dir=bdir, workspace_dir=args.workspace_dir, goal=args.goal, wave=args.wave, agent=args.agent, role=args.role,
             state=args.state, owned_files=args.owned, artifact=args.artifact, note=args.note, conv_id=args.conv_id,
             max_retries=args.max_retries, stall_timeout_sec=args.stall_timeout, sync_task=args.sync_task,
             render_html=not args.no_html, verify_round=args.verify_round, verdict=args.verdict,

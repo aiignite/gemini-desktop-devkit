@@ -598,6 +598,7 @@ def dev_task_tick(
 def dev_swarm_board(
     action: str,
     board_dir: str = "",
+    workspace_dir: str = "",
     goal: str = "",
     wave: str = "",
     agent: str = "",
@@ -621,6 +622,7 @@ def dev_swarm_board(
     return v2.update_swarm_board(
         action=action,
         board_dir=bdir,
+        workspace_dir=workspace_dir,
         goal=goal,
         wave=wave,
         agent=agent,
