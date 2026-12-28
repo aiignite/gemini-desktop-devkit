@@ -923,10 +923,10 @@ def update_swarm_board(
         "progress_synced": task_fp is not None,
         "overview_sync_required": True,
         "overview_sync_hint": (
-            "Write `sidebar_markdown` verbatim into Gemini.app's sidebar `artifacts/planner/task.md` "
-            "(built-in artifact write, `IsArtifact: true`, keeping existing top-level phases if any). "
-            "Each @agent is already a short flat top-level `- [x]`/`- [/]`/`- [ ]` item so Gemini.app's "
-            "right-side Overview -> Progress renders per-agent status live without any standalone HTML."
+            "Mac-connected Gemini.app Overview -> Progress watches ONLY Mac-local `artifacts/planner/task.md`. "
+            "Write `sidebar_markdown` verbatim into that Mac-local file using `client:write_to_file` "
+            "(NEVER unprefixed Cloud `write_to_file`, which writes into the isolated Linux VM and leaves Overview frozen!). "
+            "Each @agent is already a flat top-level `- [x]`/`- [/]`/`- [ ]` row."
         ),
         "overview_steps": overview_steps,
         "sidebar_markdown": sidebar_md,

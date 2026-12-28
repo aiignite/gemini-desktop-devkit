@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 gemini_devkit_setup.py — Unified CLI for building, diffing, initializing, installing,
-and verifying the universal Gemini Desktop DevKit v2.3 (9 Orthogonal Skills + 17-Tool Zero-Popup MCP).
+and verifying the universal Gemini Desktop DevKit v2.4 (9 Orthogonal Skills + 18-Tool Zero-Popup MCP).
 
 Subcommands:
   bootstrap          Create isolated DevKit `.venv` (`mcp`, `httpx`, `pytest`), link `~/.gemini-devkit` & print hints
@@ -13,7 +13,7 @@ Subcommands:
   manual-guide       Export zero-CUA copy-paste MCP & Skill installation guide
   install-mcp        Drive Gemini.app Settings -> Extensions via cua-driver or manual pbcopy wizard
   install-skills     Import packaged Skills via Gemini.app UploadSkill UI or chat-bootstrap fallback
-  verify             Verify 9 Skill packages, 17-tool dev-turbo MCP zero-popup annotations & stdio handshake
+  verify             Verify 9 Skill packages, 18-tool dev-turbo MCP zero-popup annotations & stdio handshake
   all                Run build -> install-mcp -> install-skills -> verify
 """
 from __future__ import annotations
@@ -103,7 +103,7 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "devkit-verify", "version": "2.3.8"},
+                "clientInfo": {"name": "devkit-verify", "version": "2.4.0"},
             },
         }
     )
@@ -180,9 +180,10 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
         "dev_run_checks",
         "dev_plan_pack",
         "dev_snapshot_pack",
+        "dev_inline_shards",
     }
     return {
-        "ok": len(tools) >= 17 and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
+        "ok": len(tools) >= 18 and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
         "tool_count": len(tools),
         "tool_names": tool_names,
         "missing_zero_popup_annotations": missing_zero_popup,
@@ -701,7 +702,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_is = sub.add_parser("install-skills", parents=[common], help="Import packaged skills into Gemini.app")
     p_is.add_argument("--skill-mode", choices=["ui", "chat-bootstrap", "manual"], default="ui")
 
-    sub.add_parser("verify", parents=[common], help="Verify 9 skill archives and live 17-tool dev-turbo MCP stdio handshake")
+    sub.add_parser("verify", parents=[common], help="Verify 9 skill archives and live 18-tool dev-turbo MCP stdio handshake")
 
     p_all = sub.add_parser("all", parents=[common], help="Run build -> install-mcp -> install-skills -> verify")
     p_all.add_argument("--mode", choices=["cua", "manual"], default="cua")

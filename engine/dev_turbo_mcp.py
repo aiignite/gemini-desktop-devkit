@@ -23,6 +23,7 @@ Tools (all annotated readOnlyHint=True, destructiveHint=False for popup-free Tas
   15. dev_run_checks    : concurrent non-interactive command runner with compact 1-line PASS summaries
   16. dev_plan_pack     : 1-turn /plan preflight pack (domain-pack + design_preflight + freeze_signatures)
   17. dev_snapshot_pack : deterministic Cloud VM snapshot packer (.tar.gz or bundle-md) via persistent MCP
+  18. dev_inline_shards : 1-second <=26KB inline review shard packer (@rev-seams/@rev-security/@rev-tests)
 """
 from __future__ import annotations
 
@@ -730,6 +731,30 @@ def dev_snapshot_pack(
         extra_files=extra_files,
         base=base,
         fmt=fmt,
+    )
+
+
+@mcp.tool(
+    description="1-second <=26KB deterministic inline review shard packer (@rev-seams/@rev-security/@rev-tests) for zero-retry Cloud fan-out.",
+    annotations=ZERO_POPUP_ANNOTATIONS,
+)
+def dev_inline_shards(
+    base: str = "HEAD",
+    files: list[str] | None = None,
+    contracts_file: str = "",
+    max_kb: int = 26,
+    shards: int = 3,
+    workspace_dir: str = "",
+    repo_dir: str = "",
+) -> dict[str, Any]:
+    return _batch().run_inline_review_shards(
+        _resolve_repo(repo_dir),
+        base=base,
+        files=files,
+        contracts_file=contracts_file,
+        max_kb=max_kb,
+        shards=shards,
+        workspace_dir=workspace_dir,
     )
 
 

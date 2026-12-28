@@ -47,6 +47,7 @@ def test_all_nine_universal_skills_validate_and_package(tmp_path: pathlib.Path) 
         "gemini-swarm": ["gemini-swarm/references/worker-prompt-template.md"],
         "gemini-review": [
             "gemini-review/scripts/build_3hop_review_pack.py",
+            "gemini-review/scripts/pack_inline_review_shards.py",
             "gemini-review/references/redteam-6classes-and-format.md",
         ],
         "gemini-workflow": [

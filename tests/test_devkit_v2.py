@@ -170,16 +170,17 @@ def test_pack_repo_snapshot_cloud_testable_bundles_tests_and_ast_probes(tmp_path
     assert "violations" in probe_run.stdout or probe_run.returncode == 0
 
 
-def test_mcp_stdio_handshake_exposes_17_zero_popup_tools() -> None:
+def test_mcp_stdio_handshake_exposes_18_zero_popup_tools() -> None:
     res = gemini_devkit_setup._verify_mcp_stdio_handshake(sys.executable)
     assert res["ok"] is True, res
-    assert res["tool_count"] >= 17
+    assert res["tool_count"] >= 18
     assert res["missing_zero_popup_annotations"] == []
     for required in (
         "dev_batch_search",
         "dev_run_checks",
         "dev_plan_pack",
         "dev_snapshot_pack",
+        "dev_inline_shards",
         "dev_domain_pack",
         "dev_apply_patch",
         "dev_task_tick",
@@ -216,7 +217,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.8" in txt, f"{rel} missing v2.3.8 version marker"
+        assert "2.4.0" in txt, f"{rel} missing v2.4.0 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):

@@ -376,6 +376,46 @@ def run_snapshot_pack(
     return {"ok": rc == 0, "returncode": rc, "output": output}
 
 
+def run_inline_review_shards(
+    repo: pathlib.Path,
+    *,
+    base: str = "HEAD",
+    files: list[str] | None = None,
+    contracts_file: str = "",
+    max_kb: int = 26,
+    shards: int = 3,
+    workspace_dir: str = "",
+) -> dict[str, Any]:
+    """Pack 1..3 strictly <=max_kb UTF-8 inline review shards in-process via persistent MCP (<1s)."""
+    import dev_turbo_v2
+
+    if workspace_dir.strip():
+        ws_p, ws_err = dev_turbo_v2.resolve_mcp_path(workspace_dir, "workspace_dir")
+        if ws_err or ws_p is None:
+            return {"ok": False, "error": ws_err}
+        workspace_dir = str(ws_p)
+    if contracts_file.strip():
+        cf_p, cf_err = dev_turbo_v2.resolve_mcp_path(contracts_file, "contracts_file")
+        if cf_err or cf_p is None:
+            return {"ok": False, "error": cf_err}
+        contracts_file = str(cf_p)
+
+    script_dir = pathlib.Path(__file__).resolve().parents[1] / "skills" / "gemini-review" / "scripts"
+    if str(script_dir) not in sys.path:
+        sys.path.insert(0, str(script_dir))
+    import pack_inline_review_shards as _pirs
+
+    return _pirs.pack_inline_review_shards(
+        repo,
+        base=base,
+        files=files,
+        contracts_file=contracts_file,
+        max_kb=max_kb,
+        shards=shards,
+        workspace_dir=workspace_dir,
+    )
+
+
 def run_seam_verify(
     repo: pathlib.Path,
     *,

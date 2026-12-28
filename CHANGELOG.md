@@ -2,6 +2,20 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.4.0] - 2026-12-28
+
+### Added & Fixed — Turn-1 `<= 26 KB` Inline Review Shards (`dev_inline_shards` 18th MCP Tool), Overlapped Parallel Review & Mac `client:write_to_file` Overview Sync
+- **1-Second Deterministic `<= 26 KB` Inline Shard Packer (`skills/gemini-review/scripts/pack_inline_review_shards.py` + `dev_inline_shards` MCP #18)**:
+  - Eliminates ad-hoc Python trial-and-error against the 28 KB inline prompt cap when `generalist` Cloud subagents lack `materialize_contrib`.
+  - Produces 1–3 strictly UTF-8-bounded `<= 26 KB` `--unified=3` review bundles (`@rev-seams`, `@rev-security`, `@rev-tests`) with a byte-identical `[SHARED_REVIEW_BUNDLE]` prefix for sibling KV-Cache hits (sharing the entire diff when `<= 26 KB`, or routing + balancing across tracks when larger) and `UNEXPANDED_ENV_VAR` path safety.
+- **Overlapped Turn 1–2 Parallel Execution (`gemini-review` & `gemini-swarm`)**:
+  - Flipped the slow serial pre-work order so the parent dispatches 1–3 cold-start Cloud subagents FIRST in Turn 1–2 (`< 1s` sharding, ~20s Cloud turnaround) and overlaps local `dev_fast_verify(include_seams=True)` + `pytest` / incremental `tsc` during the Cloud wait window.
+- **Fixed Dual-Plane `task.md` Freeze (`client:write_to_file` vs Cloud `write_to_file`) & CLI Path Pinning (`dev_turbo_v2.py` + `gemini-workspace`/`gemini-code`/`gemini-review`/`gemini-swarm`)**:
+  - Explicitly banned unprefixed Cloud `write_to_file` for `artifacts/planner/task.md` (which wrote into the isolated Linux VM while Mac UI `Overview -> Progress` stayed frozen) and mandated Mac-local `client:write_to_file` + per-wave updates; pinned the CLI swarm-board fallback to `$DEVKIT/engine/dev_turbo.py swarm-board` (never guessed `swarm_board.py`).
+- **Turn-1 Scope Escalation Gate & Anti-Compaction Hygiene (`gemini-code` & `gemini-workspace`)**:
+  - Added a hard Turn-1 scope gate in `gemini-code` (`> 15` files, `>= 3` stack tiers, or `>= 10` cross-layer review fixes -> immediately escalate to `gemini-swarm`), `<= 150`-line `dev_pack_slices` anti-compaction guidance, and `git grep` fallback (avoiding 25s `client:grep_search` stalls on `__pycache__`).
+- **Installer Upgrade**: Upgraded `gemini_devkit_setup.py verify` handshake assertion to `>= 18` zero-popup tools including `dev_inline_shards`.
+
 ## [2.3.8] - 2026-12-28
 
 ### Fixed — Universal MCP `$VAR` Path Guard, Role-Locked Ship Verdict, Queued Close Gate & Zero-Lint Cleanup

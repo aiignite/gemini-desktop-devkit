@@ -359,7 +359,7 @@ def test_v238_all_mcp_path_guards_role_verdict_queued_close_and_installer_gates(
     # 3. Dead helper removed + installer verify requires >= 17 tools + init-config writes incremental tsc
     assert not hasattr(dev_turbo_v2, "_wave_order_index")
     setup_src = (DEVKIT_DIR / "installer/gemini_devkit_setup.py").read_text("utf-8")
-    assert "len(tools) >= 17" in setup_src and "dev_batch_search" in setup_src and "13-tool" not in setup_src
+    assert "len(tools) >= 18" in setup_src and "dev_inline_shards" in setup_src and "13-tool" not in setup_src
 
     fe_repo = tmp_path / "fe_repo"
     (fe_repo / "frontend").mkdir(parents=True)
@@ -368,3 +368,62 @@ def test_v238_all_mcp_path_guards_role_verdict_queued_close_and_installer_gates(
     assert gemini_devkit_setup.main(["init-config", "--repo", str(fe_repo), "--force"]) == 0
     cfg = json.loads((fe_repo / ".gemini-devkit.json").read_text("utf-8"))
     assert "--incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo" in cfg["verify_lanes"]["tsc"]
+
+
+def test_v240_inline_review_shards_hard_byte_cap_overlap_and_client_write_guard(tmp_path: pathlib.Path, monkeypatch) -> None:
+    import subprocess
+
+    monkeypatch.delenv("GEMINI_WORKSPACE_DIR", raising=False)
+    repo = tmp_path / "r240"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True, capture_output=True)
+
+    (repo / "backend/routers").mkdir(parents=True)
+    (repo / "backend/auth").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "backend/routers/orders.py").write_text("def list_orders(): return []\n", encoding="utf-8")
+    (repo / "backend/auth/rbac.py").write_text("def check_perm(u): return True\n", encoding="utf-8")
+    (repo / "tests/test_orders.py").write_text("def test_ok(): assert True\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    # 1. Small diff -> shared_all_mode=True, byte-identical prefix across all 3 tracks, strictly <= 26 KB
+    (repo / "backend/routers/orders.py").write_text("def list_orders(limit: int = 20): return []\n", encoding="utf-8")
+    (repo / "backend/auth/rbac.py").write_text("def check_perm(u): return bool(u and u.is_active)\n", encoding="utf-8")
+    ws = tmp_path / "ws240"
+    r_small = turbo_batch.run_inline_review_shards(repo, max_kb=26, shards=3, workspace_dir=str(ws))
+    assert r_small["ok"] is True and r_small["shared_all_mode"] is True
+    assert len(r_small["shards"]) == 3
+    assert [s["agent"] for s in r_small["shards"]] == ["@rev-seams", "@rev-security", "@rev-tests"]
+    for s in r_small["shards"]:
+        assert s["bytes"] <= 26 * 1024
+        assert pathlib.Path(s["path"]).is_file()
+    assert r_small["shards"][0]["prompt_bundle"].split("[TRACK_ASSIGNMENT]")[0] == r_small["shards"][1]["prompt_bundle"].split("[TRACK_ASSIGNMENT]")[0]
+
+    # 2. Oversized 90 KB diff -> sharded mode, EVERY shard strictly <= 26 KB hard cap
+    big_line = "x = 'payload_data_0123456789_abcdef'\n"
+    (repo / "backend/routers/orders.py").write_text(big_line * 900, encoding="utf-8")
+    (repo / "backend/auth/rbac.py").write_text(big_line * 900, encoding="utf-8")
+    (repo / "tests/test_orders.py").write_text(big_line * 900, encoding="utf-8")
+    r_big = turbo_batch.run_inline_review_shards(repo, max_kb=26, shards=3, workspace_dir=str(ws))
+    assert r_big["ok"] is True and r_big["shared_all_mode"] is False
+    for s in r_big["shards"]:
+        assert s["bytes"] <= 26 * 1024
+        assert len(s["prompt_bundle"].encode("utf-8")) <= 26 * 1024
+
+    # 3. Unexpanded $VAR guard on dev_inline_shards
+    r_bad = turbo_batch.run_inline_review_shards(repo, workspace_dir="$GEMINI_WORKSPACE_DIR")
+    assert r_bad["ok"] is False and "UNEXPANDED_ENV_VAR" in r_bad["error"]
+
+    # 4. All 4 core skills enforce client:write_to_file, overlapped execution, scope gate & <6500B cap
+    ws_md = (DEVKIT_DIR / "skills/gemini-workspace/SKILL.md").read_text("utf-8")
+    code_md = (DEVKIT_DIR / "skills/gemini-code/SKILL.md").read_text("utf-8")
+    rev_md = (DEVKIT_DIR / "skills/gemini-review/SKILL.md").read_text("utf-8")
+    sw_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    assert "client:write_to_file" in ws_md and "git grep" in ws_md and "dev_inline_shards" in ws_md
+    assert "client:write_to_file" in code_md and "Turn-1 Scope Escalation Gate" in code_md
+    assert "dev_inline_shards" in rev_md and "pack_inline_review_shards.py" in rev_md and "client:write_to_file" in rev_md
+    assert "dev_inline_shards" in sw_md and "client:write_to_file" in sw_md and "dev_turbo.py swarm-board" in sw_md
+    assert len(sw_md.encode("utf-8")) < 6500
