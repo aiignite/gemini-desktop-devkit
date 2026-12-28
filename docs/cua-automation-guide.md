@@ -33,9 +33,10 @@ stateDiagram-v2
 2. **零脆弱绝对坐标**：所有按钮点击与文本写入均使用 `snapshot_id:row` 语义 `element_token` 与 `set_value`，避免因窗口缩放、外接屏 DPI 变化导致点偏。
 3. **长命令无丢字写入**：针对含大量环境变量的 MCP Command 字段，直接使用无障碍 `set_value` 整体写入，规避逐字键入时被输入法或转义符干扰。
 4. **会话异常安全回收**：通过 Python 上下文管理器（`with GeminiCuaAutomator(...)`）在 `finally` 中必然调用 `end_session`，不残留孤儿 CUA 会话，也不关闭用户的 `Gemini.app`。
-5. **Skill 导入双通道兜底**：
-   - `--skill-mode ui`（默认）：驱动 `Gemini.app` 原生 `UploadSkill` 弹窗，在 macOS 文件选择框（`NSOpenPanel`）中通过 `Cmd+Shift+G` 精确输入 `dist/skills/<name>.zip` 绝对路径并回车导入，自动识别 `already exists / 已存在` 并跳过。
-   - `--skill-mode chat-bootstrap`：若不同版本 `Gemini.app` 调整了 Skills UI 入口位置，可一键切换至对话兜底模式，将生成的 `dist/skills/bootstrap_prompt.md` 自动填入新建 Task 对话（默认暂停等你确认发送），通过内置 `skills:save_skill` 完成全局注册。
+5. **Skill 导入与热更新三通道协同**：
+   - **会话内内置技能库直写（推荐热更新 / 新增）**：在 `Gemini.app` 对话内部，宿主进程 `com.google.GeminiMacOS` 受 `SECURITY_BLOCKED` 保护禁止代理自控点击 UI；此时直接在已连接仓库的 Task 会话中粘贴 `dist/skills/bootstrap_prompt.md`（或指定要新增/替换的技能），先加载 `skill-creator` / `skill-updater` 门禁，将本机多文件技能镜像至云端沙箱 `skills/<name>/` 后调用 `skills:save_skill(skill_dir=...)` / `skills:update_skill(name=..., skill_dir=...)`，即可免删重原地无损替换全部 `SKILL.md` + `references/` + `scripts/`（切勿直接把 Mac `/Users/...` 路径传给 `skill_dir`）。
+   - **外部终端 `--skill-mode ui`（首次批量导入）**：从外部终端驱动 `cua-driver` 操作 `Gemini.app` 原生 `UploadSkill` 弹窗，在 `NSOpenPanel` 中通过 `Cmd+Shift+G` 精确输入 `dist/skills/<name>.zip` 路径导入，自动识别 `already exists / 已存在` 并跳过（若需在界面手工覆盖已有技能，须先在「自定义 → 技能」列表删除旧项再上传新 `.zip`）。
+   - **外部终端 `--skill-mode chat-bootstrap`（对话注入兜底）**：若不同版本 `Gemini.app` 调整了 Skills UI 入口位置，可一键切换至对话兜底模式，将包含双平面暂存规则的 `dist/skills/bootstrap_prompt.md` 自动填入新建 Task 对话（默认暂停等你确认发送）。
 
 ---
 

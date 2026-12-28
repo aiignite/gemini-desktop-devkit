@@ -1,8 +1,8 @@
-# Gemini-Native Swarm Prompt Templates (`gemini-swarm` v2.3.2)
+# Gemini-Native Swarm Prompt Templates (`gemini-swarm` v2.3.7)
 
-> **Zero-Copy KV-Cache Shared-Prefix Rule (`<= 1.5 KB`, `<= 3` concurrent subagents/wave)**:
-> - Put the **byte-identical `[SHARED PREFIX]`** (snapshot `contrib://` URI, Anti-Hang Guardrails, and pointer to `.snapshot_meta/_wave05_contracts.md`) at the **top** of every sibling prompt, and put role/worker-specific fields (`Role`, `Owned Files`, `Task`) strictly at the **bottom**.
-> - **NEVER paste 12 KB of raw `_wave05_contracts.md` into sibling prompts**: it forces `@lead` to generate 15k+ slow output tokens and breaks sibling Prefix KV-Cache on any 1-char copy drift. Every subagent reads `.snapshot_meta/_wave05_contracts.md` directly from the zero-token unpacked snapshot!
+> **Dual-Mode Context Delivery & KV-Cache Shared-Prefix Rule (`<= 3` concurrent subagents/wave)**:
+> - **Mode A — Zero-Copy Snapshot (`> 28 KB` or `materialize_contrib` available)**: Put a **byte-identical `<= 1.5 KB` `[SHARED PREFIX]`** (`contrib://` URI, Anti-Hang Guardrails, pointer to `.snapshot_meta/_wave05_contracts.md`) at the **top** of every sibling prompt, and put role/worker-specific fields (`Role`, `Owned Files`, `Task`) at the **bottom**. Do NOT paste oversized raw contracts when `contrib://` unpack works.
+> - **Mode B — Inline Bundle Fast-Path (`<= 28 KB` or when `generalist` Cloud subagents lack `materialize_contrib`)**: Especially for Wave-3 `@tester`/`@reviewer` or small shards, embed a **byte-identical `[SHARED_BUNDLE]`** (`<= 28 KB`: frozen contracts + `git diff --unified=3`) directly inside `[SHARED PREFIX]` and omit `contrib://` unpack steps so cold-start subagents finish in `<= 8` steps / `< 25s` with zero unpack retries.
 
 > **4 Lean Templates ("3 Mandatory Core + 1 On-Demand")**:
 > - **Template 1 — `@planner`** (On-Demand Wave 0.5 / `CONTRACT_GAP`, `<= 8` steps)
@@ -64,7 +64,7 @@ Task: <concise implementation clauses>
 
 ## Template 3 — `@tester` (Mandatory Wave-3 Red-Team Integration & Adversarial Tester)
 
-Dispatched in **Wave 3 in parallel with `@reviewer`** (only 2 concurrent subagents sharing the byte-identical `<= 1.5 KB` post-Wave-2 `[SHARED PREFIX]`).
+Dispatched in **Wave 3 in parallel with `@reviewer`** (2 concurrent subagents sharing a byte-identical `[SHARED PREFIX]` — either `<= 1.5 KB` `contrib://` Mode A OR `<= 28 KB` inline `[SHARED_BUNDLE]` Mode B with frozen contracts + `git diff --unified=3` when `materialize_contrib` is unavailable, `<= 8` steps).
 
 ```text
 [SHARED PREFIX — KEEP BYTE-IDENTICAL & <= 1.5 KB BETWEEN WAVE-3 @tester AND @reviewer]
@@ -91,7 +91,7 @@ Output Cap (<= 4 KB): `STATUS: DONE | BLOCKED`, staged `contrib://` test patch U
 
 ## Template 4 — `@reviewer` (Mandatory Wave-3 Cold-Start Red-Team Reviewer & Cross-Shard Parity Auditor)
 
-Dispatched in **Wave 3 in parallel with `@tester`** (`Author != Reviewer`). Absorbs cross-shard parity & `CONTRACT_GAP` auditing.
+Dispatched in **Wave 3 in parallel with `@tester`** (`Author != Reviewer`). Absorbs cross-shard parity & `CONTRACT_GAP` auditing. If `generalist` Cloud subagents lack `materialize_contrib` or the review bundle is `<= 28 KB`, replace the `<contrib://...>` lines below with a byte-identical inline `[SHARED_BUNDLE]` (frozen contracts + `git diff --unified=3`, `<= 28 KB`, `<= 8` steps).
 
 ```text
 [SHARED PREFIX — KEEP BYTE-IDENTICAL & <= 1.5 KB BETWEEN WAVE-3 @tester AND @reviewer]
@@ -115,7 +115,7 @@ Output Cap (<= 4 KB): `STATUS: DONE | BLOCKED`, ranked findings (`file:line` + W
 
 ## Template 4B — `@reviewer` (Cold-Start Delta Re-Verify After Rework, `<= 8` Steps)
 
-Mandatory whenever Round 1 returns `Verdict: Hold` (`Must fix > 0`) or `@tester` reports `[BUG_FOUND]`. NEVER let `@lead` self-certify `Ship` after rework—dispatch a fresh cold-start subagent with ONLY the rework delta + prior `Must fix` checklist (max 2 verify rounds total; if Round 2 stays `Hold`, escalate to user).
+Mandatory whenever Round 1 returns `Verdict: Hold` (`Must fix > 0`) or `@tester` reports `[BUG_FOUND]`. NEVER let `@lead` self-certify `Ship` after rework—dispatch a fresh cold-start subagent with ONLY the rework delta + prior `Must fix` checklist (max 2 verify rounds total; if Round 2 stays `Hold`, escalate to user). For `<= 28 KB` rework diffs, inline `git diff --unified=3` directly inside `[SHARED_BUNDLE]` instead of `<contrib://...>`.
 
 ```text
 [SHARED PREFIX — <= 1.5 KB DELTA RE-VERIFY]

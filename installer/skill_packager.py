@@ -198,22 +198,44 @@ def package_skills(
 
     if entries:
         prompt_lines = [
-            "# Gemini Desktop Skill Batch Registration Prompt (Fallback Channel)",
+            "# Gemini Desktop Skill Batch Registration & In-Place Update Prompt",
             "",
-            "Please save or update the following global skills using `skills:save_skill` / `skills:update_skill` "
-            "(for multi-file skills with `scripts/` or `references/`, use `skill_dir` so all bundled files are preserved):",
+            "Register new skills or in-place replace existing skills in `Gemini.app`'s built-in skill storage using "
+            "`skills:save_skill` (new; if `already_exists` is returned, confirm before overwriting) and "
+            "`skills:update_skill` (in-place lossless replacement without deleting first):",
+            "",
+            "## Mandatory Dual-Plane Multi-File Sync Rules (`Mac -> Cloud skills/<name>/ -> skill_dir`)",
+            "1. **Load Authoring Gate First**: Before calling `skills:save_skill` or `skills:update_skill`, load the "
+            "built-in `skill-creator` / `skill-updater` authoring guide via `lookup_skills` (and read any existing target "
+            "skill first before updating) so server guardrails permit skill writes.",
+            "2. **Never Pass Mac Paths (`/Users/...`) to `skill_dir`**: `skill_dir` resolves on the **Cloud VM workspace "
+            "filesystem**, not Mac paths, and Mac-connected parent sessions MUST NOT call Cloud `execute_bash`.",
+            "3. **Single-file skills**: Read `SKILL.md` on Mac via `client:view_file`, then pass `content` to "
+            "`skills:save_skill(content=...)` (new) or `skills:update_skill(name=..., content=...)` (in-place update).",
+            "4. **Multi-file skills (`references/` or `scripts/`)**: Read every listed relative file under `source_dir` on "
+            "Mac via `client:view_file` and mirror it into `<cloud_workspace>/skills/<name>/<rel_path>` via Cloud "
+            "`write_to_file(Overwrite=True)` (or `client:view_file(AsUri=True)` -> `materialize_contrib` for binary/`>45 KB` "
+            "files — zero `execute_bash`), then pass `skill_dir=\"<cloud_workspace>/skills/<name>\"` to `skills:save_skill` "
+            "or `skills:update_skill` so all bundled `SKILL.md`, `references/`, and `scripts/` are preserved losslessly "
+            "(never pass `content` on a multi-file skill, which drops bundled files).",
+            "5. **Live Verification**: Call `lookup_skills` (plus `get_skill_resources` on multi-file `file_names`) to "
+            "confirm persistence and report a concise status table.",
+            "",
+            "## Packaged Skills Inventory",
             "",
         ]
         for ent in entries:
             if ent.get("is_multifile"):
+                rel_files = ", ".join(f"`{f}`" for f in ent["files"])
                 prompt_lines.append(
-                    f"- `{ent['name']}` (multi-file, {len(ent['files'])} files): register directory `{ent['source_dir']}` via `skill_dir`."
+                    f"- `{ent['name']}` (multi-file, {len(ent['files'])} files: {rel_files}): "
+                    f"mirror from Mac `{ent['source_dir']}` to Cloud `skills/{ent['name']}/` -> register/update via `skill_dir`."
                 )
             else:
-                prompt_lines.append(f"- `{ent['name']}`: read `{ent['skill_md']}` and register it as a global skill.")
+                prompt_lines.append(
+                    f"- `{ent['name']}` (single-file): read Mac `{ent['skill_md']}` -> register/update via `content`."
+                )
         prompt_lines += [
-            "",
-            "After registering all skills, verify with `lookup_skills` and report a concise status table.",
             "",
             "---",
             "",

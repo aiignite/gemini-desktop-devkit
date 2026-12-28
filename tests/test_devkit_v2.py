@@ -216,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.6" in txt, f"{rel} missing v2.3.6 version marker"
+        assert "2.3.7" in txt, f"{rel} missing v2.3.7 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -597,12 +597,26 @@ def test_v212_swarm_board_syncs_planner_task_md_and_renders_canvas_html(tmp_path
     # Strictly flat 1-level checklist inside managed block (no nested sub-bullets that Overview hides)
     assert "\n  - [" not in r_chk["sidebar_markdown"]
 
-    # Closing swarm checks off all waves cleanly without duplicating the managed block
+    # Closing swarm while @worker-b is still stalled MUST fail-closed; once resolved + reviewer ships -> succeeds!
+    r_blk_active = dev_turbo_v2.update_swarm_board("close", bdir, now_epoch=420.0)
+    assert r_blk_active["ok"] is False and "ACTIVE_OR_FAILED_AGENTS_BLOCKED" in r_blk_active["error"]
+
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 2", agent="@worker-b", role="worker", state="fallback_local",
+        note="Finished locally", now_epoch=440.0,
+    )
+    r_blk_nover = dev_turbo_v2.update_swarm_board("close", bdir, now_epoch=450.0)
+    assert r_blk_nover["ok"] is False and "VERIFIER_NOT_SHIPPED" in r_blk_nover["error"]
+
+    dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 3", agent="@reviewer", role="reviewer", state="done",
+        verify_round=1, verdict="ship", note="Shipped", now_epoch=480.0,
+    )
     r_close = dev_turbo_v2.update_swarm_board("close", bdir, note="All merged", now_epoch=500.0)
     assert r_close["ok"] is True
     closed_txt = task_fp.read_text("utf-8")
     assert closed_txt.count("<!-- SWARM_PROGRESS_START -->") == 1
-    assert "- [x] W3 @tester + @reviewer Pending" in closed_txt
+    assert "- [x] W3 @reviewer R1:SHIP" in closed_txt
 
     # Verify gemini-swarm/SKILL.md documents right-side Overview per-agent flat sync
     swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
@@ -991,3 +1005,65 @@ def test_v236_inline_bundle_fast_path_unified3_and_skill_budget() -> None:
     assert "<= 28 KB" in swarm_md and "--unified=3" in swarm_md and "--unified=1" not in swarm_md
     assert "<= 28 KB" in review_md and "--unified=3" in review_md and "--unified=1" not in review_md
     assert len(swarm_md.encode("utf-8")) < 6500
+
+
+def test_v237_unexpanded_env_guard_fail_closed_close_tier_routing_and_templates(tmp_path: pathlib.Path, monkeypatch) -> None:
+    import pytest
+    import subprocess
+    import swarm_board_html
+    import turbo_batch
+
+    monkeypatch.delenv("GEMINI_WORKSPACE_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    # 1. Unexpanded "$GEMINI_WORKSPACE_DIR" in MCP path args MUST fail-closed and NEVER create a literal dir
+    r_ws = dev_turbo_v2.update_swarm_board("init", workspace_dir="$GEMINI_WORKSPACE_DIR", goal="Bad Path")
+    assert r_ws["ok"] is False and "UNEXPANDED_ENV_VAR" in r_ws["error"]
+    r_bd = dev_turbo_v2.update_swarm_board("init", board_dir="${GEMINI_WORKSPACE_DIR}/swarm", goal="Bad Path")
+    assert r_bd["ok"] is False and "UNEXPANDED_ENV_VAR" in r_bd["error"]
+    r_snap = turbo_batch.run_snapshot_pack(tmp_path, out="$GEMINI_WORKSPACE_DIR/snap.tar.gz")
+    assert r_snap["ok"] is False and "UNEXPANDED_ENV_VAR" in r_snap["error"]
+    with pytest.raises(ValueError, match="UNEXPANDED_ENV_VAR"):
+        turbo_batch.build_plan_preflight_pack(tmp_path, [], out_path="$GEMINI_WORKSPACE_DIR/pack.md")
+    assert not (tmp_path / "$GEMINI_WORKSPACE_DIR").exists()
+
+    # 2. Fail-closed close gate: force_close=True still works as explicit escape hatch
+    ws = tmp_path / "ws237"
+    dev_turbo_v2.update_swarm_board("init", workspace_dir=str(ws), goal="Gate Test", wave="Wave 1", now_epoch=100.0)
+    dev_turbo_v2.update_swarm_board("upsert", workspace_dir=str(ws), wave="Wave 1", agent="@worker-1", role="worker", state="running", now_epoch=110.0)
+    assert "ACTIVE_OR_FAILED_AGENTS_BLOCKED" in dev_turbo_v2.update_swarm_board("close", workspace_dir=str(ws), now_epoch=120.0)["error"]
+    dev_turbo_v2.update_swarm_board("upsert", workspace_dir=str(ws), wave="Wave 1", agent="@worker-1", role="worker", state="done", now_epoch=130.0)
+    assert "VERIFIER_NOT_SHIPPED" in dev_turbo_v2.update_swarm_board("close", workspace_dir=str(ws), now_epoch=140.0)["error"]
+    assert dev_turbo_v2.update_swarm_board("close", workspace_dir=str(ws), force_close=True, now_epoch=150.0)["ok"] is True
+
+    # 3. workflow_runner tier routing: 6 single-tier backend files stay on gemini-code; 3 tiers escalate to gemini-swarm
+    runner = DEVKIT_DIR / "skills/gemini-workflow/scripts/workflow_runner.py"
+    subprocess.run(
+        [sys.executable, str(runner), "save", "--repo", str(tmp_path), "--name", "tier-check", "--stage", "S1|echo ok|echo ok"],
+        capture_output=True, text=True, check=True,
+    )
+    p_be = json.loads(subprocess.run(
+        [sys.executable, str(runner), "plan", "--repo", str(tmp_path), "--name", "tier-check", "--files",
+         "backend/app/models/a.py", "backend/app/models/b.py",
+         "backend/app/services/a.py", "backend/app/services/b.py",
+         "backend/app/routers/a.py", "backend/app/routers/b.py"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert p_be["invoke_swarm"] is False and p_be["recommended_execution_skill"] == "gemini-code"
+
+    p_3tier = json.loads(subprocess.run(
+        [sys.executable, str(runner), "plan", "--repo", str(tmp_path), "--name", "tier-check", "--files",
+         "backend/a.py", "backend/b.py", "frontend/a.tsx", "frontend/b.tsx", "agent/a.py", "agent/b.py"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert p_3tier["invoke_swarm"] is True and p_3tier["recommended_execution_skill"] == "gemini-swarm"
+
+    # 4. Template parity, setup scaffold parity & dead-helper deletion
+    tpl = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
+    assert "[SHARED_BUNDLE]" in tpl and "--unified=3" in tpl and "NEVER paste 12 KB" not in tpl
+    setup_src = (DEVKIT_DIR / "installer/gemini_devkit_setup.py").read_text("utf-8")
+    assert "<= 15" in setup_src and "dev_plan_pack" in setup_src and "<= 10" not in setup_src
+    assert not hasattr(swarm_board_html, "format_inline_agents")
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    assert 'workspace_dir="$GEMINI_WORKSPACE_DIR"' not in swarm_md
+    assert 'out_path="$GEMINI_WORKSPACE_DIR' not in swarm_md

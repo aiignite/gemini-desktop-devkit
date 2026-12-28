@@ -574,11 +574,11 @@ def _resolve_sync_task_path(sync_task: str, board_dir: pathlib.Path) -> pathlib.
         return None
     if val and val.lower() != "auto":
         return pathlib.Path(val).expanduser().resolve()
+    if board_dir.name == "swarm" and board_dir.parent.name == "artifacts":
+        return board_dir.parent / "planner" / "task.md"
     ws = os.environ.get("GEMINI_WORKSPACE_DIR", "").strip()
     if ws:
         return pathlib.Path(ws).expanduser().resolve() / "artifacts" / "planner" / "task.md"
-    if board_dir.name == "swarm" and board_dir.parent.name == "artifacts":
-        return board_dir.parent / "planner" / "task.md"
     return None
 
 
@@ -639,9 +639,25 @@ def _render_board_html(
     return html_fp
 
 
+_UNEXPANDED_VAR_RE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}")
+
+
+def _resolve_mcp_path(raw: str, label: str) -> tuple[pathlib.Path | None, str]:
+    s = (raw or "").strip()
+    if not s:
+        return None, ""
+    expanded = os.path.expandvars(s)
+    if _UNEXPANDED_VAR_RE.search(expanded):
+        return None, (
+            f"UNEXPANDED_ENV_VAR: `{label}` contains unset shell variable `{s}`. "
+            "MCP JSON args are not shell-expanded; pass the resolved absolute path instead."
+        )
+    return pathlib.Path(expanded).expanduser().resolve(), ""
+
+
 def update_swarm_board(
     action: str,
-    board_dir: pathlib.Path | None = None,
+    board_dir: pathlib.Path | str | None = None,
     *,
     workspace_dir: str = "",
     goal: str = "",
@@ -664,11 +680,20 @@ def update_swarm_board(
     now_epoch: float | None = None,
 ) -> dict[str, Any]:
     """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`), Watchdog & Verifier Ship gate."""
-    ws_override = workspace_dir.strip()
-    if board_dir is not None:
-        bdir = board_dir.resolve()
-    elif ws_override:
-        bdir = (pathlib.Path(ws_override).expanduser().resolve() / "artifacts" / "swarm")
+    if isinstance(board_dir, str):
+        bdir_parsed, b_err = _resolve_mcp_path(board_dir, "board_dir")
+        if b_err:
+            return {"ok": False, "error": b_err}
+    else:
+        bdir_parsed = board_dir.resolve() if board_dir is not None else None
+    ws_parsed, ws_err = _resolve_mcp_path(workspace_dir, "workspace_dir")
+    if ws_err:
+        return {"ok": False, "error": ws_err}
+
+    if bdir_parsed is not None:
+        bdir = bdir_parsed
+    elif ws_parsed is not None:
+        bdir = ws_parsed / "artifacts" / "swarm"
     else:
         bdir = _default_swarm_board_dir().resolve()
     bdir.mkdir(parents=True, exist_ok=True)
@@ -760,6 +785,36 @@ def update_swarm_board(
                 "verdict": str(data.get("verdict", "")),
                 "must_fix_count": int(data.get("must_fix_count", 0)),
                 "verifier_next_action": "escalate_to_user" if int(data.get("verify_round", 0)) >= 2 else "rework_then_delta_reverify",
+            }
+        unfinished = [
+            f"{k}({v.get('state')})"
+            for k, v in sorted(data["agents"].items())
+            if str(v.get("state", "")).lower() in ("running", "rework", "stalled", "failed", "blocked")
+        ]
+        if not force_close and unfinished:
+            return {
+                "ok": False,
+                "error": (
+                    f"ACTIVE_OR_FAILED_AGENTS_BLOCKED: Cannot close swarm while agents are still unfinished/alerted: "
+                    f"{', '.join(unfinished)}. Transition them to done/abandoned/fallback_local or pass force_close=True."
+                ),
+                "unfinished_agents": unfinished,
+            }
+        has_work_or_rev = any(
+            str(v.get("role", "")).lower() in ("worker", "reviewer")
+            for v in data["agents"].values()
+        )
+        if not force_close and has_work_or_rev and str(data.get("verdict", "")).lower() != "ship":
+            return {
+                "ok": False,
+                "error": (
+                    f"VERIFIER_NOT_SHIPPED: Cannot close swarm without a Wave-3 @reviewer verdict='ship' "
+                    f"(current verdict='{data.get('verdict') or 'none'}'). Run cold-start Wave-3 review first "
+                    f"or pass force_close=True."
+                ),
+                "verify_round": int(data.get("verify_round", 0)),
+                "verdict": str(data.get("verdict", "")),
+                "verifier_next_action": "run_wave3_reviewer",
             }
         data["status"] = "closed"
         data["timeline"].append(f"[{ts_label}] Swarm closed" + (f": {note}" if note else ""))

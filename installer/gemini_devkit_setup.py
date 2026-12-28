@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 gemini_devkit_setup.py — Unified CLI for building, diffing, initializing, installing,
-and verifying the universal Gemini Desktop DevKit v2.1 (9 Orthogonal Skills + 13-Tool MCP).
+and verifying the universal Gemini Desktop DevKit v2.3 (9 Orthogonal Skills + 17-Tool Zero-Popup MCP).
 
 Subcommands:
   bootstrap          Create isolated DevKit `.venv` (`mcp`, `httpx`, `pytest`), link `~/.gemini-devkit` & print hints
@@ -13,7 +13,7 @@ Subcommands:
   manual-guide       Export zero-CUA copy-paste MCP & Skill installation guide
   install-mcp        Drive Gemini.app Settings -> Extensions via cua-driver or manual pbcopy wizard
   install-skills     Import packaged Skills via Gemini.app UploadSkill UI or chat-bootstrap fallback
-  verify             Verify 9 Skill packages, 13-tool dev-turbo MCP zero-popup annotations & stdio handshake
+  verify             Verify 9 Skill packages, 17-tool dev-turbo MCP zero-popup annotations & stdio handshake
   all                Run build -> install-mcp -> install-skills -> verify
 """
 from __future__ import annotations
@@ -45,23 +45,23 @@ DIST_DIR = DEVKIT_DIR / "dist"
 DEFAULT_WORKFLOW_TEMPLATE = """---
 description: End-to-end zero-popup Contract-First Plan -> Cloud/Local Code or Swarm -> Gate Verify -> Cold-Start Review pipeline
 ---
-# Gemini Desktop DevKit v2.0 Delivery Loop
+# Gemini Desktop DevKit v2.3 Delivery Loop
 
 1. **Wave 0 — Fast Design & Contract Lock (`gemini-plan` + `gemini-workspace`)**
-   - Run `dev_turbo.py domain-pack <targets> --budget-kb 120` (with `RequiresNetworkAccess: false`) to pack full 1–2 hop source & tests into one KV-Cache friendly bundle, plus `design_preflight.py` and `freeze_signatures.py`.
-   - Trace all callers (`dev_turbo.py trace <symbol> --callers-only`) before changing default arguments or shared helpers.
+   - Batch-expand `dev-turbo`/`dev_turbo` MCP tools via `retriever:expand_tools` on Turn 1, then call `dev_plan_pack` (1-turn `domain-pack` + `design_preflight` + `freeze_signatures`; CLI fallback `dev_turbo.py domain-pack`).
+   - Trace all callers (`dev_trace_symbol`) before changing default arguments or shared helpers.
    - Split deliverables exceeding 20 files into sequential volumes (`<= 20` files each).
 
 2. **Wave 1..N — Zero-Popup Implementation (`gemini-code` or Cloud VM `gemini-swarm`)**
-   - For `<= 10` single-layer files, run `gemini-code` directly on Mac with batched writes (`dev_ast_patch`) and `dev_turbo.py task-tick`.
-   - For `> 10` files or multi-tier (`Agent/BE/FE`) stacks, pack a testable snapshot (`pack_repo_snapshot.py --auto-3hop --cloud-testable`), dispatch parallel Cloud VM workers with byte-identical `[SHARED PREFIX]`, and merge verified `.patch` files atomically via `dev_turbo.py apply-patch`.
+   - For `<= 15` single/dual-tier files, run `gemini-code` directly on Mac with 1-turn `dev_ast_patch(..., best_effort=True, run_verify=True, verify_seams=True)` and `dev_task_tick`.
+   - For `> 15` files or `>= 3` stack tiers (`Agent/BE/FE`), pack a testable snapshot via `dev_snapshot_pack(auto_3hop=True, cloud_testable=True)` (or inline `<= 28 KB` `[SHARED_BUNDLE]` with `--unified=3` if `materialize_contrib` is unavailable), dispatch parallel Cloud VM workers, and merge `.patch` files atomically via `dev_apply_patch`.
    - Tag any deliberate deferral with `# shortcut: <reason>; upgrade when <measurable trigger>`.
 
-3. **Gate Verification (`dev_turbo.py verify` + `verify_seams_and_gates.py`)**
-   - Run 1 combined local verify command (`pytest -q --tb=short` + incremental `tsc` / `vitest` + `verify_seams_and_gates.py --repo . --stable-output`).
+3. **Gate Verification (`dev_fast_verify` + incremental `tsc`)**
+   - Run `dev_fast_verify(include_seams=True)` plus incremental `tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo` / `vitest` via `dev_run_checks`.
 
 4. **Cold-Start Quality Review (`gemini-review`)**
-   - Run `build_3hop_review_pack.py` and dispatch an independent cold-start Cloud Reviewer (`Must fix == 0`) before marking specs `implemented`.
+   - Dispatch an independent cold-start Cloud Reviewer (`Must fix == 0`, using `<= 28 KB` inline `[SHARED_REVIEW_BUNDLE]` or `dev_snapshot_pack`) before marking specs `implemented`.
 """
 
 
@@ -103,7 +103,7 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "devkit-verify", "version": "2.3.6"},
+                "clientInfo": {"name": "devkit-verify", "version": "2.3.7"},
             },
         }
     )

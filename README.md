@@ -2,7 +2,7 @@
 
 面向 **macOS Google `Gemini.app`（Task 模式）** 与 **Gemini 云端沙箱（Cloud VM）** 的通用化极速开发、双平面并行蜂群、Gemini 原生长上下文/多模态工程化与 **CUA/纯手工双通道装配**独立工具包。
 
-> **当前版本：`v2.3.6`（2026-12-28）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> **当前版本：`v2.3.7`（2026-12-28）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
 > 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill（MCP 优先低往返 + Gemini 原生蜂群「3 必选核心 + 1 按需架构师」）**、**17 工具全免弹窗 `dev-turbo` MCP（含 `dev_batch_search`、`dev_run_checks`、`dev_plan_pack`、`dev_snapshot_pack` 与 `dev_ast_patch` 单回合内联验证）**、**防卡死熔断看门狗 + Gemini.app 右侧 Overview 实时联动看板**与 `~/.gemini-devkit` 跨仓库可移植软链。
 
 ---
@@ -23,7 +23,7 @@
 ```text
 gemini-desktop-devkit/
 ├── README.md                              # 本入口文档
-├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.3.6)
+├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.3.7)
 ├── config/
 │   ├── devkit.config.example.json         # 通用目标项目 .gemini-devkit.json 模板
 │   └── mcp-catalog.template.json          # 6 大 MCP 声明式配置模板
@@ -98,13 +98,15 @@ python3 engine/dev_turbo.py debt --strict --repo /path/to/your-repo
 python3 engine/dev_turbo.py verify <changed_files...> --repo /path/to/your-repo
 ```
 
-### 4. 配置到 `Gemini.app`（纯手工剪贴板向导或 CUA 自动化）
+### 4. 配置与原地热更新到 `Gemini.app`（内置技能存储接口 / 纯手工 / CUA）
+- **会话内零 UI 原地无损替换 / 新增技能（推荐日常升级）**：`Gemini.app` 会话内受宿主进程自保护（`SECURITY_BLOCKED`）限制无法用 CUA 自控点击界面，且 UI 上传同名 `.zip` 会报「已存在」。在已连接仓库的 Task 对话中直接粘贴 `dist/skills/bootstrap_prompt.md`（或指令「按双平面无损流程原地更新/新增 `<skill>`」），代理会先加载 `skill-updater` / `skill-creator` 门禁，将本机多文件技能镜像至云端沙箱 `skills/<name>/` 后经 `skills:update_skill(skill_dir=...)` / `skills:save_skill(skill_dir=...)` 免删重无损同步全部 `SKILL.md` + `references/` + `scripts/` 并即时生效（详见 [`docs/skills-reference.md` 第 3 节](docs/skills-reference.md)）。
+
 ```bash
-# 方式 A：零 CUA 依赖纯手工向导
+# 方式 A：零 CUA 依赖纯手工向导（注：界面手工覆盖同名 .zip 需先在「自定义 -> 技能」删除旧项再上传）
 python3 installer/gemini_devkit_setup.py manual-guide --repo /path/to/your-repo --interactive
 python3 installer/gemini_devkit_setup.py install-skills --skill-mode manual
 
-# 方式 B：CUA 一键 UI 自动化导入
+# 方式 B：外部终端 CUA 一键 UI 自动化导入
 python3 installer/gemini_devkit_setup.py install-mcp --repo /path/to/your-repo
 python3 installer/gemini_devkit_setup.py install-skills --skill-mode ui
 ```

@@ -2,6 +2,26 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.7] - 2026-12-28
+
+### Added & Fixed — Dual-Plane In-Place Multi-File Skill Storage Sync Protocol & `bootstrap_prompt.md` Fix
+- **Fixed Dual-Plane `skill_dir` Path Trap in `bootstrap_prompt.md` (`installer/skill_packager.py`)**:
+  - Previously, `bootstrap_prompt.md` instructed the agent to pass Mac local `/Users/...` directories directly to `skills:save_skill` / `skills:update_skill` (`skill_dir`), which fails because `skill_dir` resolves on the Cloud VM workspace filesystem and server guardrails require loading `skill-creator` / `skill-updater` first.
+  - Upgraded `package_skills()` to emit the complete 5-step dual-plane protocol (`lookup_skills` authoring gate -> `client:view_file` -> Cloud `write_to_file` / `materialize_contrib` into `<cloud_workspace>/skills/<name>/` with zero Cloud `execute_bash` popups -> `skills:save_skill` / `skills:update_skill(skill_dir=...)` -> `lookup_skills` + `get_skill_resources` verification) along with every multi-file skill's exact bundled relative file list.
+- **Documented Zero-UI In-Place Lossless Skill Replacement & Addition Across Package Docs (`README.md`, `docs/skills-reference.md`, `docs/cua-automation-guide.md`, `installer/mcp_renderer.py`)**:
+  - Documented why in-chat CUA self-control of `Gemini.app` (`com.google.GeminiMacOS`) hits `SECURITY_BLOCKED` and why manual UI `.zip` upload rejects existing names (`已存在 / already exists`) unless deleted first, establishing the built-in skill storage API (`skills:update_skill` / `skills:save_skill`) as the recommended zero-UI in-place multi-file upgrade & new-skill registration channel, and synced stale roster/threshold tables in `docs/skills-reference.md`.
+
+### Fixed — Full `/ponytail-review` Remediation (7 Findings: `$VAR` MCP Guard, Fail-Closed Close Gate, Template & Routing Parity)
+- **Unexpanded `$VAR` / `${VAR}` Path Guard (`engine/dev_turbo_v2.py`, `dev_turbo_mcp.py`, `turbo_batch.py`, `gemini-swarm`/`gemini-review` SKILLs)**:
+  - MCP JSON args are never shell-expanded; passing literal `"$GEMINI_WORKSPACE_DIR"` previously created a literal `./$GEMINI_WORKSPACE_DIR/` folder inside the repo/CWD. Added `UNEXPANDED_ENV_VAR` fail-closed validation across `update_swarm_board`, `build_plan_preflight_pack`, and `run_snapshot_pack`, and replaced `"$GEMINI_WORKSPACE_DIR"` with `<abs_workspace_dir>` in MCP examples.
+- **Fail-Closed `dev_swarm_board(action="close")` Ship Gate (`engine/dev_turbo_v2.py`)**:
+  - Closing now machine-blocks both when any agent is still `running`/`rework`/`stalled`/`failed`/`blocked` (`ACTIVE_OR_FAILED_AGENTS_BLOCKED`) and when workers/reviewers ran without a `@reviewer` `verdict="ship"` (`VERIFIER_NOT_SHIPPED`), keeping `force_close=True` as explicit override.
+- **Template Parity (`skills/gemini-swarm/references/worker-prompt-template.md`)**:
+  - Removed the stale v2.3.2 contradiction (`NEVER paste 12 KB...`) and aligned Templates 3, 4, and 4B with the `<= 28 KB` byte-identical inline `[SHARED_BUNDLE]` (`--unified=3`) fast-path when `materialize_contrib` is unavailable.
+- **Workflow Tier Routing & Setup Scaffold Alignment (`workflow_runner.py`, `gemini-workflow/SKILL.md`, `installer/gemini_devkit_setup.py`)**:
+  - Fixed `workflow_runner.py` to count top-level stack tiers (`parts[0]`) instead of `parts[:3]` (stopping false Swarm escalation on 6-file `backend/app/{models,services,routers}` changes), and updated `DEFAULT_WORKFLOW_TEMPLATE` to `v2.3` / `17-Tool` / `<= 15` threshold.
+- **Lean Cleanup**: Deleted 0-caller dead helper `format_inline_agents` from `engine/swarm_board_html.py`, updated `gemini-review` Mode 4 to list `dev_debt_scan` MCP first, and deduplicated HTML preview boilerplate in `gemini-frontend` & `gemini-research`.
+
 ## [2.3.6] - 2026-12-28
 
 ### Added — `<= 28 KB` Inline Bundle Fast-Path (`--unified=3`) for Cloud Subagents Without `materialize_contrib`

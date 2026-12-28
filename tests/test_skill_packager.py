@@ -9,6 +9,7 @@ DEVKIT_DIR = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DEVKIT_DIR / "installer"))
 
 import gemini_devkit_setup  # noqa: E402
+import mcp_renderer  # noqa: E402
 import skill_packager  # noqa: E402
 
 
@@ -150,3 +151,41 @@ def test_skill_validator_rejects_invalid_skills(tmp_path: pathlib.Path) -> None:
     assert not r4.ok
     assert any("too long" in e for e in r4.errors)
     assert any("no instruction content" in e for e in r4.errors)
+
+
+def test_bootstrap_prompt_and_manual_guide_document_dual_plane_in_place_skill_storage(tmp_path: pathlib.Path) -> None:
+    manifest = skill_packager.package_skills(DEVKIT_DIR / "skills", tmp_path / "dist_skills")
+    assert manifest["ok"] is True
+    bp = (tmp_path / "dist_skills" / "bootstrap_prompt.md").read_text("utf-8")
+
+    for required_clause in (
+        "skill-creator",
+        "skill-updater",
+        "Never Pass Mac Paths",
+        "skills/<name>/",
+        "write_to_file",
+        "materialize_contrib",
+        "skills:save_skill",
+        "skills:update_skill",
+        "get_skill_resources",
+        "`references/worker-prompt-template.md`",
+        "`scripts/build_3hop_review_pack.py`",
+    ):
+        assert required_clause in bp, f"bootstrap_prompt.md missing `{required_clause}`"
+    assert "register directory `" not in bp
+
+    guide = mcp_renderer.write_manual_setup_guide(
+        {"repo_dir": str(tmp_path)},
+        [],
+        manifest,
+        tmp_path / "dist",
+    )
+    guide_txt = guide.read_text("utf-8")
+    for guide_clause in (
+        "skills:update_skill",
+        "skills:save_skill",
+        "SECURITY_BLOCKED",
+        "已存在",
+        "上传 skill",
+    ):
+        assert guide_clause in guide_txt, f"MANUAL_SETUP.md missing `{guide_clause}`"

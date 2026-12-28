@@ -24,4 +24,4 @@ When building or significantly redesigning UI in a runnable frontend project:
    - Fix every visual defect in 1 batched patch and re-verify before delivery.
 
 ## 3. Standalone Static HTML / Prototype Delivery
-- For standalone HTML/CSS/JS prototypes or design reviews, write cleanly to `$GEMINI_WORKSPACE_DIR/<name>.html` and return a clickable local link `[<name>.html](file:///...)` by default; only if the user explicitly asks for right-side Canvas display AND `google:show_file` is present in active tools, run `client:view_file(AsUri=true)` -> `materialize_contrib` -> `google:show_file` (never call non-existent `render_artifact`).
+- Write standalone prototypes to `$GEMINI_WORKSPACE_DIR/<name>.html` and follow `gemini-workspace`'s HTML Presentation Rule (clickable local link by default; never call non-existent `render_artifact`).

@@ -318,7 +318,13 @@ def build_plan_preflight_pack(
     ]
     combined = "\n".join(sections).rstrip() + "\n"
     if out_path.strip():
-        op = pathlib.Path(out_path).expanduser().resolve()
+        expanded_out = os.path.expandvars(out_path.strip())
+        if re.search(r"\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}", expanded_out):
+            raise ValueError(
+                f"UNEXPANDED_ENV_VAR: `out_path` contains unset shell variable `{out_path}`. "
+                "Pass a resolved absolute path (MCP JSON args are not shell-expanded)."
+            )
+        op = pathlib.Path(expanded_out).expanduser().resolve()
         op.parent.mkdir(parents=True, exist_ok=True)
         op.write_text(combined, encoding="utf-8")
     return combined
@@ -336,16 +342,36 @@ def run_snapshot_pack(
     fmt: str = "auto",
 ) -> dict[str, Any]:
     """Pack deterministic Cloud VM snapshot (.tar.gz or bundle-md) via persistent MCP."""
-    argv = ["--repo", str(repo), "--out", out, "--base", base, "--format", fmt, "--json"]
+    expanded_out = os.path.expandvars((out or "").strip())
+    if re.search(r"\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}", expanded_out):
+        return {
+            "ok": False,
+            "error": (
+                f"UNEXPANDED_ENV_VAR: `out` contains unset shell variable `{out}`. "
+                "Pass a resolved absolute path (MCP JSON args are not shell-expanded)."
+            ),
+        }
+    clean_extra: list[str] = []
+    for ef in extra_files or []:
+        if not ef.strip():
+            continue
+        exp_ef = os.path.expandvars(ef.strip())
+        if re.search(r"\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}", exp_ef):
+            return {
+                "ok": False,
+                "error": f"UNEXPANDED_ENV_VAR: `extra_files` entry contains unset shell variable `{ef}`.",
+            }
+        clean_extra.append(exp_ef)
+
+    argv = ["--repo", str(repo), "--out", expanded_out, "--base", base, "--format", fmt, "--json"]
     if auto_3hop:
         argv.append("--auto-3hop")
     if cloud_testable:
         argv.append("--cloud-testable")
     if scope:
         argv.extend(["--scope", *[s for s in scope if s.strip()]])
-    for ef in extra_files or []:
-        if ef.strip():
-            argv.extend(["--extra-file", ef.strip()])
+    for ef in clean_extra:
+        argv.extend(["--extra-file", ef])
     rc, output = _run_skill_script("skills/gemini-workflow/scripts/pack_repo_snapshot.py", argv, repo, timeout_sec=60)
     try:
         parsed = json.loads(output)

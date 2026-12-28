@@ -132,6 +132,8 @@ def _quote_cmd_tokens(template: str, var_map: dict[str, str], environ: dict[str,
             resolved = shlex.quote(resolved)
         out_tokens.append(resolved)
     return " ".join(out_tokens), sorted(set(missing))
+
+
 def render_mcp_catalog(
     template_path: pathlib.Path,
     devkit_dir: pathlib.Path,
@@ -308,7 +310,12 @@ def write_manual_setup_guide(
         "",
         f"## 二、手工导入 {skill_count} 大通用全局 Skill",
         "",
-        "**方式 A（原生上传，推荐）**：打开 `Gemini.app` 主窗口 → 左侧栏 **自定义（Customize）** → 点击 **上传 skill（Upload skill）** → 选择以下任意 `.zip` 文件（或对应源目录）：",
+        "**方式 A（推荐 · 会话内内置技能存储接口原地无损替换 / 新增）**：",
+        "- **适用场景**：`Gemini.app` 会话内受宿主进程自保护（`SECURITY_BLOCKED`）限制无法用桌面 UI 自控点击，且界面手工上传同名 `.zip` 会报「已存在」（必须先手工删除旧项）。通过内置 `skills:update_skill`（免删重原地热替换）或 `skills:save_skill`（新增技能），可在已连接本地目录的 Task 对话中零 UI 完成单文件与多文件技能（含 `references/`、`scripts/`）无损同步并即时生效。",
+        "- **操作方法**：新建或复用已连接该目录的 Gemini Task 对话，直接粘贴下方 `bootstrap_prompt.md`（或指定单个技能名，代理会自动先加载内置 `skill-updater` / `skill-creator` 门禁规范，将本地技能文件镜像至云端沙箱 `skills/<name>/` 目录后经 `skill_dir` 原地无损落库，并回读校验附属资源）：",
+        f"  - 批量注册 / 原地无损更新提示词：`{(dist_dir / 'skills' / 'bootstrap_prompt.md').resolve()}`",
+        "",
+        "**方式 B（原生界面上传 `.zip`，适合首次离线导入或跨设备分发）**：打开 `Gemini.app` 主窗口 → 左侧栏 **自定义（Customize）→ 技能（Skills）** → 点击 **上传 skill（Upload skill）** → 选择以下 `.zip` 文件（注：若同名技能「已存在」，请先在技能列表中删除旧项，再按 `Cmd+Shift+G` 选择新 `.zip` 上传）：",
         "",
         "| Skill 名称 | 可直接上传的 `.zip` 路径 | 源目录 `SKILL.md` |",
         "| :--- | :--- | :--- |",
@@ -316,12 +323,6 @@ def write_manual_setup_guide(
     for sk in skill_manifest.get("skills", []):
         lines.append(f"| `{sk['name']}` | `{sk['zip_path']}` | `{sk['skill_md']}` |")
 
-    lines += [
-        "",
-        "**方式 B（对话一键注册兜底）**：新建一个 Gemini Task 对话，直接复制粘贴以下文件内容发送即可：",
-        f"- 批量注册提示词：`{(dist_dir / 'skills' / 'bootstrap_prompt.md').resolve()}`",
-        "",
-    ]
-
+    lines.append("")
     out_path.write_text("\n".join(lines), "utf-8")
     return out_path

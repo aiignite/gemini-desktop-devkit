@@ -127,24 +127,6 @@ def _render_agent_card(ag_name: str, ag: dict[str, Any], stalled_map: dict[str, 
     )
 
 
-def format_inline_agents(
-    items: list[tuple[str, dict[str, Any]]],
-    stalled_map: dict[str, dict[str, Any]],
-    limit: int = 4,
-) -> str:
-    """Compact inline `@agent(state)` list for flat top-level Overview progress lines."""
-    if not items:
-        return ""
-    parts: list[str] = []
-    for ag_name, ag in items[:limit]:
-        st = str(ag.get("state", "queued")).lower()
-        tag = "STALLED!" if ag_name in stalled_map else ("FALLBACK" if st == "fallback_local" else st)
-        parts.append(f"{ag_name}({tag})")
-    if len(items) > limit:
-        parts.append(f"+{len(items) - limit}")
-    return ", ".join(parts)
-
-
 def build_overview_steps(
     data: dict[str, Any],
     stalled_map: dict[str, dict[str, Any]],

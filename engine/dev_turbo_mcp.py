@@ -618,10 +618,9 @@ def dev_swarm_board(
     force_close: bool = False,
 ) -> dict[str, Any]:
     v2 = _v2()
-    bdir = pathlib.Path(board_dir).expanduser().resolve() if board_dir.strip() else None
     return v2.update_swarm_board(
         action=action,
-        board_dir=bdir,
+        board_dir=board_dir.strip() or None,
         workspace_dir=workspace_dir,
         goal=goal,
         wave=wave,

@@ -14,10 +14,10 @@ Reusable pipeline engine mirroring Antigravity `.agent/workflows/` conventions f
 
 ## 2. Automatic Execution Routing (`workflow_runner.py plan`)
 Evaluate quantitative scope before choosing between single-agent `gemini-code` and parallel `gemini-swarm`:
-- **Single-Agent (`gemini-code`)**: `<= 15` files, `1` volume, `< 3` disjoint modules, not `--strict` high-risk.
+- **Single-Agent (`gemini-code`)**: `<= 15` files, `1` volume, `< 3` top-level stack tiers, not `--strict` high-risk.
 - **Auto-Escalate (`gemini-swarm`)**: ANY of:
   - `> 15` files or `>= 2` volumes
-  - `>= 3` disjoint modules with `>= 6` files
+  - `>= 3` top-level stack tiers (e.g., `Agent`/`BE`/`FE`) with `>= 6` files
   - `--strict` high-risk isolation or explicit `--multi-agent` / `auto_swarm: true` in frontmatter
 
 ## 3. Standard End-to-End Pipeline

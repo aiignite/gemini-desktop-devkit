@@ -20,4 +20,4 @@ Structured multi-perspective research skill for complex technical investigations
 2. **Evidence-Backed Deep Dive**: Organize by decision dimension rather than raw search log; surface concrete code/config snippets and edge cases.
 3. **Zero-Token Static HTML Report**:
    - Archive pure Markdown to `<repo>/docs/reports/<slug>.md` (or `$GEMINI_WORKSPACE_DIR/report.md`).
-   - Convert offline via `python3 "${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}/skills/gemini-workspace/scripts/md_to_canvas_html.py" <report.md> --out "$GEMINI_WORKSPACE_DIR/<slug>.html"`. Return a clickable local link `[<slug>.html](file:///...)` by default; only if the user asks for right-side Canvas display AND `google:show_file` is present in active tools, run `client:view_file(AsUri=true)` -> `materialize_contrib` -> `google:show_file`.
+   - Convert offline via `md_to_canvas_html.py` and present per `gemini-workspace`'s HTML Presentation Rule (local link by default; optional Canvas only when requested).

@@ -11,12 +11,12 @@ Unified read-only adversarial review, architecture audit, and technical-debt led
 - **Mode 1 — `diff` (Default)**: Review staged/unstaged changes or a PR/commit range with 3-hop caller/callee & route-shadowing verification.
 - **Mode 2 — `spec` (`--spec <blueprint.md|dir>`)**: Review a design blueprint before coding; checks line budgets, permission rules, sibling routers, and unowned downstream callees.
 - **Mode 3 — `audit` (`--audit [path|repo]`)**: Whole-repo or subsystem red-team audit with parallel Cloud read-only tracks (Backend/Security, Frontend/UI, DB/Tests/Bloat).
-- **Mode 4 — `debt` (`--debt [paths...]`)**: Scan `shortcut:` / `ponytail:` comments via `dev_turbo.py debt --json`, flagging any entry missing a measurable upgrade trigger.
+- **Mode 4 — `debt` (`--debt [paths...]`)**: Scan `shortcut:` / `ponytail:` comments via `dev_debt_scan` MCP (CLI fallback `dev_turbo.py debt --json`), flagging any entry missing a measurable upgrade trigger.
 
 ## 2. Deterministic Context Packing & Cold-Start Cloud Review
 1. **Local Fact Gathering (Persistent MCP First, Zero Popups)**:
    - For `diff` / `spec`: run `build_3hop_review_pack.py --repo . [--base HEAD~1..HEAD | --spec <path>] --out "$GEMINI_WORKSPACE_DIR/review_3hop.md"` (via `DEVKIT` in `gemini-workspace`) plus `dev_fast_verify(include_seams=True)` and `dev_batch_search` for sibling callers.
-   - For `audit`: call `dev_audit_pack` + `dev_snapshot_pack(out="$GEMINI_WORKSPACE_DIR/audit_snapshot.tar.gz", auto_3hop=True)` + `dev_fast_verify(include_seams=True)` (CLI fallback only if MCP unavailable).
+   - For `audit`: call `dev_audit_pack` + `dev_snapshot_pack(out="<abs_workspace_dir>/audit_snapshot.tar.gz", auto_3hop=True)` + `dev_fast_verify(include_seams=True)` (CLI fallback only if MCP unavailable; pass resolved absolute path to MCP args, never literal `$GEMINI_WORKSPACE_DIR`).
    - For `debt`: call `dev_debt_scan` MCP (fallback `dev_turbo.py debt --repo . --json`; report directly, no Cloud subagent needed).
 2. **Cold-Start Cloud Subagent Verification (`Author != Reviewer`)**:
    - **Fast-Path Inline Bundle (`<= 28 KB`, Preferred When Subagent Lacks `materialize_contrib`)**: When the 3-hop diff/contract pack fits in `<= 28 KB` (or when `generalist` Cloud subagents do not expose `materialize_contrib`), pass a byte-identical inline `[SHARED_REVIEW_BUNDLE]` (`git diff --unified=3` + frozen contracts) directly in `invoke_subagent` with a `<= 8`-step cap (`< 25s` completion, zero `contrib://` unpack retry overhead).

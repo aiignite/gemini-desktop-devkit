@@ -98,16 +98,15 @@ def evaluate_auto_swarm(
         reasons.append(f"multi_volume_suite (volumes={volumes} >= 2)")
     if len(files) > 15:
         reasons.append(f"file_count_exceeds_single_agent_cap ({len(files)} > 15)")
-    # Estimate disjoint top-level modules (e.g. backend/app/modules/<x>, frontend/src/pages/<x>)
-    modules: set[str] = set()
+    # Estimate disjoint top-level stack tiers (e.g. backend, frontend, agent, packages)
+    # rather than subdirectory layers (backend/app/{models,services,routers}) to avoid false swarm escalation.
+    tiers: set[str] = set()
     for f in files:
         parts = [p for p in f.replace("\\", "/").split("/") if p]
-        if len(parts) >= 3:
-            modules.add("/".join(parts[:3]))
-        elif parts:
-            modules.add(parts[0])
-    if len(modules) >= 3 and len(files) >= 6:
-        reasons.append(f"disjoint_module_fanout (modules={len(modules)} >= 3)")
+        if parts:
+            tiers.add(parts[0])
+    if len(tiers) >= 3 and len(files) >= 6:
+        reasons.append(f"disjoint_tier_fanout (tiers={sorted(tiers)} >= 3)")
     if strict_high_risk:
         reasons.append("strict_high_risk_isolation")
     return bool(reasons), reasons
