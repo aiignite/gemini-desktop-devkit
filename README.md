@@ -2,8 +2,8 @@
 
 面向 **macOS Google `Gemini.app`（Task 模式）** 与 **Gemini 云端沙箱（Cloud VM）** 的通用化极速开发、双平面并行蜂群、Gemini 原生长上下文/多模态工程化与 **CUA/纯手工双通道装配**独立工具包。
 
-> **当前版本：`v2.4.1`（2026-12-28）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
-> 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill（MCP 优先低往返 + Gemini 原生蜂群「3 必选核心 + 1 按需架构师」+ Wave-1 零 `materialize_contrib` 并行微片 + Turn-1 重叠并行审查）**、**18 工具全免弹窗 `dev-turbo` MCP（含 `dev_inline_shards` 一键 `<= 26 KB` Review/Audit/Worker 三模内联分片、`dev_batch_search`、`dev_run_checks`、`dev_plan_pack`、`dev_snapshot_pack` 与 `dev_ast_patch` 单回合内联验证）**、**防卡死熔断看门狗 + Gemini.app 右侧 Overview `client:write_to_file` 实时联动看板**与 `~/.gemini-devkit` 跨仓库可移植软链。
+> **当前版本：`v2.4.2`（2026-12-28）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill（MCP 优先低往返 + Gemini 原生蜂群「3 必选核心 + 1 按需架构师」+ Wave-1 零 `materialize_contrib` 并行微片 + Turn-1 重叠并行审查）**、**随包自包含 MCP 套件（`dev-turbo` 18 工具全免弹窗主引擎 + 内置 `agy-fast` 单文件零依赖包 + 内置 `ast-grep-mcp`）**、**防卡死熔断看门狗 + Gemini.app 右侧 Overview `client:write_to_file` 实时联动看板**与 `~/.gemini-devkit` 跨仓库可移植软链。
 
 ---
 
@@ -23,7 +23,7 @@
 ```text
 gemini-desktop-devkit/
 ├── README.md                              # 本入口文档
-├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.4.1)
+├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.4.2)
 ├── config/
 │   ├── devkit.config.example.json         # 通用目标项目 .gemini-devkit.json 模板
 │   └── mcp-catalog.template.json          # 6 大 MCP 声明式配置模板
@@ -35,9 +35,14 @@ gemini-desktop-devkit/
 │   ├── audit_engine.py                    # <0.3s 3 跳拓扑 + Python AST + Three.js 3D WebGL + TS 死文件雷达
 │   ├── patch_engine.py                    # 零行号锚点 + Python/TS AST 符号级原子补丁
 │   ├── swarm_ctl.py                       # 多智能体蜂群协调与看板镜像
-│   ├── turbo_batch.py                     # 并发 batch_search / run_checks / 单回合 plan_pack / snapshot 封装
-│   ├── dev_turbo_mcp.py                   # 17 工具全免弹窗本地 MCP Server (v1/v2 兼容)
+│   ├── turbo_batch.py                     # 并发 batch_search / run_checks / 单回合 plan_pack / snapshot / inline_shards 封装
+│   ├── dev_turbo_mcp.py                   # 18 工具全免弹窗本地 MCP Server (v1/v2 兼容，SSOT)
 │   └── run_dev_turbo_mcp.sh               # 自适应 Node LTS / Python venv 启动脚本
+├── mcp-servers/                           # 开箱即用内置 MCP 套件（新用户克隆即可配套部署，详见 mcp-servers/README.md）
+│   ├── README.md                          # 全部内置 & 可选 MCP 一键部署速查表
+│   ├── dev-turbo/run_dev_turbo_mcp.sh     # 指向 engine/run_dev_turbo_mcp.sh 的统一入口
+│   ├── agy-fast/                          # 内置零依赖 agy-fast (MIT v0.3.4) dist/mcp-server.mjs + run_agy_fast_mcp.sh
+│   └── ast-grep-mcp/                      # 内置 ast-grep-mcp (MIT) main.py + run_ast_grep_mcp.sh
 ├── skills/                                # 9 大正交通用 Skill（严格符合 Gemini.app UploadSkill 规则）
 │   ├── gemini-workspace/                  # 双平面路由 + 驻留脚本 (verify_seams_and_gates / _ast_probes / _cache_store / md_to_canvas_html)
 │   ├── gemini-plan/                       # 契约优先 /plan + design_preflight.py + freeze_signatures.py + 多模态规格解析
@@ -60,9 +65,18 @@ gemini-desktop-devkit/
 ### 0. 初始化独立环境与 `~/.gemini-devkit` 可移植软链
 ```bash
 pip install -e .
-# 或自动创建独立 .venv（安装 mcp / httpx / pytest）并建立 ~/.gemini-devkit 软链：
+# 推荐：自动创建独立 .venv（安装 mcp / httpx / pyyaml / pytest）并建立 ~/.gemini-devkit 软链：
 python3 installer/gemini_devkit_setup.py bootstrap --repo /path/to/your-repo
 ```
+
+### 0.5 配套 MCP 一分钟部署到 `Gemini.app`（`dev-turbo` + 内置 `agy-fast` / `ast-grep`）
+运行完 `bootstrap` 后，所有配套 MCP 源码与启动脚本均已通过 `~/.gemini-devkit` 就位。在 `Gemini.app` 中进入 **设置 → 应用/扩展 → 添加自定义应用 → 本地 MCP**（勾选 **允许完整文件访问**），直接粘贴即可（详见 [`docs/mcp-configuration-guide.md`](docs/mcp-configuration-guide.md) 与 [`mcp-servers/README.md`](mcp-servers/README.md)）：
+
+| MCP 名称 | 是否必选 | 粘贴到 `Gemini.app` 的启动命令（将 `<user>` 替换为本机用户名） |
+| :--- | :---: | :--- |
+| **`dev-turbo`**（18 工具主引擎） | **必选** | `/Users/<user>/.gemini-devkit/engine/run_dev_turbo_mcp.sh`（或加 `/usr/bin/env DEVKIT_REPO_DIR=<repo> DEVKIT_PYTHON=/Users/<user>/.gemini-devkit/.venv/bin/python ...` 极速免探测） |
+| **`agy-fast`**（5 工具加速，已内置） | 可选 | `/Users/<user>/.gemini-devkit/mcp-servers/agy-fast/run_agy_fast_mcp.sh` |
+| **`ast-grep`**（4 工具 AST，已内置） | 可选 | `/Users/<user>/.gemini-devkit/mcp-servers/ast-grep-mcp/run_ast_grep_mcp.sh`（需先 `brew install ast-grep`） |
 
 ### 1. 为任意新项目生成 `.gemini-devkit.json`、工作流与本地技能镜像
 ```bash
@@ -111,7 +125,7 @@ python3 installer/gemini_devkit_setup.py install-mcp --repo /path/to/your-repo
 python3 installer/gemini_devkit_setup.py install-skills --skill-mode ui
 ```
 
-### 5. 端到端握手与合规验收（9 技能 + 17 工具 stdio JSON-RPC 握手）
+### 5. 端到端握手与合规验收（9 技能 + 18 工具 stdio JSON-RPC 握手）
 ```bash
 python3 installer/gemini_devkit_setup.py verify --repo /path/to/your-repo
 ```
@@ -122,5 +136,6 @@ python3 installer/gemini_devkit_setup.py verify --repo /path/to/your-repo
 
 - [架构与双平面优化方案 (`docs/architecture-and-design.md`)](docs/architecture-and-design.md)
 - [9 大通用全局 Skill 文档与打包规范 (`docs/skills-reference.md`)](docs/skills-reference.md)
-- [MCP 服务器配置与 17 工具免弹窗注解指南 (`docs/mcp-configuration-guide.md`)](docs/mcp-configuration-guide.md)
+- [MCP 服务器配置与 18 工具免弹窗注解指南 (`docs/mcp-configuration-guide.md`)](docs/mcp-configuration-guide.md)
+- [内置 MCP 服务器套件说明 (`mcp-servers/README.md`)](mcp-servers/README.md)
 - [CUA 自动化装配指南 (`docs/cua-automation-guide.md`)](docs/cua-automation-guide.md)

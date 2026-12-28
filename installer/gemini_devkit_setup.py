@@ -103,7 +103,7 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "devkit-verify", "version": "2.4.1"},
+                "clientInfo": {"name": "devkit-verify", "version": "2.4.2"},
             },
         }
     )
@@ -400,20 +400,20 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     actions: list[str] = []
 
     if args.dry_run:
-        actions.append(f"Would create/reuse venv at {venv_dir} and install `mcp`, `httpx`, `pytest`")
+        actions.append(f"Would create/reuse venv at {venv_dir} and install `mcp`, `httpx`, `pyyaml`, `pytest`")
     else:
         if not venv_py.is_file():
             subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True)
             actions.append(f"Created venv at {venv_dir}")
-        pip_check = subprocess.run([str(venv_py), "-c", "import mcp, httpx"], capture_output=True)
+        pip_check = subprocess.run([str(venv_py), "-c", "import mcp, httpx, yaml"], capture_output=True)
         if pip_check.returncode != 0:
             subprocess.run(
-                [str(venv_py), "-m", "pip", "install", "--quiet", "--upgrade", "pip", "mcp", "httpx", "pytest"],
+                [str(venv_py), "-m", "pip", "install", "--quiet", "--upgrade", "pip", "mcp", "httpx", "pyyaml", "pytest"],
                 check=True,
             )
-            actions.append("Installed Python packages: mcp, httpx, pytest")
+            actions.append("Installed Python packages: mcp, httpx, pyyaml, pytest")
         else:
-            actions.append("DevKit venv already has mcp & httpx")
+            actions.append("DevKit venv already has mcp, httpx & pyyaml")
     actions.append(_ensure_devkit_symlink(dry_run=args.dry_run))
 
     report = env_detector.detect_environment(DEVKIT_DIR, repo_dir=_resolve_repo_arg(args.repo))

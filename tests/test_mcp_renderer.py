@@ -115,3 +115,48 @@ def test_render_masks_secrets_and_computes_idempotent_diff(tmp_path: pathlib.Pat
     assert "上传 skill" in guide_text
     assert "adn_super_secret_token_999" not in guide_text
     assert "***REDACTED***" in guide_text
+
+
+def test_v242_bundled_mcp_servers_layout_detection_and_docs(monkeypatch) -> None:
+    import os
+    import env_detector
+
+    monkeypatch.delenv("AGY_FAST_ENTRY", raising=False)
+    monkeypatch.delenv("AST_GREP_MCP_ENTRY", raising=False)
+
+    # All 3 bundled MCP launchers and payloads must exist inside devkit
+    required_files = [
+        DEVKIT_DIR / "engine" / "dev_turbo_mcp.py",
+        DEVKIT_DIR / "engine" / "run_dev_turbo_mcp.sh",
+        DEVKIT_DIR / "mcp-servers" / "README.md",
+        DEVKIT_DIR / "mcp-servers" / "dev-turbo" / "run_dev_turbo_mcp.sh",
+        DEVKIT_DIR / "mcp-servers" / "agy-fast" / "dist" / "mcp-server.mjs",
+        DEVKIT_DIR / "mcp-servers" / "agy-fast" / "LICENSE",
+        DEVKIT_DIR / "mcp-servers" / "agy-fast" / "run_agy_fast_mcp.sh",
+        DEVKIT_DIR / "mcp-servers" / "ast-grep-mcp" / "main.py",
+        DEVKIT_DIR / "mcp-servers" / "ast-grep-mcp" / "LICENSE",
+        DEVKIT_DIR / "mcp-servers" / "ast-grep-mcp" / "run_ast_grep_mcp.sh",
+    ]
+    for fp in required_files:
+        assert fp.is_file(), f"Missing bundled MCP asset: {fp}"
+    for sh in (
+        DEVKIT_DIR / "engine" / "run_dev_turbo_mcp.sh",
+        DEVKIT_DIR / "mcp-servers" / "dev-turbo" / "run_dev_turbo_mcp.sh",
+        DEVKIT_DIR / "mcp-servers" / "agy-fast" / "run_agy_fast_mcp.sh",
+        DEVKIT_DIR / "mcp-servers" / "ast-grep-mcp" / "run_ast_grep_mcp.sh",
+    ):
+        assert os.access(sh, os.X_OK), f"Bundled MCP launcher not executable: {sh}"
+
+    # env_detector automatically prefers bundled mcp-servers/ entries
+    agy_entry = env_detector._find_agy_fast_entry(DEVKIT_DIR)
+    assert agy_entry == str((DEVKIT_DIR / "mcp-servers/agy-fast/dist/mcp-server.mjs").resolve())
+    _, sg_entry = env_detector._find_ast_grep_mcp(DEVKIT_DIR)
+    assert sg_entry == str((DEVKIT_DIR / "mcp-servers/ast-grep-mcp/main.py").resolve())
+
+    # Docs document 18-tool dev-turbo + bundled agy-fast & ast-grep-mcp without stale 13/17 counts
+    guide_md = (DEVKIT_DIR / "docs/mcp-configuration-guide.md").read_text("utf-8")
+    readme_md = (DEVKIT_DIR / "README.md").read_text("utf-8")
+    assert "18 工具" in guide_md and "内置 13 工具" not in guide_md
+    assert "mcp-servers/agy-fast" in guide_md and "mcp-servers/ast-grep-mcp" in guide_md
+    assert "mcp-servers/" in readme_md and "17 工具" not in readme_md
+

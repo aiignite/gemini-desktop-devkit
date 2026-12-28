@@ -1,6 +1,6 @@
-# Build & local runtime artifacts
-dist/
-outputs/
+# Build & local runtime artifacts (root-only so vendored mcp-servers/agy-fast/dist/ stays tracked)
+/dist/
+/outputs/
 .venv/
 venv/
 __pycache__/

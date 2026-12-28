@@ -2,6 +2,20 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.4.2] - 2026-12-28
+
+### Added — Self-Contained Bundled MCP Suite (`mcp-servers/`) & Complete New-User MCP Deployment Guide
+- **Bundled Portable MCP Servers (`mcp-servers/`)**:
+  - **`mcp-servers/dev-turbo/`**: Unified launcher forwarding to `engine/run_dev_turbo_mcp.sh` (SSOT for the 18-tool zero-popup `dev_turbo_mcp.py` engine).
+  - **`mcp-servers/agy-fast/`**: Vendored zero-dependency Node ESM bundle (`dist/mcp-server.mjs`, MIT v0.3.4) + adaptive `run_agy_fast_mcp.sh` launcher (`Node >= 20`, zero `node_modules`).
+  - **`mcp-servers/ast-grep-mcp/`**: Vendored `main.py` (MIT, compatible with both `mcp` SDK v2 `MCPServer` and v1 `FastMCP`) + adaptive `run_ast_grep_mcp.sh` launcher.
+  - Added `mcp-servers/README.md` with copy-pasteable registration commands for `Gemini.app`.
+- **Auto-Detection & Bootstrap Parity (`installer/env_detector.py`, `installer/gemini_devkit_setup.py`, `pyproject.toml`)**:
+  - `env_detector` now discovers bundled `mcp-servers/agy-fast/dist/mcp-server.mjs` and `mcp-servers/ast-grep-mcp/main.py` automatically on fresh machines without external clones.
+  - `bootstrap` and `pyproject.toml` now include `pyyaml>=6.0.0` so a single venv powers both `dev-turbo` and `ast-grep-mcp`.
+- **Docs Refresh (`README.md`, `docs/mcp-configuration-guide.md`)**:
+  - Updated all tool tables from legacy 13/17 counts to the full **18-tool `dev-turbo` matrix** + complete 3-step new-user MCP deployment guide (direct copy-paste / interactive clipboard wizard / CUA auto-install).
+
 ## [2.4.1] - 2026-12-28
 
 ### Added & Fixed — Wave-1 Zero-`materialize_contrib` Parallel Worker Micro-Shards, Clean-Commit / `--audit <dir>` Auto-Fallback & Fail-Closed Empty Guard

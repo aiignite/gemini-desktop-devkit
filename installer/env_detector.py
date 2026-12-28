@@ -141,9 +141,11 @@ def _find_playwright_mcp_entry(repo_dir: pathlib.Path | None) -> str | None:
     return None
 
 
-def _find_agy_fast_entry() -> str | None:
+def _find_agy_fast_entry(devkit_dir: pathlib.Path | None = None) -> str | None:
     homes = list(dict.fromkeys([real_user_home(), pathlib.Path.home()]))
     candidates: list[str | pathlib.Path] = [os.environ.get("AGY_FAST_ENTRY", "")]
+    if devkit_dir is not None:
+        candidates.append(devkit_dir / "mcp-servers/agy-fast/dist/mcp-server.mjs")
     for h in homes:
         candidates.extend([
             h / ".gemini/mcp/agy-fast/dist/mcp-server.mjs",
@@ -154,13 +156,18 @@ def _find_agy_fast_entry() -> str | None:
             continue
         p = pathlib.Path(str(c)).expanduser()
         if _safe_is_file(p):
-            return str(p)
+            return str(p.resolve())
     return None
 
 
-def _find_ast_grep_mcp() -> tuple[str | None, str | None]:
+def _find_ast_grep_mcp(
+    devkit_dir: pathlib.Path | None = None,
+    py_mcp: str | None = None,
+) -> tuple[str | None, str | None]:
     homes = list(dict.fromkeys([real_user_home(), pathlib.Path.home()]))
     entry_candidates: list[str | pathlib.Path] = [os.environ.get("AST_GREP_MCP_ENTRY", "")]
+    if devkit_dir is not None:
+        entry_candidates.append(devkit_dir / "mcp-servers/ast-grep-mcp/main.py")
     for h in homes:
         entry_candidates.extend([
             h / "mcp-servers/ast-grep-mcp/main.py",
@@ -169,15 +176,18 @@ def _find_ast_grep_mcp() -> tuple[str | None, str | None]:
     entry: str | None = None
     for c in entry_candidates:
         if c and _safe_is_file(pathlib.Path(str(c)).expanduser()):
-            entry = str(pathlib.Path(str(c)).expanduser())
+            entry = str(pathlib.Path(str(c)).expanduser().resolve())
             break
     py: str | None = None
     if entry:
-        venv_py = pathlib.Path(entry).parent / ".venv/bin/python"
-        if _safe_is_file(venv_py) and os.access(venv_py, os.X_OK):
-            py = str(venv_py)
-        else:
-            py = shutil.which("python3")
+        py_candidates: list[str | pathlib.Path] = [
+            pathlib.Path(entry).parent / ".venv/bin/python",
+            py_mcp or "",
+        ]
+        if devkit_dir is not None:
+            py_candidates.append(devkit_dir / ".venv/bin/python")
+        py_candidates.append(shutil.which("python3") or "")
+        py = _find_first_executable(py_candidates)
     return py, entry
 
 
@@ -240,8 +250,8 @@ def detect_environment(devkit_dir: pathlib.Path, repo_dir: pathlib.Path | None =
     ast_grep_bin = _find_first_executable(
         [shutil.which("ast-grep") or "", home / ".local/bin/ast-grep", "/opt/homebrew/bin/ast-grep"]
     )
-    ast_grep_mcp_py, ast_grep_mcp_entry = _find_ast_grep_mcp()
-    agy_fast_entry = _find_agy_fast_entry()
+    ast_grep_mcp_py, ast_grep_mcp_entry = _find_ast_grep_mcp(devkit_dir=devkit_dir, py_mcp=py_mcp)
+    agy_fast_entry = _find_agy_fast_entry(devkit_dir=devkit_dir)
     aidrivenote_bin = _find_first_executable(
         [shutil.which("aidrivenote-mcp") or "", home / ".local/bin/aidrivenote-mcp"]
     )
