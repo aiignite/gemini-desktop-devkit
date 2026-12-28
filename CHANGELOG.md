@@ -2,6 +2,21 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.4] - 2026-12-28
+
+### Added — Dedicated Visual Swarm Dashboard (`BOARD.html`) & Inline `@agent(state)` Overview Progress
+- **Dedicated Zero-JS Swarm Dashboard (`engine/swarm_board_html.py`)**:
+  - Replaced the generic Markdown document view (`md_to_canvas_html.py` with `Markdown 架构文档` header & empty left TOC) for `BOARD.html` with a purpose-built, 100% offline, zero-`<script>`, HTML-escaped Mission-Control Dashboard featuring:
+    - Live status & Verifier Gate verdict header (`ACTIVE` / `CLOSED` / `STALLED` / `HOLD`, `Round N · SHIP/HOLD`)
+    - 4-Stage Horizontal Wave Pipeline Stepper (`Wave 0.5 -> Wave 1 -> Wave 2 -> Wave 3`)
+    - 4 KPI Summary Tiles (Agents Completed + progress bar, Watchdog & Active, Verifier Gate, Elapsed Duration)
+    - Wave-grouped visual Agent Cards (`@agent` name, color-coded role badge, state pill, retries, elapsed duration, owned file chips, patch artifact, notes) + Watchdog stall banner
+    - Styled vertical Milestone Timeline with color-coded event dots and highlighted `@agent` / `SHIP` / `HOLD` badges.
+- **Inline `@agent(state)` on Flat Top-Level Overview Steps (`dev_turbo_v2.py` + `skills/gemini-swarm/SKILL.md`)**:
+  - Added `overview_steps` (4 flat top-level wave steps embedding inline `@agent(state)` and `[R1:SHIP/HOLD]`) to `dev_swarm_board` responses and appended inline agent tags to top-level Wave 1 / Wave 3 lines in `sidebar_markdown`, so Gemini.app's flat right-side `Overview -> Progress` panel displays exact agent names and states instead of dropping nested sub-bullets or paraphrasing into generic summaries.
+- **SQLite WAL Startup Lock Hardening (`skills/gemini-workspace/scripts/_cache_store.py`)**:
+  - Moved `PRAGMA busy_timeout=5000` ahead of `PRAGMA journal_mode=WAL` with 4-attempt short backoff on `OperationalError`, eliminating rare concurrent cold-start lock races.
+
 ## [2.3.3] - 2026-12-28
 
 ### Fixed — Live Right-Side `Gemini.app` Overview Progress Sync (`workspace_dir` + Mandatory 2-Step Sidebar Write)

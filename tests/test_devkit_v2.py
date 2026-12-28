@@ -216,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.3" in txt, f"{rel} missing v2.3.3 version marker"
+        assert "2.3.4" in txt, f"{rel} missing v2.3.4 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -939,3 +939,44 @@ def test_v233_swarm_board_workspace_dir_and_overview_sync_hint(tmp_path: pathlib
 
     swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
     assert "Mandatory 2-Step" in swarm_md and "sidebar_markdown" in swarm_md and "workspace_dir" in swarm_md
+
+
+def test_v234_swarm_overview_steps_inline_agents_and_visual_board_html(tmp_path: pathlib.Path) -> None:
+    ws = tmp_path / "ws234"
+    dev_turbo_v2.update_swarm_board(
+        "init", workspace_dir=str(ws), goal="Visual Dashboard & Agent Progress", wave="Wave 0.5", now_epoch=100.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", workspace_dir=str(ws), wave="Wave 1", agent="@worker-be", role="worker", state="done",
+        owned_files=["backend/a.py", "backend/b.py"], artifact="contrib://be.patch",
+        note="Finished <img src=x onerror=alert(1)> safely", now_epoch=130.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", workspace_dir=str(ws), wave="Wave 1", agent="@worker-fe", role="worker", state="running",
+        owned_files=["frontend/c.tsx"], now_epoch=135.0,
+    )
+    r_st = dev_turbo_v2.update_swarm_board("check-stalls", workspace_dir=str(ws), stall_timeout_sec=240, now_epoch=400.0)
+    steps_w1 = {s["wave"]: s for s in r_st["overview_steps"]}
+    assert "@lead" in steps_w1["Wave 0.5"]["label"]
+    assert "@worker-be(done)" in steps_w1["Wave 1"]["label"]
+    assert "@worker-fe(STALLED!)" in steps_w1["Wave 1"]["label"]
+    assert "@worker-be(done)" in r_st["sidebar_markdown"]
+
+    r_rev = dev_turbo_v2.update_swarm_board(
+        "upsert", workspace_dir=str(ws), wave="Wave 3", agent="@reviewer", role="reviewer", state="done",
+        verify_round=1, verdict="ship", note="All clean", now_epoch=450.0,
+    )
+    steps_w3 = {s["wave"]: s for s in r_rev["overview_steps"]}
+    assert "@reviewer(done)" in steps_w3["Wave 3"]["label"]
+    assert "[R1:SHIP]" in steps_w3["Wave 3"]["label"]
+
+    html_txt = pathlib.Path(r_rev["board_html"]).read_text("utf-8")
+    assert "<script" not in html_txt.lower()
+    assert "Markdown 架构文档" not in html_txt
+    assert 'class="stepper"' in html_txt and 'class="ag-card' in html_txt and 'class="timeline"' in html_txt
+    assert "@worker-be" in html_txt and "@reviewer" in html_txt and "backend/a.py" in html_txt
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html_txt
+    assert "<img src=x" not in html_txt
+
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    assert "overview_steps" in swarm_md and len(swarm_md.encode("utf-8")) < 6500

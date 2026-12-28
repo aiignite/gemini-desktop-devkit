@@ -643,16 +643,20 @@ def _render_swarm_task_block(
         mf_s = f", {v_mf} Must fix" if v_verdict == "hold" and v_mf > 0 else ""
         v_badge = f" [Round {max(1, v_round)}: {v_tag}{mf_s}]"
 
+    import swarm_board_html as _sbh
+
+    w1_inline = _sbh.format_inline_agents(w1_agents, stalled_map)
+    w3_inline = _sbh.format_inline_agents(w3_agents, stalled_map)
     lines = [
         SWARM_TASK_START,
         f"## Swarm Live Progress — {data.get('goal', 'Gemini-Native Swarm')}",
-        f"- [{_wmark(0.5)}] Wave 0.5 — Contract Freeze, Snapshot & Board Init",
-        f"- [{_wmark(1.0)}] Wave 1 — Parallel Cloud Workers{_summary_suffix(w1_agents)}",
+        f"- [{_wmark(0.5)}] Wave 0.5 — Contract Freeze, Snapshot & Board Init (`@lead`)",
+        f"- [{_wmark(1.0)}] Wave 1 — Parallel Cloud Workers{_summary_suffix(w1_agents)}" + (f" · {w1_inline}" if w1_inline else ""),
     ]
     _append_agent_rows(lines, w1_agents)
     lines.extend([
-        f"- [{_wmark(2.0)}] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring",
-        f"- [{_wmark(3.0)}] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`){_summary_suffix(w3_agents)}{v_badge}",
+        f"- [{_wmark(2.0)}] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring (`@lead`)",
+        f"- [{_wmark(3.0)}] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`){_summary_suffix(w3_agents)}{v_badge}" + (f" · {w3_inline}" if w3_inline else ""),
     ])
     _append_agent_rows(lines, w3_agents)
     lines.append(SWARM_TASK_END)
@@ -675,25 +679,16 @@ def _sync_swarm_progress_to_task_md(task_fp: pathlib.Path, goal: str, block: str
     task_fp.write_text(updated if updated.endswith("\n") else updated + "\n", encoding="utf-8")
 
 
-_HTML_RENDERER_MOD: Any = None
+def _render_board_html(
+    board_md_fp: pathlib.Path,
+    data: dict[str, Any],
+    stalled_agents: list[dict[str, Any]],
+    title: str,
+    now_ts: float,
+) -> pathlib.Path:
+    import swarm_board_html as _sbh
 
-
-def _render_board_html(board_md_fp: pathlib.Path, title: str) -> pathlib.Path | None:
-    global _HTML_RENDERER_MOD
-    import importlib.util
-
-    if _HTML_RENDERER_MOD is None:
-        renderer_fp = pathlib.Path(__file__).resolve().parents[1] / "skills/gemini-workspace/scripts/md_to_canvas_html.py"
-        if not renderer_fp.is_file():
-            return None
-        spec = importlib.util.spec_from_file_location("_devkit_md_to_canvas_html", renderer_fp)
-        if spec is None or spec.loader is None:
-            return None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _HTML_RENDERER_MOD = mod
-    doc = _HTML_RENDERER_MOD.render_file_doc(board_md_fp, 0)
-    html_text = _HTML_RENDERER_MOD.build_html([doc], title)
+    html_text = _sbh.render_swarm_board_html(data, stalled_agents, title, now_epoch=now_ts)
     html_fp = board_md_fp.with_suffix(".html")
     if not html_fp.is_file() or html_fp.read_text("utf-8", errors="ignore") != html_text:
         html_fp.write_text(html_text, encoding="utf-8")
@@ -897,13 +892,16 @@ def update_swarm_board(
         md_lines.append(f"- {ev}")
     board_md_fp.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
+    import swarm_board_html as _sbh
+
     stalled_map = {st_ag["agent"]: st_ag for st_ag in stalled_agents}
     sidebar_md = _render_swarm_task_block(data, stalled_map)
+    overview_steps = _sbh.build_overview_steps(data, stalled_map)
     task_fp = _resolve_sync_task_path(sync_task, bdir)
     if task_fp is not None:
         _sync_swarm_progress_to_task_md(task_fp, str(data.get("goal", "Multi-Role Swarm")), sidebar_md)
 
-    board_html_fp = _render_board_html(board_md_fp, f"Swarm Overview — {data['goal']}") if render_html else None
+    board_html_fp = _render_board_html(board_md_fp, data, stalled_agents, f"Swarm Overview — {data['goal']}", now_ts) if render_html else None
 
     cur_v = str(data.get("verdict", ""))
     cur_r = int(data.get("verify_round", 0))
@@ -915,10 +913,12 @@ def update_swarm_board(
         "progress_synced": task_fp is not None,
         "overview_sync_required": True,
         "overview_sync_hint": (
-            "Local disk writes do NOT refresh Gemini.app's right-side Overview UI. "
-            "Merge `sidebar_markdown` into Gemini.app's active sidebar `task.md` using Gemini's built-in "
-            "file/artifact write tool so Overview -> Progress updates live."
+            "Local disk writes do NOT refresh Gemini.app's right-side Overview -> Progress UI. "
+            "Update Gemini.app's native Overview Progress / Cloud sidebar checklist using the exact flat labels in "
+            "`overview_steps` (keep inline `@agent(state)` verbatim; never paraphrase into generic phrases without agent names) "
+            "AND keep `sidebar_markdown` merged into `artifacts/planner/task.md`."
         ),
+        "overview_steps": overview_steps,
         "sidebar_markdown": sidebar_md,
         "agent_count": len(data["agents"]), "done_agents": done_agents,
         "stalled_agents": stalled_agents, "fallback_local_agents": fallback_local_agents,
