@@ -30,10 +30,14 @@ from typing import Any
 
 
 def _safe_resolve(repo: pathlib.Path, rel_path: str) -> pathlib.Path:
-    cleaned = rel_path.strip().lstrip("/")
-    if not cleaned or ".." in pathlib.PurePosixPath(cleaned).parts:
+    raw = rel_path.strip().replace("\\", "/")
+    if not raw or raw.startswith("/"):
         raise ValueError(f"Unsafe relative path: {rel_path!r}")
-    target = (repo / cleaned).resolve()
+    while raw.startswith("./"):
+        raw = raw[2:]
+    if not raw or raw.startswith("/") or ".." in pathlib.PurePosixPath(raw).parts:
+        raise ValueError(f"Unsafe relative path: {rel_path!r}")
+    target = (repo / raw).resolve()
     repo_res = repo.resolve()
     if target != repo_res and repo_res not in target.parents:
         raise ValueError(f"Path escapes repository root: {rel_path!r}")
@@ -231,15 +235,34 @@ def apply_ast_or_hunk_specs(
     *,
     dry_run: bool = False,
     best_effort: bool = False,
+    allowed_files: list[str] | None = None,
 ) -> dict[str, Any]:
     """Validate and apply a batch of file edits inside `repo` (atomic by default; partial write on best_effort)."""
     staged: list[tuple[pathlib.Path, str, str, int, int]] = []
     errors: list[dict[str, str]] = []
+    repo_res = repo.resolve()
+    allowed_norm: list[str] | None = None
+    if allowed_files is not None:
+        allowed_norm = []
+        for a in allowed_files:
+            s = str(a).strip().replace("\\", "/")
+            while s.startswith("./"):
+                s = s[2:]
+            if not s or s.startswith("/") or ".." in pathlib.PurePosixPath(s).parts:
+                continue
+            ap = (repo_res / s).resolve()
+            if ap == repo_res or repo_res in ap.parents:
+                allowed_norm.append(ap.relative_to(repo_res).as_posix())
 
     for idx, spec in enumerate(edits):
         rel = str(spec.get("path", "")).strip()
         try:
             target = _safe_resolve(repo, rel)
+            rel_norm = target.relative_to(repo_res).as_posix()
+            if allowed_norm is not None and not any(
+                rel_norm == e or (e == ".") or rel_norm.startswith(e.rstrip("/") + "/") for e in allowed_norm
+            ):
+                raise ValueError(f"[OUT_OF_OWNED_SCOPE] Edit touches `{rel}` (`{rel_norm}`) outside allowed_files {allowed_norm}")
             existed = target.is_file()
             before = target.read_text("utf-8") if existed else ""
             after = before

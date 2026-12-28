@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gemini-desktop-devkit"
-version = "2.4.2"
+version = "2.4.3"
 description = "Universal Gemini Desktop DevKit v2.4: 9 orthogonal global skills (MCP-first Antigravity-parity latency, 1-turn dev_ast_patch inline verify & best_effort, dev_batch_search, dev_run_checks, 1-turn dev_plan_pack, <=26KB dev_inline_shards for review/audit/Wave-1 workers, Gemini-native Swarm with mandatory Wave-3 Dual Red-Team @tester & @reviewer, live Overview sync & anti-deadlock circuit breaker), self-contained bundled MCP suite (18-tool dev-turbo + agy-fast + ast-grep-mcp), and CUA/manual installer for macOS Gemini.app."
 readme = "README.md"
 license = { file = "LICENSE" }

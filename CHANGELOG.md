@@ -2,6 +2,19 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.4.3] - 2026-12-28
+
+### Security & Architecture Hardening — 12-Item Red-Team Remediation
+- **Strict Repo Containment, Symlink & Git Ref Injection Guards (`pack_inline_review_shards.py`, `dev_turbo.py`, `pack_repo_snapshot.py`)**:
+  - Added `_resolve_in_repo` & `_safe_in_repo` enforcing `resolved.is_relative_to(repo_root)` across diff/audit/worker sharding, `dev_design_pack`, and `dev_pack_slices` (blocking `..` traversal and escaping symlinks), replaced destructive `lstrip("./")` with `removeprefix("./")` to preserve `.github/` dotfiles, filtered `.env`/private-key secrets, and validated `base` refs against `-` git flag injection (`INVALID_GIT_BASE`).
+- **Owned-Files Enforcement on `dev_ast_patch` (`patch_engine.py`, `dev_turbo_mcp.py`, `gemini-swarm`)**:
+  - Added `allowed_files` whitelist enforcement (`[OUT_OF_OWNED_SCOPE]`) to `apply_ast_or_hunk_specs` and `dev_ast_patch` MCP, closing the Mode-B Wave-1 parallel worker write-scope boundary.
+- **Wave-1 Worker New-File Support, Dynamic Fences & Accurate Review Sharding (`pack_inline_review_shards.py`, `engine/inline_shards.py`, `gemini-review`)**:
+  - `mode="worker"` now fails closed on empty `files` (`WORKER_FILES_REQUIRED`), supports creating non-existent in-repo files (`NEW OWNED FILE`), and uses collision-safe dynamic backtick fences (`_dynamic_fence`).
+  - Split explicit `mode="diff"` vs `mode="audit"` in `gemini-review/SKILL.md`, prioritized uncommitted directory diffs before `audit` fallback, propagated 220-line truncation & `omitted_files` metadata accurately, balanced spillover using `est_diff_budget`, cleaned stale shard files, and isolated engine loading via `engine/inline_shards.py` + `dev_turbo.py inline-shards` CLI (zero `sys.path` mutation).
+- **`tokenize.COMMENT` Debt Scanner & `< 6.5 KB` Skill Budget (`dev_turbo.py`, `gemini-workspace/SKILL.md`)**:
+  - Switched Python debt scanning to stdlib `tokenize.COMMENT` (eliminating string-literal false positives on unit test fixtures so `dev_turbo.py debt --strict` passes on self) and trimmed `gemini-workspace/SKILL.md` under `6,300 B`.
+
 ## [2.4.2] - 2026-12-28
 
 ### Added — Self-Contained Bundled MCP Suite (`mcp-servers/`) & Complete New-User MCP Deployment Guide

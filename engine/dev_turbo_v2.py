@@ -961,6 +961,7 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_brd.add_argument("--conv-id", default=""); p_brd.add_argument("--max-retries", type=int, default=1); p_brd.add_argument("--stall-timeout", type=int, default=240)
     p_brd.add_argument("--sync-task", default="auto"); p_brd.add_argument("--html", action="store_true"); p_brd.add_argument("--no-html", action="store_true")
     p_brd.add_argument("--verify-round", type=int, default=0); p_brd.add_argument("--verdict", default=""); p_brd.add_argument("--must-fix", type=int, default=-1); p_brd.add_argument("--force-close", action="store_true")
+    import inline_shards; inline_shards.register_subcommand(sub)
 
 
 def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | None:
@@ -990,4 +991,4 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
             must_fix_count=args.must_fix, force_close=bool(args.force_close),
         )
         print(json.dumps(res, ensure_ascii=False, indent=2)); return 0 if res["ok"] else 1
-    return None
+    import inline_shards; return inline_shards.dispatch_subcommand(args, repo)

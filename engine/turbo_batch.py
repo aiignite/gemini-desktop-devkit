@@ -2,7 +2,7 @@
 """
 turbo_batch.py — Antigravity-Parity Batch Search, Parallel Checks & Persistent MCP Probe Wrappers.
 
-Pure Python 3.9+ stdlib module powering `dev-turbo-mcp` v2.3.0 so Gemini.app runs
+Pure Python 3.9+ stdlib module powering `dev-turbo-mcp` v2.4.3 so Gemini.app runs
 multi-query searches, compact parallel checks, single-turn plan preflight packs,
 snapshots, and seam verification in-process without cold Python forks or `Checking command status` polls.
 """
@@ -389,25 +389,9 @@ def run_inline_review_shards(
     task_summary: str = "",
 ) -> dict[str, Any]:
     """Pack 1..3 strictly <=max_kb UTF-8 inline shards (review/audit/worker) in-process via persistent MCP (<1s)."""
-    import dev_turbo_v2
+    import inline_shards
 
-    if workspace_dir.strip():
-        ws_p, ws_err = dev_turbo_v2.resolve_mcp_path(workspace_dir, "workspace_dir")
-        if ws_err or ws_p is None:
-            return {"ok": False, "error": ws_err}
-        workspace_dir = str(ws_p)
-    if contracts_file.strip():
-        cf_p, cf_err = dev_turbo_v2.resolve_mcp_path(contracts_file, "contracts_file")
-        if cf_err or cf_p is None:
-            return {"ok": False, "error": cf_err}
-        contracts_file = str(cf_p)
-
-    script_dir = pathlib.Path(__file__).resolve().parents[1] / "skills" / "gemini-review" / "scripts"
-    if str(script_dir) not in sys.path:
-        sys.path.insert(0, str(script_dir))
-    import pack_inline_review_shards as _pirs
-
-    return _pirs.pack_inline_review_shards(
+    return inline_shards.run_inline_shards(
         repo,
         base=base,
         files=files,

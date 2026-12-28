@@ -292,7 +292,7 @@ def dev_debt_scan(
 
 
 @mcp.tool(
-    description="Atomic multi-file patcher (<30ms) with best_effort, whitespace recovery & optional inline verify.",
+    description="Atomic multi-file patcher (<30ms) with allowed_files Owned-Files gate, best_effort, whitespace recovery & optional inline verify.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_ast_patch(
@@ -300,6 +300,7 @@ def dev_ast_patch(
     repo_dir: str = "",
     dry_run: bool = False,
     best_effort: bool = False,
+    allowed_files: list[str] | None = None,
     run_verify: bool = False,
     verify_pytest: str = "",
     verify_vitest: str = "",
@@ -308,7 +309,7 @@ def dev_ast_patch(
 ) -> dict[str, Any]:
     dev_turbo, patch_engine = _engines()
     repo = _resolve_repo(repo_dir)
-    res = patch_engine.apply_ast_or_hunk_specs(repo, edits, dry_run=dry_run, best_effort=best_effort)
+    res = patch_engine.apply_ast_or_hunk_specs(repo, edits, dry_run=dry_run, best_effort=best_effort, allowed_files=allowed_files)
     should_verify = (
         not dry_run
         and (res.get("ok") or res.get("partial_ok"))

@@ -415,11 +415,23 @@ def main() -> int:
 
     status_bytes = b""
     diff_bytes = b""
+    base_rev = str(ns.base).strip()
+    if not ns.no_diff_meta and (
+        not base_rev
+        or base_rev.startswith("-")
+        or "...." in base_rev
+        or not re.fullmatch(
+            r"^[A-Za-z0-9_./~^@][A-Za-z0-9_./~^@-]*(?:\.\.\.?[A-Za-z0-9_./~^@][A-Za-z0-9_./~^@-]*)?$",
+            base_rev,
+        )
+    ):
+        print(json.dumps({"ok": False, "error": f"INVALID_GIT_BASE: unsafe git revision `{ns.base}`"}))
+        return 2
     if not ns.no_diff_meta:
         st = subprocess.run(["git", "status", "-uall", "--short"], cwd=repo, capture_output=True, check=False)
         if st.returncode == 0:
             status_bytes = st.stdout
-        df = subprocess.run(["git", "diff", "--no-ext-diff", "-U5", ns.base], cwd=repo, capture_output=True, check=False)
+        df = subprocess.run(["git", "diff", "--no-ext-diff", "-U5", base_rev, "--"], cwd=repo, capture_output=True, check=False)
         if df.returncode == 0:
             diff_bytes = df.stdout[: 512 * 1024]
 

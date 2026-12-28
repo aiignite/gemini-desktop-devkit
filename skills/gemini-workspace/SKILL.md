@@ -4,22 +4,16 @@ description: 'Core Mac-local vs Cloud-VM router, zero-popup MCP file/git ops, do
 ---
 # gemini-workspace
 
-Core execution layer for Gemini Desktop Task Mode. Resolves the dual-plane boundary cleanly and maximizes Gemini's 1M+ context window and Prefix KV-Cache.
+Core dual-plane execution layer for Gemini Desktop Task Mode (1M+ context & Prefix KV-Cache).
 
-## 1. Turn-1 MCP Expansion, Devkit Root & Zero-Popup Dual-Plane Contract
-- **Mandatory Turn-1 / Post-Compaction MCP Expansion (Prevent Fallback & Protect KV-Cache)**:
-  - In `Gemini.app`, `dev-turbo` / `dev_turbo` MCP tools live in deferred tools (`custom_local_mcp__dev[-_]turbo*:dev_*`). On **Turn 1** or **immediately after context compaction**, batch-expand the needed exact tool names ONCE via `retriever:expand_tools` before running file/shell commands:
-    - **Core 6-Pack** (code/refactor/debug): `dev_batch_search`, `dev_domain_pack`, `dev_pack_slices`, `dev_ast_patch`, `dev_run_checks`, `dev_fast_verify`
-    - **Add-Ons** (include in the SAME Turn-1 call when needed): `dev_plan_pack` (`/plan`), `dev_audit_pack` / `dev_debt_scan` / `dev_inline_shards` (`review` diff/audit & Wave-1 `mode="worker"` micro-shards), `dev_swarm_board` / `dev_snapshot_pack` / `dev_apply_patch` / `dev_task_tick` (`swarm`).
-  - NEVER trickle-expand tools mid-session (breaks Prefix KV-Cache), and NEVER bypass available `dev_*` MCP tools with raw `client:run_command` grep/patch/polling loops. If `dev-turbo`/`dev_turbo` is missing from deferred tools, alert the user once to verify/reconnect `dev-turbo` in Gemini.app MCP settings, then use batched single-command CLI fallbacks.
+## 1. Turn-1 MCP Expansion, Devkit Root & Dual-Plane Contract
+- **Turn-1 / Post-Compaction MCP Expansion**: `dev-turbo`/`dev_turbo` tools are deferred (`custom_local_mcp__dev[-_]turbo*:dev_*`). Expand ONCE on Turn 1 (or post-compaction) via `retriever:expand_tools`:
+  - **Core 6**: `dev_batch_search`, `dev_domain_pack`, `dev_pack_slices`, `dev_ast_patch`, `dev_run_checks`, `dev_fast_verify`
+  - **Add-Ons**: `dev_plan_pack` (`/plan`), `dev_audit_pack`, `dev_debt_scan`, `dev_inline_shards` (`review` & Wave-1 `mode="worker"`), `dev_swarm_board`, `dev_snapshot_pack`, `dev_apply_patch`, `dev_task_tick` (`swarm`).
+  - Never trickle-expand mid-session (breaks KV-Cache) or bypass `dev_*` with raw `client:run_command` loops. If missing, alert once to reconnect `dev-turbo` and use batched CLI fallbacks.
 - **Devkit Root** (3-tier portable lookup, SSOT for paired repo skills): `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo_root>/packages/gemini-desktop-devkit`). Resident scripts: `$DEVKIT/skills/gemini-workspace/scripts/{verify_seams_and_gates.py,_ast_probes.py,_cache_store.py,md_to_canvas_html.py}` and `$DEVKIT/engine/dev_turbo.py`.
-- **Mac-Connected Parent Plane (Persistent MCP First, CLI Fallback Only)**:
-  - NEVER call Cloud VM `execute_bash` from a Mac-connected parent session (triggers confirmation popups).
-  - Prefer expanded zero-popup `dev_*` MCP tools FIRST (0ms fork overhead, zero `Checking command status` polls); fall back to `client:run_command` (`RequiresNetworkAccess: false`, never `cd` outside repo) ONLY when MCP is unavailable or running custom build scripts.
-  - Pass snapshots/artifacts to Cloud subagents ONLY via `client:view_file(AsUri=true)` -> `contrib://`; receive Cloud `.patch` files via `client:write_to_file(ContribUri=...)` then apply atomically via `dev_apply_patch` (fallback `dev_turbo.py apply-patch`).
-  - **Mac-Local `task.md` Rule (Critical for Right-Side Overview)**: Gemini.app's right-side `Overview -> Progress` watches ONLY Mac-local `<abs_workspace_dir>/artifacts/planner/task.md`. Always update it via `dev_task_tick` MCP or **`client:write_to_file`** (NEVER unprefixed Cloud `write_to_file`, which writes into the isolated Linux VM and freezes the Overview UI!).
-- **Pure-Cloud Subagent Plane (`invoke_subagent`)**:
-  - Subagents have no Mac mount and MAY execute `execute_bash` freely inside their own Cloud Linux VM `/working_dir/` (unpack snapshots, run `git`, pure-Python/SQLite `pytest`, `_ast_probes.py`, export `.patch` via `stage_for_device`).
+- **Mac Parent Plane**: NEVER call Cloud `execute_bash` (popups). Prefer `dev_*` MCP first; fallback to `client:run_command` (`RequiresNetworkAccess: false`, stay in repo). Send snapshots via `client:view_file(AsUri=true)` -> `contrib://`; pull `.patch` via `client:write_to_file(ContribUri=...)` -> `dev_apply_patch`. Update Mac `<abs_workspace_dir>/artifacts/planner/task.md` via `dev_task_tick` or **`client:write_to_file`** (NEVER Cloud `write_to_file`, freezes Overview UI).
+- **Cloud Subagent Plane (`invoke_subagent`)**: May run `execute_bash` freely inside its Linux VM `/working_dir/` (unpack, `git`, `pytest`, `_ast_probes.py`, `stage_for_device`).
 
 ## 2. Gemini-Native Context, Turn-1 Skill Freeze & Batch Ops
 1. **Turn-1 Skill Freeze (Protect Prefix KV-Cache)**:

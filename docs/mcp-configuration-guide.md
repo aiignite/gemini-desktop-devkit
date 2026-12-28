@@ -1,6 +1,6 @@
 # MCP 服务器配置方法与 18 工具免弹窗注解指南
 
-> 版本: 2.4.2 | 更新日期: 2026-12-28  
+> 版本: 2.4.3 | 更新日期: 2026-12-28  
 > 内置 MCP 套件目录：`mcp-servers/`（含 `dev-turbo`、`agy-fast`、`ast-grep-mcp`，详见 [`mcp-servers/README.md`](../mcp-servers/README.md)）  
 > 声明式模板：`config/mcp-catalog.template.json`  
 > 渲染与只读 Diff：`installer/mcp_renderer.py`

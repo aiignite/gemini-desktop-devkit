@@ -17,3 +17,6 @@ __pycache__/
 *cookies*.json
 *.pem
 *.key
+
+.venv
+.venv/

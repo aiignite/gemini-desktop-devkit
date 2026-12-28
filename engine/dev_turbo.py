@@ -452,14 +452,11 @@ def build_context_pack(
     selected: list[pathlib.Path] = []
     seen: set[pathlib.Path] = set()
     for rel in target_files or []:
-        p = (repo / rel.strip().lstrip("/")).resolve()
-        if p.is_file() and p not in seen:
-            selected.append(p)
-            seen.add(p)
+        p = _safe_in_repo(repo, rel)
+        if p and p.is_file() and p not in seen:
+            selected.append(p); seen.add(p)
     for f in resolve_files(repo, cfg, keywords, limit=14):
-        if f not in seen:
-            selected.append(f)
-            seen.add(f)
+        if f not in seen: selected.append(f); seen.add(f)
 
     parts.append("## Symbol Outlines & Contracts")
     for f in selected:
@@ -491,6 +488,16 @@ def build_audit_pack(
     )
 
 
+def _safe_in_repo(repo: pathlib.Path, raw: str) -> pathlib.Path | None:
+    s = raw.strip().replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    if not s or s.startswith("/") or ".." in pathlib.PurePosixPath(s).parts:
+        return None
+    p, r = (repo / s).resolve(), repo.resolve()
+    return p if (p == r or r in p.parents) else None
+
+
 def pack_slices(
     repo: pathlib.Path,
     files: list[str] | None = None,
@@ -500,35 +507,29 @@ def pack_slices(
 ) -> str:
     out: list[str] = []
     for rel in files or []:
-        p = (repo / rel.strip().lstrip("/")).resolve()
-        if p.is_file():
-            out.append(outline_file(p, repo))
-        else:
-            out.append(f"### {rel} (not found)")
-
+        p = _safe_in_repo(repo, rel)
+        out.append(outline_file(p, repo) if p and p.is_file() else f"### {rel} (outside repo or not found)")
     for spec in slices or []:
         if ":" not in spec:
-            p = (repo / spec.strip().lstrip("/")).resolve()
-            if p.is_file():
+            p = _safe_in_repo(repo, spec)
+            if p and p.is_file():
                 lines = p.read_text("utf-8", errors="ignore").splitlines()
-                head = "\n".join(f"{i}: {ln}" for i, ln in enumerate(lines[:120], 1))
-                out.append(f"### {spec} (L1-L{min(120, len(lines))}/{len(lines)})\n```\n{head}\n```")
+                out.append(f"### {spec} (L1-L{min(120, len(lines))}/{len(lines)})\n```\n" + "\n".join(f"{i}: {ln}" for i, ln in enumerate(lines[:120], 1)) + "\n```")
+            else:
+                out.append(f"### {spec} (outside repo or not found)")
             continue
         rel, rng_str = spec.rsplit(":", 1)
-        p = (repo / rel.strip().lstrip("/")).resolve()
-        if not p.is_file():
-            out.append(f"### {rel} (not found)")
-            continue
+        p = _safe_in_repo(repo, rel)
+        if not p or not p.is_file():
+            out.append(f"### {rel} (outside repo or not found)"); continue
         lines = p.read_text("utf-8", errors="ignore").splitlines()
-        for part in rng_str.split(","):
-            part = part.strip()
+        for part in (x.strip() for x in rng_str.split(",")):
             if "-" in part:
                 s_s, e_s = part.split("-", 1)
                 s_i, e_i = max(1, int(s_s)), min(len(lines), int(e_s))
             else:
                 s_i = e_i = max(1, min(len(lines), int(part)))
-            body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s_i, e_i + 1))
-            out.append(f"### {rel}:{s_i}-{e_i} (total {len(lines)})\n```\n{body}\n```")
+            out.append(f"### {rel}:{s_i}-{e_i} (total {len(lines)})\n```\n" + "\n".join(f"{i}: {lines[i - 1]}" for i in range(s_i, e_i + 1)) + "\n```")
 
     if grep:
         out.append("## Ripgrep Matches\n" + trace_symbol(repo, grep, scopes=files or [], max_results=40))
@@ -609,76 +610,55 @@ def trace_symbol(
 
 def scan_shortcut_debt(repo: pathlib.Path, paths: list[str] | None = None) -> dict[str, Any]:
     """Scan repository for `# shortcut:` / `// shortcut:` / `ponytail:` technical debt markers."""
+    import io, tokenize
+
     cfg = load_devkit_config(repo)
     scoped = [p.strip().lstrip("/") for p in (paths or []) if p.strip()]
-    rg_bin = _find_rg_bin()
+    rg_bin, debt_exts = _find_rg_bin(), CODE_EXTENSIONS | {".sh", ".yaml", ".yml", ".toml"}
     candidates: list[tuple[str, int, str]] = []
-
-    debt_exts = CODE_EXTENSIONS | {".sh", ".yaml", ".yml", ".toml"}
     if rg_bin:
         cmd = [rg_bin, "-n", "--no-heading", "-i", r"(?:#|//|/\*+)\s*(?:shortcut|ponytail|gemini-ponytail)\s*:", "--glob", "!*.md"]
-        for ig in _ignore_set(cfg):
-            cmd.extend(["--glob", f"!{ig}/**"])
-        if scoped:
-            cmd.extend(scoped)
-        else:
-            cmd.append(".")
+        for ig in _ignore_set(cfg): cmd.extend(["--glob", f"!{ig}/**"])
+        cmd.extend(scoped or ["."])
         res = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, timeout=20)
         for ln in res.stdout.splitlines():
             parts = ln.split(":", 2)
             if len(parts) == 3 and parts[1].isdigit():
                 rel_p = parts[0].removeprefix("./")
-                if pathlib.Path(rel_p).suffix.lower() not in debt_exts:
-                    continue
-                candidates.append((rel_p, int(parts[1]), parts[2]))
+                if pathlib.Path(rel_p).suffix.lower() in debt_exts: candidates.append((rel_p, int(parts[1]), parts[2]))
     else:
         for f in list_repo_files(repo, cfg):
             rel_p = str(f.relative_to(repo))
-            if scoped and not any(rel_p == sc or rel_p.startswith(sc.rstrip("/") + "/") for sc in scoped):
-                continue
-            if f.suffix.lower() not in (CODE_EXTENSIONS | {".sh", ".yaml", ".yml", ".toml"}):
-                continue
+            if (scoped and not any(rel_p == sc or rel_p.startswith(sc.rstrip("/") + "/") for sc in scoped)) or f.suffix.lower() not in debt_exts: continue
             try:
-                for idx, ln in enumerate(f.read_text("utf-8", errors="ignore").splitlines(), 1):
-                    if "shortcut" in ln.lower() or "ponytail" in ln.lower():
-                        candidates.append((rel_p, idx, ln))
-            except Exception:
-                continue
-
+                candidates.extend((rel_p, idx, ln) for idx, ln in enumerate(f.read_text("utf-8", errors="ignore").splitlines(), 1) if "shortcut" in ln.lower() or "ponytail" in ln.lower())
+            except Exception: continue
+    py_comments: dict[str, dict[int, str]] = {}
     items: list[dict[str, Any]] = []
-    quoted_marker_re = re.compile(r"['\"`]\s*(?:#|//|/\*+)\s*(?:shortcut|ponytail|gemini-ponytail)\s*:", re.I)
     for rel_p, lno, ln in candidates:
-        if quoted_marker_re.search(ln):
-            continue
-        m = SHORTCUT_RE.search(ln)
-        if not m:
-            continue
-        tag = m.group(1).lower()
-        payload = m.group(2).strip()
-        has_trigger = bool(TRIGGER_HINT_RE.search(payload))
-        if "," in payload:
-            reason, upgrade_when = [x.strip() for x in payload.split(",", 1)]
-        elif ";" in payload:
-            reason, upgrade_when = [x.strip() for x in payload.split(";", 1)]
+        if rel_p.endswith(".py"):
+            if rel_p not in py_comments:
+                cmap: dict[int, str] = {}
+                try:
+                    src = (repo / rel_p).read_text("utf-8", errors="ignore")
+                    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+                        if tok.type == tokenize.COMMENT: cmap[tok.start[0]] = tok.string
+                except (OSError, tokenize.TokenError): pass
+                py_comments[rel_p] = cmap
+            ln = py_comments[rel_p].get(lno, "")
+            if not ln: continue
         else:
-            reason, upgrade_when = payload, (payload if has_trigger else "")
-        items.append({
-            "path": rel_p,
-            "line": lno,
-            "tag": tag,
-            "reason": reason,
-            "upgrade_when": upgrade_when,
-            "has_trigger": has_trigger,
-            "raw": payload,
-        })
-
+            quoted_marker_re = re.compile(r"['\"`]\s*(?:#|//|/\*+)\s*(?:shortcut|ponytail|gemini-ponytail)\s*:", re.I)
+            if quoted_marker_re.search(ln): continue
+        m = SHORTCUT_RE.search(ln)
+        if not m: continue
+        tag, payload = m.group(1).lower(), m.group(2).strip()
+        has_trigger = bool(TRIGGER_HINT_RE.search(payload))
+        sep = "," if "," in payload else (";" if ";" in payload else "")
+        reason, upgrade_when = ([x.strip() for x in payload.split(sep, 1)] if sep else [payload, payload if has_trigger else ""])
+        items.append({"path": rel_p, "line": lno, "tag": tag, "reason": reason, "upgrade_when": upgrade_when, "has_trigger": has_trigger, "raw": payload})
     missing_cnt = sum(1 for it in items if not it["has_trigger"])
-    return {
-        "ok": missing_cnt == 0,
-        "count": len(items),
-        "missing_trigger_count": missing_cnt,
-        "items": items,
-    }
+    return {"ok": missing_cnt == 0, "count": len(items), "missing_trigger_count": missing_cnt, "items": items}
 
 
 def _run_gate_cmds(
