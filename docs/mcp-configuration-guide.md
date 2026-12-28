@@ -1,6 +1,6 @@
 # MCP 服务器配置方法与 17 工具免弹窗注解指南
 
-> 版本: 2.3.0 | 更新日期: 2026-12-27  
+> 版本: 2.3.1 | 更新日期: 2026-12-28  
 > 声明式模板：`packages/gemini-desktop-devkit/config/mcp-catalog.template.json`  
 > 渲染与只读 Diff：`packages/gemini-desktop-devkit/installer/mcp_renderer.py`
 

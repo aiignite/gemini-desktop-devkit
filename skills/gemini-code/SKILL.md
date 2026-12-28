@@ -4,18 +4,19 @@ description: 'High-integrity coding engine fusing anti-tautological TDD, cross-l
 ---
 # gemini-code
 
-Phase-2 coding engine unifying engineering integrity, real-persistence TDD, and lean YAGNI minimalism. Pair with `gemini-workspace` for batched writes and verification.
+Phase-2 coding engine unifying engineering integrity, real-persistence TDD, and lean YAGNI minimalism.
+- **Prerequisite**: Ensure `dev-turbo`/`dev_turbo` MCP tools (`dev_*`) are batch-expanded via `retriever:expand_tools` on Turn 1 / after compaction (see `gemini-workspace` for core 6-pack & `DEVKIT` fallback).
 
 ## 1. Execution Modes & Topology Routing
 - **Default (`--standard`)**: Smallest complete change that solves the root cause, strict parity, real tests, zero speculative abstractions.
 - **Lean (`--lean` / YAGNI / bugfix)**: Minimal surgical diff; skip unnecessary wrapper classes, premature config knobs, or defensive boilerplate. Mark any deliberate deferral with `shortcut: <reason>; upgrade when <measurable trigger>`.
-- **Strict (`--strict` / auth, DB migrations, host I/O, concurrency)**: Additionally read `references/trust-boundary-and-host-io.md` before writing code and enforce cold-start review (`gemini-review`) after verification.
+- **Strict (`--strict` / auth, DB migrations, host I/O, concurrency)**: Additionally read `references/trust-boundary-and-host-io.md` before writing code and enforce cold-start Cloud `gemini-review` after verification.
 
-| Scope | Execution Mode | Mandatory Verification |
-|-------|---------------|------------------------|
-| `<= 5` files, single layer | 1-turn `dev_ast_patch(..., run_verify=True, verify_seams=True)` | Local tests + seams gate |
-| `6–15` files, single/dual layer | 2-wave local `dev_ast_patch(best_effort=True, run_verify=True)` (avoids Cloud bridge tax) | Local gates + 1 cold-start `gemini-review` pass |
-| `> 15` files or `>= 3` weakly-coupled tiers (`Agent/BE/FE`) | Escalate to `gemini-swarm` (or zero-bridge `dev_swarm_dispatch` for 10–15 files with API key) | Cloud VM worker tests + Local `dev_apply_patch` + Wave-3 Dual Red-Team |
+| Scope | Execution Mode | Mandatory Verification & Review Tier |
+|-------|---------------|--------------------------------------|
+| `<= 5` files, single layer | 1-turn `dev_ast_patch(..., run_verify=True, verify_seams=True)` | Local tests + incremental `tsc` (if FE) + seams gate |
+| `6–10` files, pure same-layer refactor/split (no auth/DB/contract change) | 2-wave local `dev_ast_patch(best_effort=True, run_verify=True)` | Local `dev_fast_verify(include_seams=True)` + `dev_audit_pack` + incremental `tsc`/tests (skip Cloud bridge) |
+| `> 10` files, cross-layer contract change, or ANY `--strict` high-risk change | 2-wave local (`<= 15` files) or `gemini-swarm` (`> 15` files / `>= 3` tiers) | Local gates + **mandatory cold-start Cloud `gemini-review`** (`Must fix == 0`) |
 
 ## 2. Hard Coding & Anti-Tautological TDD Invariants
 1. **Verbatim Signatures & Zero Speculative Glue**:
@@ -33,6 +34,6 @@ Phase-2 coding engine unifying engineering integrity, real-persistence TDD, and 
 
 ## 3. 1-Turn Batched Edit+Verify & Gate Loop
 1. Prefer **1-turn edit + verify** via `dev_ast_patch(edits=..., best_effort=True, run_verify=True, verify_pytest=..., verify_seams=True)` (cuts 1 full LLM round-trip per wave); update `task.md` via `dev_task_tick` MCP.
-2. If running additional frontend/monorepo gates, combine via `dev_run_checks` or `dev_fast_verify(include_seams=True)` (CLI fallback only when MCP unavailable). Fix every failure before re-running.
+2. For frontend TypeScript verification, always run incremental `tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo` + targeted `vitest run` via `dev_run_checks` (avoid 40+s full `tsc`); combine backend/monorepo gates via `dev_fast_verify(include_seams=True)`. Fix every failure before re-running.
 3. **Pre-`implemented` Parity Gate**: Before marking any blueprint/spec `implemented`, verify every planned `F`-item and DoD clause against the live diff (explicitly split unimplemented items into the next version—zero silent downgrades), test real glue entrypoints (`cli.run_cli`, `app.main:app` + `403` RBAC, new UI panels), and sync any configured static distribution mirrors per `.gemini-devkit.json` with aligned `__version__`.
-4. For `> 5` files or `--strict` changes, invoke `gemini-review` (`Must fix == 0`) before reporting completion.
+4. **Tiered Review Gate**: For `6–10` pure same-layer refactor files (zero auth/DB/cross-layer contract changes), local `dev_fast_verify(include_seams=True)` + `dev_audit_pack` suffices; for `> 10` files, cross-layer contract edits, or any `--strict` change, invoke cold-start `gemini-review` (`Must fix == 0`) before reporting completion.

@@ -4,7 +4,8 @@ description: 'Contract-first /plan architect producing executable blueprints wit
 ---
 # gemini-plan
 
-Contract-first architecture skill (`<= 20` source files per volume). Pair with `gemini-workspace` for zero-popup probes and static HTML preview.
+Contract-first architecture skill (`<= 20` source files per volume).
+- **Prerequisite**: Ensure `dev-turbo`/`dev_turbo` MCP tools (`dev_plan_pack`, `dev_batch_search`, `dev_domain_pack`) are batch-expanded via `retriever:expand_tools` (see `gemini-workspace` for `DEVKIT` fallback & offline HTML preview).
 
 ## 1. Execution Mode Gate (Plan-First vs Combined)
 - **Default Phase 1 Only**: Unless the user explicitly requests combined execution (`规划并实施` / `设计并实施` / `plan and implement`), load ONLY `gemini-plan` + `gemini-workspace`, produce the verified blueprint + HTML preview, and **STOP for user approval**.
@@ -19,12 +20,12 @@ Contract-first architecture skill (`<= 20` source files per volume). Pair with `
 ## 3. 3-Step Fast Pipeline
 1. **Step 1 — 1-Turn Plan Preflight Pack (MCP First, Zero Extra Read Turn)**:
    - **Preferred (1 MCP Call -> Direct into 1M+ Context)**: Call `dev_plan_pack(targets=[...], contract_files=[...], budget_kb=120)` — runs `domain-pack` + `design_preflight.py` + `freeze_signatures.py` in parallel and returns all facts in 1 turn without writing/re-reading temp files.
-   - **CLI Fallback (if MCP unavailable)**: Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` and run 1 chained command (`domain-pack` + `design_preflight.py` + `freeze_signatures.py`).
+   - **CLI Fallback (if MCP unavailable)**: Using `DEVKIT` (see `gemini-workspace`), run 1 chained command (`domain-pack` + `design_preflight.py` + `freeze_signatures.py`).
    - Inspect only matched local repo skills (`dev_turbo.py skills <keyword>`) and existing doc indexes (`docs/spec-design-index.md` / `docs/INDEX.md` if present).
 2. **Step 2 — Author Executable Blueprint**:
    - Follow `references/blueprint-9section-spec.md`: delta tables + verbatim AST-frozen signatures + target load ($N_{\text{target}}$) + exact file ownership + `1:1` DoD test matrix (`<= 350` lines; `<= 450` lines for multi-wave volumes).
    - For `>= 4` target files, record explicit cross-stack parity rows (ORM <-> Migration <-> Schema <-> Frontend types <-> Permission rules).
 3. **Step 3 — Preflight Self-Check, Offline Preview & Handoff**:
    - Re-run `design_preflight.py --spec <blueprint.md>` + `dev_turbo.py check-docs <blueprint.md>` until zero missing paths or budget violations.
-   - Render offline HTML preview via `md_to_canvas_html.py` -> `client:view_file(AsUri=true)` -> `render_artifact`.
+   - Generate offline HTML preview per `gemini-workspace` (return local `[<blueprint>.html](file:///...)` link by default; use `google:show_file` only if explicitly requested and available).
    - Ask targeted decision questions (`D1..Dn`) if any product ambiguity remains; otherwise stop and request approval to proceed to `gemini-code` / `gemini-swarm`.

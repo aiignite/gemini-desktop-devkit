@@ -6,10 +6,10 @@ description: 'Executable multi-stage workflow engine (.agent/workflows/*.md) wit
 
 Reusable pipeline engine mirroring Antigravity `.agent/workflows/` conventions for Gemini Desktop Task Mode.
 
-## 1. Resident Tools
-- `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>/packages/gemini-desktop-devkit`).
+## 1. Persistent MCP & Resident Tools
+- Prefer expanded `dev-turbo`/`dev_turbo` MCP tools (`dev_snapshot_pack`, `dev_batch_search`, `dev_run_checks`, `dev_fast_verify`) via `retriever:expand_tools` (see `gemini-workspace` for `DEVKIT` resolution).
 - `workflow_runner.py` (`$DEVKIT/skills/gemini-workflow/scripts/workflow_runner.py`): `list`, `save`, `plan`, `run-stage` offline against `<repo>/.agent/workflows/*.md`.
-- `pack_repo_snapshot.py` (`$DEVKIT/skills/gemini-workflow/scripts/pack_repo_snapshot.py`): deterministic `.tar.gz` / `.md` snapshot packer with `--auto-3hop`, `--cloud-testable`, `--extra-file`, and SHA-256 cache reuse.
+- `dev_snapshot_pack` MCP (CLI fallback `pack_repo_snapshot.py`): deterministic `.tar.gz` / `.md` snapshot packer with `auto_3hop`, `cloud_testable`, `extra_files`, and SHA-256 cache reuse.
 - Format spec: read `references/workflow-file-schema.md` only when creating or editing a workflow file.
 
 ## 2. Automatic Execution Routing (`workflow_runner.py plan`)
@@ -21,8 +21,8 @@ Evaluate quantitative scope before choosing between single-agent `gemini-code` a
   - `--strict` high-risk isolation or explicit `--multi-agent` / `auto_swarm: true` in frontmatter
 
 ## 3. Standard End-to-End Pipeline
-1. **Turn-1 Skill Freeze & Workflow Discovery**:
-   - Batch-load all required stage skills in Turn 1 (`gemini-workspace` + `gemini-plan` / `gemini-code` / `gemini-swarm` / `gemini-review`) to preserve Prefix KV-Cache across stages—avoid mid-pipeline `lookup_skills`.
+1. **Turn-1 Skill Freeze, MCP Tool Expansion & Workflow Discovery**:
+   - Batch-load all required stage skills AND batch-expand `dev-turbo`/`dev_turbo` MCP tools via `retriever:expand_tools` in Turn 1 (`gemini-workspace` + `gemini-plan` / `gemini-code` / `gemini-swarm` / `gemini-review`) to preserve Prefix KV-Cache across stages—avoid mid-pipeline `lookup_skills` or trickle tool expansion.
    - `python3 "$DEVKIT/skills/gemini-workflow/scripts/workflow_runner.py" list --repo .`
    - To persist a repeatable pipeline (with optional companion scripts stored in `.agent/workflows/scripts/`), run `workflow_runner.py save --name <slug> --stage "Title|run_cmd|gate_cmd" ...`.
 2. **Plan & Route**:
@@ -31,5 +31,4 @@ Evaluate quantitative scope before choosing between single-agent `gemini-code` a
    - Run offline stage commands via `workflow_runner.py run-stage --repo . --name <slug> --stage <id>` (supports `--dry-run`).
    - Chain `Plan (gemini-plan)` -> `Implement (gemini-code / gemini-swarm)` -> `Review (gemini-review)` with real gate verification at each boundary.
 4. **Cloud Snapshot Packaging (Zero-Token Broadcast)**:
-   - For Cloud read-only reviews/audits, pack plain-text bundle (`--format bundle-md --auto-3hop`) or sharded `.tar.gz`.
-   - For Cloud testable dev workers (`gemini-swarm`), pass `--auto-3hop --cloud-testable` so matching unit tests, `conftest.py`, `pyproject.toml`, and `_ast_probes.py` are bundled automatically.
+   - Call `dev_snapshot_pack` MCP (CLI fallback `pack_repo_snapshot.py`): use `fmt="bundle-md", auto_3hop=True` (or `.tar.gz`) for read-only reviews/audits, and `auto_3hop=True, cloud_testable=True` for `gemini-swarm` workers so matching unit tests, `conftest.py`, `pyproject.toml`, and `_ast_probes.py` are bundled automatically.

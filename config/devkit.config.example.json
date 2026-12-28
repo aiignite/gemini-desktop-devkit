@@ -32,7 +32,7 @@
   "verify_lanes": {
     "python_syntax": true,
     "ruff_undefined": "ruff check --select F821 {py_files}",
-    "tsc": "npx tsc --noEmit",
+    "tsc": "npx tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo",
     "pytest": "pytest {pytest_args} -q",
     "vitest": "npx vitest run {vitest_args}"
   },

@@ -5,6 +5,7 @@ description: 'Unified read-only red-team quality gate with 4 modes: diff review,
 # gemini-review
 
 Unified read-only adversarial review, architecture audit, and technical-debt ledger skill. Never edits production code. Priority order: **correct -> safe -> holds under load -> tested -> fast -> lean**.
+- **Prerequisite**: Ensure `dev-turbo`/`dev_turbo` MCP tools (`dev_audit_pack`, `dev_batch_search`, `dev_snapshot_pack`, `dev_fast_verify`, `dev_debt_scan`) are batch-expanded via `retriever:expand_tools` (see `gemini-workspace` for `DEVKIT` fallback & offline HTML preview).
 
 ## 1. Four Operating Modes
 - **Mode 1 — `diff` (Default)**: Review staged/unstaged changes or a PR/commit range with 3-hop caller/callee & route-shadowing verification.
@@ -13,9 +14,8 @@ Unified read-only adversarial review, architecture audit, and technical-debt led
 - **Mode 4 — `debt` (`--debt [paths...]`)**: Scan `shortcut:` / `ponytail:` comments via `dev_turbo.py debt --json`, flagging any entry missing a measurable upgrade trigger.
 
 ## 2. Deterministic Context Packing & Cold-Start Cloud Review
-Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>/packages/gemini-desktop-devkit`).
 1. **Local Fact Gathering (Persistent MCP First, Zero Popups)**:
-   - For `diff` / `spec`: run `python3 "$DEVKIT/skills/gemini-review/scripts/build_3hop_review_pack.py" --repo . [--base HEAD~1..HEAD | --spec <path>] --out "$GEMINI_WORKSPACE_DIR/review_3hop.md"` plus `dev_fast_verify(include_seams=True)` / `dev_batch_search` for sibling callers.
+   - For `diff` / `spec`: run `build_3hop_review_pack.py --repo . [--base HEAD~1..HEAD | --spec <path>] --out "$GEMINI_WORKSPACE_DIR/review_3hop.md"` (via `DEVKIT` in `gemini-workspace`) plus `dev_fast_verify(include_seams=True)` and `dev_batch_search` for sibling callers.
    - For `audit`: call `dev_audit_pack` + `dev_snapshot_pack(out="$GEMINI_WORKSPACE_DIR/audit_snapshot.tar.gz", auto_3hop=True)` + `dev_fast_verify(include_seams=True)` (CLI fallback only if MCP unavailable).
    - For `debt`: call `dev_debt_scan` MCP (fallback `dev_turbo.py debt --repo . --json`; report directly, no Cloud subagent needed).
 2. **Cold-Start Cloud Subagent Verification (`Author != Reviewer`)**:
@@ -26,4 +26,4 @@ Resolve `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo>
 
 ## 3. Output Contract
 - Always follow `references/redteam-6classes-and-format.md` (exact `file:line` + 4-part finding: What / Problem / Fix / If skipped + Verdict / Lean / Not checked).
-- Render long audit reports as offline Canvas HTML via `md_to_canvas_html.py` -> `client:view_file(AsUri=true)` -> `render_artifact`.
+- For long audit reports, generate offline HTML per `gemini-workspace` (`[<report>.html](file:///...)` link by default; optional `google:show_file` only if explicitly requested and available).

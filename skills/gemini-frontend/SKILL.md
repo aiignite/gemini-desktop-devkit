@@ -13,7 +13,7 @@ Bespoke frontend engineering skill pairing disciplined UI craftsmanship with Gem
 
 ## 2. Gemini Multimodal Visual Self-Critique Loop
 When building or significantly redesigning UI in a runnable frontend project:
-1. **Build & Type-Check First**: Run local incremental `tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo` and targeted `vitest run` in one chained command.
+1. **Build & Incremental Type-Check First**: Run incremental `npx tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo` and targeted `vitest run` via `dev_run_checks` MCP (CLI fallback if MCP unavailable).
 2. **Capture Real Rendered Screenshots**:
    - If a dev/preview server and Playwright/Chromium are available locally (or headless browser in Cloud VM for standalone HTML), capture desktop (`1440x900`) and mobile/narrow (`390x844`) PNG screenshots into `$GEMINI_WORKSPACE_DIR/ui_check/`.
 3. **Multimodal Visual Critique (Gemini Native Strength + KV-Cache Hygiene)**:
@@ -23,5 +23,5 @@ When building or significantly redesigning UI in a runnable frontend project:
      - Information density and visual polish (no generic placeholder cards or unaligned controls)
    - Fix every visual defect in 1 batched patch and re-verify before delivery.
 
-## 3. Standalone Canvas / Prototype Delivery
-- For standalone HTML/CSS/JS prototypes or design reviews, bundle cleanly and display via `render_artifact` (using `client:view_file(AsUri=true)` for local `.html` files so zero tokens are spent copying HTML).
+## 3. Standalone Static HTML / Prototype Delivery
+- For standalone HTML/CSS/JS prototypes or design reviews, write cleanly to `$GEMINI_WORKSPACE_DIR/<name>.html` and return a clickable local link `[<name>.html](file:///...)` by default; only if the user explicitly asks for right-side Canvas display AND `google:show_file` is present in active tools, run `client:view_file(AsUri=true)` -> `materialize_contrib` -> `google:show_file` (never call non-existent `render_artifact`).

@@ -2,6 +2,21 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.1] - 2026-12-28
+
+### Fixed & Refined — `retriever:expand_tools` Deferred MCP Discovery, Ghost Tool Cleanup, Incremental `tsc` & Safe Deduplication
+- **Turn-1 & Post-Compaction Deferred MCP Expansion (`gemini-workspace` + `code` / `plan` / `swarm` / `review` / `workflow`)**:
+  - Embedded a compaction-proof permanent reminder in `gemini-workspace` `description` (`<= 500` chars) and Section 1 to batch-expand `custom_local_mcp__dev[-_]turbo*:dev_*` (compatible with both `dev-turbo` and `dev_turbo` server names) ONCE via `retriever:expand_tools` on Turn 1 or after compaction (core 6-pack + scenario add-ons), preventing fallback to raw `client:run_command` while protecting Prefix KV-Cache.
+  - Added 1-line expansion prerequisites across paired engineering skills.
+- **Eliminated Ghost Tool `render_artifact` & Completed MCP-First Rollout (`all 9 skills`)**:
+  - Removed all active `-> render_artifact` calls across 6 skills, standardizing on clickable local `[<name>.html](file:///...)` links by default, and using `client:view_file(AsUri=true)` -> `materialize_contrib` -> `google:show_file` ONLY when right-side Canvas display is explicitly requested and `google:show_file` exists in active tools.
+  - Switched remaining CLI calls in `gemini-multimodal`, `gemini-research`, and `gemini-workflow` to MCP-first (`dev_batch_search`, `dev_domain_pack`, `dev_snapshot_pack`).
+- **Incremental `tsc` Everywhere & 3-Tier Review Gating (`gemini-workspace`, `gemini-code`, `config/devkit.config.example.json`)**:
+  - Sunk incremental `npx tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo` via `dev_run_checks` into `gemini-workspace`, `gemini-code`, and the default `devkit.config.example.json` `verify_lanes.tsc` (eliminating 40+s full compile background polling).
+  - Refined `gemini-code` review tiers: `6–10` pure same-layer mechanical refactor/split files (zero auth/DB/cross-layer contract edits) pass via local `dev_fast_verify(include_seams=True) + dev_audit_pack`, while `> 10` files, cross-layer contract edits, or any `--strict` change strictly enforce cold-start Cloud `gemini-review` (`Must fix == 0`).
+- **Boundary-Aware Safe Deduplication & Doc Hygiene**:
+  - Kept all 9 orthogonal skills intact (preserving standalone self-containment in `gemini-frontend`, `gemini-multimodal`, and `gemini-research`), deduplicated repeated `DEVKIT` lookup & HTML preview prose across repo-paired skills, and aligned stale `12/13工具` counts in `README.md` to `17 工具`.
+
 ## [2.3.0] - 2026-12-27
 
 ### Added & Optimized — Antigravity-Parity Round-Trip Speed & Persistent 17-Tool Zero-Popup MCP

@@ -5,6 +5,7 @@ description: 'Gemini-native parallel Cloud VM swarm orchestrator (Mandatory @lea
 # gemini-swarm
 
 Gemini-native parallel Cloud VM swarm orchestrator for `Gemini.app`'s dual-plane topology (zero-popup Mac `@lead` + isolated one-shot Cloud VM subagents).
+- **Prerequisite**: Batch-expand `dev-turbo`/`dev_turbo` MCP tools (`dev_swarm_board`, `dev_plan_pack`, `dev_snapshot_pack`, `dev_apply_patch`, `dev_fast_verify`, `dev_ast_patch`) via `retriever:expand_tools` on Turn 1 / after compaction (see `gemini-workspace`).
 
 ## 1. Gemini-Native Roster ("3 Mandatory Core + 1 On-Demand")
 | Role | Mode | Plane & Cap | Responsibility |
@@ -19,9 +20,9 @@ Gemini-native parallel Cloud VM swarm orchestrator for `Gemini.app`'s dual-plane
 
 ## 2. Sizing Threshold, Zero-Copy KV-Cache Prefix, Overview Sync & Circuit Breaker
 - **Gemini-Native Escalation Threshold**: Use Cloud Swarm for **`> 15` files**, **`>= 3` tiers (`Agent`/`BE`/`FE`)**, or explicit `multi-agent` / `多代理` / `蜂群` requests. Keep `<= 15` single/dual-layer files in local `gemini-code` (avoids the 10-step Cloud bridge tax; with an API key, `dev_swarm_dispatch` covers 10–15 files with zero bridge tax).
-- **Persistent MCP First**: Prefer `dev_swarm_board`, `dev_plan_pack`, `dev_snapshot_pack`, `dev_apply_patch`, and `dev_fast_verify(include_seams=True)` over CLI (`DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` fallback only).
+- **Persistent MCP First**: Prefer expanded `dev_swarm_board`, `dev_plan_pack`, `dev_snapshot_pack`, `dev_apply_patch`, and `dev_fast_verify(include_seams=True)` over CLI (see `gemini-workspace` for `DEVKIT` fallback).
 - **Zero-Copy `[SHARED PREFIX]` (`<= 1.5 KB`)**: Never paste 12 KB contracts into sibling prompts—bundle `_wave05_contracts.md` via `--extra-file` (`0` tokens) and point prompts to `.snapshot_meta/_wave05_contracts.md`.
-- **Right-Side Overview Live Sync (Zero Popups)**: `dev_swarm_board` updates `BOARD.md`, `BOARD.html`, and the managed `<!-- SWARM_PROGRESS_START -->` block in `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (preserving top-level phases). At Wave 0.5 / 1 / 2 / 3 (`close`), mirror `artifacts/planner/task.md` (`IsArtifact: true`, NEVER Cloud bash) for **Overview -> Progress**, and push `BOARD.html` via `client:view_file(AsUri=true)` -> `render_artifact` at Wave 0.5 / alerts / Wave 3.
+- **Right-Side Overview Live Sync (Zero Popups)**: `dev_swarm_board` updates `BOARD.md`, `BOARD.html`, and the `<!-- SWARM_PROGRESS_START -->` block in `$GEMINI_WORKSPACE_DIR/artifacts/planner/task.md` (preserving top-level phases). At Wave 0.5/1/2/3 (`close`), mirror `artifacts/planner/task.md` (`IsArtifact: true`, NEVER Cloud bash) and share `[BOARD.html](file:///...)` per `gemini-workspace` (optional `google:show_file` only if present).
 - **Anti-Deadlock Circuit Breaker**:
   - Cap concurrency at **`<= 3` Cloud subagents per micro-wave** (if a local LLM API key is set, prefer zero-subagent `dev_swarm_dispatch` MCP with `per_worker_timeout_sec=150`).
   - Enforce 4 Anti-Hang rules in every subagent prompt (step cap, `timeout 45` on bash probes/tests, ban `client:*`/package installs/daemons/nested subagents, `FAST_FAIL -> STATUS: BLOCKED` after 2 consecutive env errors).

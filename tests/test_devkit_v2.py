@@ -216,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.0" in txt, f"{rel} missing v2.3.0 version marker"
+        assert "2.3.1" in txt, f"{rel} missing v2.3.1 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -602,9 +602,9 @@ def test_v212_swarm_board_syncs_planner_task_md_and_renders_canvas_html(tmp_path
     assert closed_txt.count("<!-- SWARM_PROGRESS_START -->") == 1
     assert "- [x] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`)" in closed_txt
 
-    # Verify gemini-swarm/SKILL.md documents right-side Overview sync
+    # Verify gemini-swarm/SKILL.md documents right-side Overview sync (no ghost render_artifact)
     swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
-    for tok in ("SWARM_PROGRESS_START", "artifacts/planner/task.md", "BOARD.html", "IsArtifact: true", "render_artifact"):
+    for tok in ("SWARM_PROGRESS_START", "artifacts/planner/task.md", "BOARD.html", "IsArtifact: true", "google:show_file"):
         assert tok in swarm_md, f"gemini-swarm/SKILL.md missing `{tok}`"
 
 
@@ -832,3 +832,42 @@ def test_v230_static_route_prefilter_and_mcp_first_skills(tmp_path: pathlib.Path
         ("skills/gemini-swarm/SKILL.md", "dev_snapshot_pack"),
     ):
         assert token in (DEVKIT_DIR / rel).read_text("utf-8"), f"{rel} missing `{token}`"
+
+
+def test_v231_expand_tools_no_ghost_render_artifact_incremental_tsc_and_review_tiers() -> None:
+    ws_md = (DEVKIT_DIR / "skills/gemini-workspace/SKILL.md").read_text("utf-8")
+    code_md = (DEVKIT_DIR / "skills/gemini-code/SKILL.md").read_text("utf-8")
+    plan_md = (DEVKIT_DIR / "skills/gemini-plan/SKILL.md").read_text("utf-8")
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    review_md = (DEVKIT_DIR / "skills/gemini-review/SKILL.md").read_text("utf-8")
+    wf_md = (DEVKIT_DIR / "skills/gemini-workflow/SKILL.md").read_text("utf-8")
+    res_md = (DEVKIT_DIR / "skills/gemini-research/SKILL.md").read_text("utf-8")
+    mm_md = (DEVKIT_DIR / "skills/gemini-multimodal/SKILL.md").read_text("utf-8")
+
+    # 1. Compaction-safe retriever:expand_tools + dev[-_]turbo compatibility
+    ws_fm = ws_md.split("---", 2)[1]
+    assert "retriever:expand_tools" in ws_fm
+    assert "dev-turbo/dev_turbo" in ws_fm
+    assert "custom_local_mcp__dev[-_]turbo*" in ws_md
+    for name, txt in (("code", code_md), ("plan", plan_md), ("swarm", swarm_md), ("review", review_md), ("workflow", wf_md)):
+        assert "retriever:expand_tools" in txt, f"gemini-{name}/SKILL.md missing retriever:expand_tools prerequisite"
+
+    # 2. Zero active ghost `-> render_artifact` calls across all 9 skills
+    for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
+        txt = smd.read_text("utf-8")
+        assert "-> `render_artifact`" not in txt and "display via `render_artifact`" not in txt, (
+            f"{smd.relative_to(DEVKIT_DIR)} still invokes ghost tool render_artifact"
+        )
+
+    # 3. Incremental tsc sunk into workspace, code, and default project config template
+    inc_flag = "--incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo"
+    assert inc_flag in ws_md
+    assert inc_flag in code_md
+    cfg_tpl = json.loads((DEVKIT_DIR / "config/devkit.config.example.json").read_text("utf-8"))
+    assert inc_flag in cfg_tpl["verify_lanes"]["tsc"]
+
+    # 4. Remaining 3 skills switched to MCP-first & refined 3-tier review in gemini-code
+    assert "dev_batch_search" in mm_md and "dev_domain_pack" in mm_md
+    assert "dev_domain_pack" in res_md and "dev_snapshot_pack" in res_md
+    assert "dev_snapshot_pack" in wf_md
+    assert "6–10" in code_md and "> 10" in code_md and "dev_audit_pack" in code_md
