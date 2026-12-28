@@ -217,7 +217,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.4.0" in txt, f"{rel} missing v2.4.0 version marker"
+        assert "2.4.1" in txt, f"{rel} missing v2.4.1 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):

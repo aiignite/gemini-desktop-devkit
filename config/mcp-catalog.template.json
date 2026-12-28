@@ -15,7 +15,7 @@
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1"
       },
-      "description": "Universal <60ms lazy-boot 17-tool zero-popup local dev engine: parallel batch search (dev_batch_search), compact concurrent checks (dev_run_checks), 1-turn plan preflight (dev_plan_pack), persistent Cloud snapshot packer (dev_snapshot_pack), Gemini 1M+ domain pack (dev_domain_pack), 3-hop static audit radar (dev_audit_pack), slice harvesting (dev_pack_slices), symbol tracing (dev_trace_symbol), debt ledger (dev_debt_scan), atomic AST patch + inline verify & best_effort (dev_ast_patch), Cloud .patch merge (dev_apply_patch), <10ms task tick (dev_task_tick), Swarm Overview sync & Watchdog (dev_swarm_board), concurrent verify + seams (dev_fast_verify), local swarm dispatch (dev_swarm_dispatch), design pack (dev_design_pack), and safe git diff (dev_git_safe_diff)."
+      "description": "Universal <60ms lazy-boot 18-tool zero-popup local dev engine: parallel batch search (dev_batch_search), compact concurrent checks (dev_run_checks), 1-turn plan preflight (dev_plan_pack), persistent Cloud snapshot packer (dev_snapshot_pack), <=26KB inline review/audit/worker sharder (dev_inline_shards), Gemini 1M+ domain pack (dev_domain_pack), 3-hop static audit radar (dev_audit_pack), slice harvesting (dev_pack_slices), symbol tracing (dev_trace_symbol), debt ledger (dev_debt_scan), atomic AST patch + inline verify & best_effort (dev_ast_patch), Cloud .patch merge (dev_apply_patch), <10ms task tick (dev_task_tick), Swarm Overview sync & Watchdog (dev_swarm_board), concurrent verify + seams (dev_fast_verify), local swarm dispatch (dev_swarm_dispatch), design pack (dev_design_pack), and safe git diff (dev_git_safe_diff)."
     },
     {
       "id": "agy-fast",

@@ -1,8 +1,10 @@
-# Gemini-Native Swarm Prompt Templates (`gemini-swarm` v2.3.7)
+# Gemini-Native Swarm Prompt Templates (`gemini-swarm` v2.4.1)
 
 > **Dual-Mode Context Delivery & KV-Cache Shared-Prefix Rule (`<= 3` concurrent subagents/wave)**:
-> - **Mode A — Zero-Copy Snapshot (`> 28 KB` or `materialize_contrib` available)**: Put a **byte-identical `<= 1.5 KB` `[SHARED PREFIX]`** (`contrib://` URI, Anti-Hang Guardrails, pointer to `.snapshot_meta/_wave05_contracts.md`) at the **top** of every sibling prompt, and put role/worker-specific fields (`Role`, `Owned Files`, `Task`) at the **bottom**. Do NOT paste oversized raw contracts when `contrib://` unpack works.
-> - **Mode B — Inline Bundle Fast-Path (`<= 28 KB` or when `generalist` Cloud subagents lack `materialize_contrib`)**: Especially for Wave-3 `@tester`/`@reviewer` or small shards, embed a **byte-identical `[SHARED_BUNDLE]`** (`<= 28 KB`: frozen contracts + `git diff --unified=3`) directly inside `[SHARED PREFIX]` and omit `contrib://` unpack steps so cold-start subagents finish in `<= 8` steps / `< 25s` with zero unpack retries.
+> - **Mode A — Zero-Copy Snapshot (`> 28 KB` heavy tasks when `materialize_contrib` is confirmed)**: Put a **byte-identical `<= 1.5 KB` `[SHARED PREFIX]`** (`contrib://` URI, Anti-Hang Guardrails, pointer to `.snapshot_meta/_wave05_contracts.md`) at the **top** of every sibling prompt, and put role/worker-specific fields (`Role`, `Owned Files`, `Task`) at the **bottom**.
+> - **Mode B — Inline Bundle Fast-Path (Default when `generalist` Cloud subagents lack `materialize_contrib` / `stage_for_device`)**:
+>   - **Wave-1 Coding (`dev_inline_shards(mode="worker", files=[...], contracts_file=..., max_kb=26, shards=3)`)**: Packs strictly disjoint `Owned Files` (full untouched source `<= 26 KB`/worker, queuing excess into `overflow_files` for Wave 1b) and instructs each `@worker-k` to return a `dev_ast_patch`-ready JSON edit array directly in its `<= 4 KB` reply (`<= 10` steps, `< 25s`, zero `contrib://` unpack or `stage_for_device`!).
+>   - **Wave-3 Review/Audit (`dev_inline_shards(mode="auto"|"audit", max_kb=26)`)**: Embeds a **byte-identical `[SHARED_BUNDLE]`** (`<= 26 KB`: frozen contracts + `git diff --unified=3` or audit source slices, with auto `HEAD~1..HEAD` clean-commit fallback and fail-closed `EMPTY_REVIEW_BUNDLE` guard) so cold-start subagents finish in `<= 8` steps / `< 25s`.
 
 > **4 Lean Templates ("3 Mandatory Core + 1 On-Demand")**:
 > - **Template 1 — `@planner`** (On-Demand Wave 0.5 / `CONTRACT_GAP`, `<= 8` steps)
@@ -36,6 +38,8 @@ Output Cap (<= 4 KB): `STATUS: DONE | BLOCKED`, disjoint Worker Roster (`worker_
 ## Template 2 — `@worker-*` (Mandatory Wave-1 Cloud VM Feature Worker)
 
 Spawn `<= 3` concurrent feature workers per micro-wave with strictly disjoint `Owned Files`.
+- **Mode B (Inline Micro-Shard Fast-Path — Zero `materialize_contrib` / Zero `stage_for_device`)**: Generate ready-to-dispatch `<= 26 KB` worker prompts directly via `dev_inline_shards(mode="worker", files=[...], contracts_file="<abs>/contracts.md", task_summary="...", max_kb=26, shards=3)` (CLI: `pack_inline_review_shards.py --mode worker --files ...`). Each `@worker-k` receives verbatim source of its disjoint `Owned Files` and returns `STATUS: DONE | BLOCKED`, `CONTRACT_GAP:`, and ONE fenced `json` array (`[{"path": "<owned_file>", "hunks": [{"old": "<exact_verbatim>", "new": "<replacement>"}]}]`) that `@lead` applies in 1 local `dev_ast_patch(edits=..., best_effort=True, run_verify=True)` call. Queue `overflow_files` in Wave 1b and edit `oversized_files` locally via `dev_pack_slices` + `dev_ast_patch`.
+- **Mode A (`contrib://` Snapshot — when `materialize_contrib` & `stage_for_device` are confirmed)**: Use the prompt below.
 
 ```text
 [SHARED PREFIX — KEEP BYTE-IDENTICAL & <= 1.5 KB ACROSS WAVE-1 WORKERS]

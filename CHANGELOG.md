@@ -2,6 +2,18 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.4.1] - 2026-12-28
+
+### Added & Fixed — Wave-1 Zero-`materialize_contrib` Parallel Worker Micro-Shards, Clean-Commit / `--audit <dir>` Auto-Fallback & Fail-Closed Empty Guard
+- **Wave-1 Parallel Coding Without `materialize_contrib` or `stage_for_device` (`dev_inline_shards(mode="worker")`)**:
+  - Upgraded `skills/gemini-review/scripts/pack_inline_review_shards.py`, `engine/turbo_batch.py`, and `dev_inline_shards` MCP with `mode="worker"` (`--mode worker`): bin-packs strictly disjoint `Owned Files` into 1–3 `<= 26 KB` UTF-8 worker micro-shards (`@worker-1..3`) containing complete untouched source + locked contracts excerpt, returning clean `overflow_files` (for Wave 1b) and `oversized_files` (for local sliced `dev_ast_patch`).
+  - Embedded the zero-bridge **JSON `dev_ast_patch` Return Protocol** (`[{"path": ..., "hunks": [{"old": ..., "new": ...}]}]`) in every inline worker shard and updated `gemini-swarm/SKILL.md` + `worker-prompt-template.md`, eliminating Wave-1 `contrib://` unpack `FAST_FAIL` fallbacks to serial local coding.
+- **Zero-Waste Clean-Commit & `--audit <dir>` Sharding + Fail-Closed Empty Guard (`dev_inline_shards(mode="auto"|"diff"|"audit")`)**:
+  - On a clean post-commit working tree (`base="HEAD"`, 0 uncommitted changes), automatically falls back to `HEAD~1..HEAD` (`fallback_reason: "clean_worktree_used_last_commit"`) instead of wasting 30–45s dispatching 3 empty subagents.
+  - Passing directory paths (`--audit <dir>`) or committed non-diff files automatically switches to `audit` numbered source-sampling mode across `@rev-seams`, `@rev-security`, and `@rev-tests`.
+  - Added a strict fail-closed `EMPTY_REVIEW_BUNDLE` guard: returns `ok: False, shards: []` whenever zero diffs/files match, making empty subagent fan-out structurally impossible.
+- **MCP Catalog & Alias Hygiene**: Updated `config/mcp-catalog.template.json` & `pyproject.toml` to 18 tools (`dev_inline_shards`), added `dev-turbo` <-> `dev_turbo` alias parity in `installer/mcp_renderer.py`, and added live `Gemini.app` skill-sync + MCP activation workflow.
+
 ## [2.4.0] - 2026-12-28
 
 ### Added & Fixed — Turn-1 `<= 26 KB` Inline Review Shards (`dev_inline_shards` 18th MCP Tool), Overlapped Parallel Review & Mac `client:write_to_file` Overview Sync

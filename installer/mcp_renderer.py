@@ -35,6 +35,7 @@ SECRET_ASSIGN_RE = re.compile(r"([A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD)[A-Za
 # Known historical alias pairs so idempotent diff recognizes existing user setups
 NAME_ALIASES: dict[str, set[str]] = {
     "cua-driver": {"cua-driver", "cua-drive"},
+    "dev-turbo": {"dev-turbo", "dev_turbo"},
 }
 
 

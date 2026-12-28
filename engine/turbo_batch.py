@@ -385,8 +385,10 @@ def run_inline_review_shards(
     max_kb: int = 26,
     shards: int = 3,
     workspace_dir: str = "",
+    mode: str = "auto",
+    task_summary: str = "",
 ) -> dict[str, Any]:
-    """Pack 1..3 strictly <=max_kb UTF-8 inline review shards in-process via persistent MCP (<1s)."""
+    """Pack 1..3 strictly <=max_kb UTF-8 inline shards (review/audit/worker) in-process via persistent MCP (<1s)."""
     import dev_turbo_v2
 
     if workspace_dir.strip():
@@ -413,6 +415,8 @@ def run_inline_review_shards(
         max_kb=max_kb,
         shards=shards,
         workspace_dir=workspace_dir,
+        mode=mode,
+        task_summary=task_summary,
     )
 
 

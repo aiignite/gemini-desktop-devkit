@@ -23,7 +23,7 @@ Tools (all annotated readOnlyHint=True, destructiveHint=False for popup-free Tas
   15. dev_run_checks    : concurrent non-interactive command runner with compact 1-line PASS summaries
   16. dev_plan_pack     : 1-turn /plan preflight pack (domain-pack + design_preflight + freeze_signatures)
   17. dev_snapshot_pack : deterministic Cloud VM snapshot packer (.tar.gz or bundle-md) via persistent MCP
-  18. dev_inline_shards : 1-second <=26KB inline review shard packer (@rev-seams/@rev-security/@rev-tests)
+  18. dev_inline_shards : 1-second <=26KB inline sharder (review/audit/clean-commit fallback + Wave-1 worker micro-shards)
 """
 from __future__ import annotations
 
@@ -735,7 +735,11 @@ def dev_snapshot_pack(
 
 
 @mcp.tool(
-    description="1-second <=26KB deterministic inline review shard packer (@rev-seams/@rev-security/@rev-tests) for zero-retry Cloud fan-out.",
+    description=(
+        "1-second <=26KB deterministic inline shard packer for Cloud Review/Audit "
+        "(mode='auto'|'diff'|'audit', auto HEAD~1..HEAD fallback + fail-closed empty guard) "
+        "and Wave-1 Parallel Workers (mode='worker', disjoint Owned Files + JSON dev_ast_patch return protocol)."
+    ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_inline_shards(
@@ -745,6 +749,8 @@ def dev_inline_shards(
     max_kb: int = 26,
     shards: int = 3,
     workspace_dir: str = "",
+    mode: str = "auto",
+    task_summary: str = "",
     repo_dir: str = "",
 ) -> dict[str, Any]:
     return _batch().run_inline_review_shards(
@@ -755,6 +761,8 @@ def dev_inline_shards(
         max_kb=max_kb,
         shards=shards,
         workspace_dir=workspace_dir,
+        mode=mode,
+        task_summary=task_summary,
     )
 
 

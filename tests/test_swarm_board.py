@@ -427,3 +427,89 @@ def test_v240_inline_review_shards_hard_byte_cap_overlap_and_client_write_guard(
     assert "dev_inline_shards" in rev_md and "pack_inline_review_shards.py" in rev_md and "client:write_to_file" in rev_md
     assert "dev_inline_shards" in sw_md and "client:write_to_file" in sw_md and "dev_turbo.py swarm-board" in sw_md
     assert len(sw_md.encode("utf-8")) < 6500
+
+
+def test_v241_clean_commit_fallback_audit_dir_empty_guard_and_worker_micro_shards(tmp_path: pathlib.Path) -> None:
+    import subprocess
+
+    repo = tmp_path / "r241"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True, capture_output=True)
+
+    # 1. Fail-closed EMPTY_REVIEW_BUNDLE on brand-new repo with 0 commits & 0 diffs
+    r_empty = turbo_batch.run_inline_review_shards(repo, max_kb=26, shards=3)
+    assert r_empty["ok"] is False and "EMPTY_REVIEW_BUNDLE" in r_empty["error"]
+    assert r_empty["shards"] == []
+
+    # Create 2 commits so HEAD working tree is CLEAN after commit #2
+    (repo / "backend/api").mkdir(parents=True)
+    (repo / "frontend/pages").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "backend/api/users.py").write_text("def get_user(uid: int):\n    return {'id': uid}\n", encoding="utf-8")
+    (repo / "frontend/pages/Users.tsx").write_text("export function Users() { return <div>Users</div>; }\n", encoding="utf-8")
+    (repo / "tests/test_users.py").write_text("def test_users():\n    assert 1 == 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "c1"], cwd=repo, check=True, capture_output=True)
+
+    (repo / "backend/api/users.py").write_text(
+        "def get_user(uid: int, active_only: bool = True):\n    return {'id': uid, 'active': active_only}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "c2"], cwd=repo, check=True, capture_output=True)
+
+    # 2. Clean post-commit worktree auto-falls back to HEAD~1..HEAD (zero empty-shard waste!)
+    r_clean = turbo_batch.run_inline_review_shards(repo, max_kb=26, shards=3)
+    assert r_clean["ok"] is True
+    assert r_clean["effective_base"] == "HEAD~1..HEAD"
+    assert r_clean["fallback_reason"] == "clean_worktree_used_last_commit"
+    assert r_clean["total_changed_files"] == 1
+    assert "active_only" in r_clean["shards"][0]["prompt_bundle"]
+
+    # 3. Directory target (--audit <dir>) auto-switches to audit source mode with numbered lines & <= 26 KB
+    r_dir = turbo_batch.run_inline_review_shards(repo, files=["backend", "frontend"], max_kb=26, shards=3)
+    assert r_dir["ok"] is True
+    assert r_dir["effective_mode"] == "audit"
+    assert r_dir["total_changed_files"] == 2
+    assert "L1: def get_user" in r_dir["shards"][0]["prompt_bundle"]
+    for s in r_dir["shards"]:
+        assert s["bytes"] <= 26 * 1024
+
+    # 4. Wave-1 Worker mode: strictly disjoint Owned Files, JSON dev_ast_patch protocol, overflow & oversized reporting
+    (repo / "backend/api/huge.py").write_text("x = '0123456789abcdef'\n" * 1600, encoding="utf-8")
+    (repo / "backend/api/mod_a.py").write_text("a = '1234567890'\n" * 120, encoding="utf-8")
+    (repo / "backend/api/mod_b.py").write_text("b = '1234567890'\n" * 120, encoding="utf-8")
+    (repo / "frontend/pages/PageA.tsx").write_text("export const A = '1234567890';\n" * 120, encoding="utf-8")
+    ws = tmp_path / "ws241"
+    r_wk = turbo_batch.run_inline_review_shards(
+        repo,
+        mode="worker",
+        files=["backend", "frontend", "tests"],
+        task_summary="Implement active_only filter across BE/FE/Tests",
+        max_kb=10,
+        shards=3,
+        workspace_dir=str(ws),
+    )
+    assert r_wk["ok"] is True and r_wk["mode"] == "worker"
+    assert len(r_wk["shards"]) >= 2
+    seen_owned: set[str] = set()
+    for s in r_wk["shards"]:
+        assert s["bytes"] <= 10 * 1024
+        assert "dev_ast_patch" in s["prompt_bundle"]
+        assert "ZERO materialize_contrib" in s["prompt_bundle"]
+        assert pathlib.Path(s["path"]).is_file()
+        for f in s["owned_files"]:
+            assert f not in seen_owned, f"Duplicate ownership for {f}"
+            seen_owned.add(f)
+    assert any(o["path"] == "backend/api/huge.py" for o in r_wk["oversized_files"])
+    assert "backend/api/huge.py" not in seen_owned
+
+    # 5. Skill docs reflect Mode B worker inline micro-shards and clean-commit/audit guard
+    sw_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    tpl_md = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
+    rev_md = (DEVKIT_DIR / "skills/gemini-review/SKILL.md").read_text("utf-8")
+    assert 'mode="worker"' in sw_md and len(sw_md.encode("utf-8")) < 6500
+    assert 'mode="worker"' in tpl_md and "dev_ast_patch" in tpl_md
+    assert "EMPTY_REVIEW_BUNDLE" in rev_md and "HEAD~1..HEAD" in rev_md
