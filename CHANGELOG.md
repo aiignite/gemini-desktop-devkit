@@ -2,6 +2,17 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.2] - 2026-12-28
+
+### Added — Verifier Rework & Cold-Start Delta Re-Verify Loop + Machine-Enforced Ship Gate
+- **Verifier Round Tracking & Fail-Closed Ship Gate (`engine/dev_turbo_v2.py` + `dev_turbo_mcp.py`)**:
+  - Added `verify_round`, `verdict` (`pending` / `hold` / `ship`), `must_fix_count`, and `force_close` to `update_swarm_board` / `dev_swarm_board` (and CLI `--verify-round` / `--verdict` / `--must-fix` / `--force-close`).
+  - `action="close"` now **machine-blocks** closing (`VERIFIER_HOLD_BLOCKED`) whenever the latest Verifier verdict is `hold` or `must_fix_count > 0`, returning `verifier_next_action` (`rework_then_delta_reverify` in Round 1, or `escalate_to_user` once `verify_round >= 2` to prevent infinite rework loops).
+  - Live right-side `Overview -> Progress` (`task.md`) and `BOARD.md` now display `[Round 1: HOLD, K Must fix]` -> `[Round 2: SHIP]` inline on Wave 3.
+- **Wave-to-Wave Fast Gate & Template 4B Cold-Start Delta Re-Verify (`skills/gemini-swarm/`)**:
+  - Added `< 3s` local Wave-to-Wave gate (`dev_fast_verify(include_seams=True) + dev_audit_pack`) between `Wave 1a -> 1b` micro-waves before launching downstream workers.
+  - Added **Template 4B (`@reviewer` Cold-Start Delta Re-Verify, `<= 8` steps)** in `worker-prompt-template.md` and mandated an explicit Round 1 -> Rework -> Cold-Start Round 2 Delta Re-Verify loop (max 2 rounds, banning `@lead` from self-certifying `Ship`).
+
 ## [2.3.1] - 2026-12-28
 
 ### Fixed & Refined — `retriever:expand_tools` Deferred MCP Discovery, Ghost Tool Cleanup, Incremental `tsc` & Safe Deduplication

@@ -216,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.1" in txt, f"{rel} missing v2.3.1 version marker"
+        assert "2.3.2" in txt, f"{rel} missing v2.3.2 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -871,3 +871,50 @@ def test_v231_expand_tools_no_ghost_render_artifact_incremental_tsc_and_review_t
     assert "dev_domain_pack" in res_md and "dev_snapshot_pack" in res_md
     assert "dev_snapshot_pack" in wf_md
     assert "6–10" in code_md and "> 10" in code_md and "dev_audit_pack" in code_md
+
+
+def test_v232_verifier_rework_delta_reverify_loop_and_ship_close_gate(tmp_path: pathlib.Path) -> None:
+    ws = tmp_path / "ws232"
+    bdir = ws / "artifacts" / "swarm"
+    task_fp = ws / "artifacts" / "planner" / "task.md"
+
+    dev_turbo_v2.update_swarm_board("init", bdir, goal="Verifier Loop Test", wave="Wave 3", now_epoch=100.0)
+    # Round 1: @reviewer reports HOLD with 2 Must fix items
+    r1 = dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 3", agent="@reviewer", role="reviewer", state="done",
+        verify_round=1, verdict="hold", must_fix_count=2, note="2 Must fix found", now_epoch=120.0,
+    )
+    assert r1["ok"] is True
+    assert r1["verify_round"] == 1 and r1["verdict"] == "hold" and r1["must_fix_count"] == 2
+    assert r1["verifier_next_action"] == "rework_then_delta_reverify"
+    assert "[Round 1: HOLD, 2 Must fix]" in task_fp.read_text("utf-8")
+
+    # Attempting to self-close while verdict == hold MUST be machine-blocked!
+    r_blk = dev_turbo_v2.update_swarm_board("close", bdir, now_epoch=130.0)
+    assert r_blk["ok"] is False
+    assert "VERIFIER_HOLD_BLOCKED" in r_blk["error"]
+
+    # Round 2 still hold -> circuit breaker recommends escalate_to_user
+    r2_hold = dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 3", agent="@reviewer", role="reviewer", state="done",
+        verify_round=2, verdict="hold", must_fix_count=1, note="1 blocker remains", now_epoch=160.0,
+    )
+    assert r2_hold["verifier_next_action"] == "escalate_to_user"
+
+    # Once cold-start Delta Re-Verify records verdict=ship -> must_fix resets to 0 & close succeeds!
+    r2_ship = dev_turbo_v2.update_swarm_board(
+        "upsert", bdir, wave="Wave 3", agent="@reviewer", role="reviewer", state="done",
+        verify_round=2, verdict="ship", note="Delta Re-Verify passed", now_epoch=190.0,
+    )
+    assert r2_ship["verdict"] == "ship" and r2_ship["must_fix_count"] == 0
+    assert r2_ship["verifier_next_action"] == "ready_to_close"
+    assert "[Round 2: SHIP]" in task_fp.read_text("utf-8")
+
+    r_cls = dev_turbo_v2.update_swarm_board("close", bdir, note="Shipped", now_epoch=200.0)
+    assert r_cls["ok"] is True and r_cls["status"] == "closed"
+
+    # Verify skill & Template 4B document the mandatory Delta Re-Verify loop
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    tpl_md = (DEVKIT_DIR / "skills/gemini-swarm/references/worker-prompt-template.md").read_text("utf-8")
+    assert "Delta Re-Verify" in swarm_md and "Template 4B" in swarm_md and "Wave 1a -> 1b" in swarm_md
+    assert "Template 4B — `@reviewer`" in tpl_md and "STILL_BROKEN" in tpl_md

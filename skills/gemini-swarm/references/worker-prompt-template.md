@@ -1,4 +1,4 @@
-# Gemini-Native Swarm Prompt Templates (`gemini-swarm` v2.2.1)
+# Gemini-Native Swarm Prompt Templates (`gemini-swarm` v2.3.2)
 
 > **Zero-Copy KV-Cache Shared-Prefix Rule (`<= 1.5 KB`, `<= 3` concurrent subagents/wave)**:
 > - Put the **byte-identical `[SHARED PREFIX]`** (snapshot `contrib://` URI, Anti-Hang Guardrails, and pointer to `.snapshot_meta/_wave05_contracts.md`) at the **top** of every sibling prompt, and put role/worker-specific fields (`Role`, `Owned Files`, `Task`) strictly at the **bottom**.
@@ -109,4 +109,30 @@ Mission:
 2. Hunt all 6 adversarial failure classes (Broken Seams/F821, Security/RBAC/Fail-Open, Production Fakery/Stubs, DB Schema/Multi-Worker, Scale/Event-Loop, Fake-Green Tests).
 3. Audit **Cross-Shard Contract Parity**: verify backend/frontend/agent route paths, DTO field casing (`snake_case` <-> `camelCase`), shared enums, and that every worker `CONTRACT_GAP` is closed in Wave-2 root wiring.
 Output Cap (<= 4 KB): `STATUS: DONE | BLOCKED`, ranked findings (`file:line` + What/Problem/Fix/If skipped + owning shard) grouped by `Must fix` / `Should fix` / `Nice to have`, `[CONTRACT_DRIFT]` items, and Verdict (`Ship` only when `Must fix == 0`).
+```
+
+---
+
+## Template 4B — `@reviewer` (Cold-Start Delta Re-Verify After Rework, `<= 8` Steps)
+
+Mandatory whenever Round 1 returns `Verdict: Hold` (`Must fix > 0`) or `@tester` reports `[BUG_FOUND]`. NEVER let `@lead` self-certify `Ship` after rework—dispatch a fresh cold-start subagent with ONLY the rework delta + prior `Must fix` checklist (max 2 verify rounds total; if Round 2 stays `Hold`, escalate to user).
+
+```text
+[SHARED PREFIX — <= 1.5 KB DELTA RE-VERIFY]
+Post-Rework Delta Snapshot / Diff URI: <contrib://...>
+Anti-Hang & Fast-Fail Rules (HARD STEP CAP `<= 8` steps):
+- ZERO-APPROVAL / ZERO-NETWORK: NEVER call Mac `client:*` tools, NEVER run `pip/npm/brew install` or outbound network commands, NEVER start daemons, NEVER spawn nested subagents.
+- SAFE UNPACK & TIMEOUT: Materialize `<contrib://...>` locally first (NEVER pass raw `contrib://` to `tar`); wrap any probe/test check in `timeout 45 <cmd>`.
+- FAST_FAIL: After `2` consecutive unpack/env failures, STOP and return `STATUS: BLOCKED | Reason: <exact error>`.
+
+[ROLE-SPECIFIC ASSIGNMENT]
+Role: @reviewer (Delta Re-Verify — Round 2, Read-Only, Zero Code Edits)
+Prior Round-1 Must-Fix / Bug Checklist to Verify:
+1. <file:line — exact Must fix #1>
+2. <file:line — exact Must fix #2>
+
+Mission:
+1. Inspect ONLY the reworked files and post-rework diff (plus `timeout 45 python3 .snapshot_meta/_ast_probes.py ...` if present).
+2. Confirm every prior `Must fix` / `[BUG_FOUND]` item is genuinely resolved (no stub/bypass/weakened test) and zero new P0/F821/security regressions were introduced.
+Output Cap (<= 2 KB): `STATUS: DONE | BLOCKED`, per-item `[FIXED | STILL_BROKEN]` status, any new P0 regressions, and final `Verdict: Ship | Hold` (`Ship` ONLY when `Must fix == 0`).
 ```

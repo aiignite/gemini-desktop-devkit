@@ -634,6 +634,15 @@ def _render_swarm_task_block(
             note_tail = f" — {ag['note']}" if ag.get("note") else ""
             out.append(f"  - [{cb}] `{ag_name}` (`{ag.get('role', 'worker')}`): {detail}{note_tail}")
 
+    v_round = int(data.get("verify_round", 0))
+    v_verdict = str(data.get("verdict", "")).strip().lower()
+    v_mf = int(data.get("must_fix_count", 0))
+    v_badge = ""
+    if v_round > 0 or v_verdict in ("hold", "ship"):
+        v_tag = v_verdict.upper() if v_verdict else "RUNNING"
+        mf_s = f", {v_mf} Must fix" if v_verdict == "hold" and v_mf > 0 else ""
+        v_badge = f" [Round {max(1, v_round)}: {v_tag}{mf_s}]"
+
     lines = [
         SWARM_TASK_START,
         f"## Swarm Live Progress — {data.get('goal', 'Gemini-Native Swarm')}",
@@ -643,7 +652,7 @@ def _render_swarm_task_block(
     _append_agent_rows(lines, w1_agents)
     lines.extend([
         f"- [{_wmark(2.0)}] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring",
-        f"- [{_wmark(3.0)}] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`){_summary_suffix(w3_agents)}",
+        f"- [{_wmark(3.0)}] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`){_summary_suffix(w3_agents)}{v_badge}",
     ])
     _append_agent_rows(lines, w3_agents)
     lines.append(SWARM_TASK_END)
@@ -708,76 +717,104 @@ def update_swarm_board(
     stall_timeout_sec: int = 240,
     sync_task: str = "auto",
     render_html: bool = True,
+    verify_round: int = 0,
+    verdict: str = "",
+    must_fix_count: int = -1,
+    force_close: bool = False,
     now_epoch: float | None = None,
 ) -> dict[str, Any]:
-    """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`) & Watchdog stall detector."""
+    """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`), Watchdog & Verifier Ship gate."""
     bdir = (board_dir or _default_swarm_board_dir()).resolve()
     bdir.mkdir(parents=True, exist_ok=True)
-    state_fp = bdir / "board_state.json"
-    board_md_fp = bdir / "BOARD.md"
+    state_fp, board_md_fp = bdir / "board_state.json", bdir / "BOARD.md"
     now_ts = float(now_epoch) if now_epoch is not None else time.time()
-
+    data: dict[str, Any] = {}
     if state_fp.is_file() and action != "init":
         try:
-            data: dict[str, Any] = json.loads(state_fp.read_text("utf-8"))
+            data = json.loads(state_fp.read_text("utf-8"))
         except Exception:
             data = {}
-    else:
-        data = {}
 
     data.setdefault("goal", goal or "Multi-Role Cloud VM Swarm")
     data.setdefault("wave", wave or "Wave 0.5")
     data.setdefault("status", "active")
     data.setdefault("agents", {})
     data.setdefault("timeline", [])
+    data.setdefault("verify_round", 0)
+    data.setdefault("verdict", "")
+    data.setdefault("must_fix_count", 0)
 
     if goal:
         data["goal"] = goal
     if wave:
         data["wave"] = wave
 
+    norm_verdict = verdict.strip().lower()
+    if norm_verdict and norm_verdict not in ("pending", "hold", "ship"):
+        return {"ok": False, "error": f"Invalid verdict `{verdict}`; expected pending|hold|ship"}
+
     ts_label = time.strftime("%H:%M:%S", time.localtime(now_ts))
     if action == "init":
-        data["status"] = "active"
-        data["created_epoch"] = now_ts
+        data.update({"status": "active", "created_epoch": now_ts, "verify_round": 0, "verdict": "", "must_fix_count": 0})
         data["timeline"] = [f"[{ts_label}] Swarm initialized: {data['goal']} ({data['wave']})"]
     elif action == "upsert":
         if not agent.strip():
             return {"ok": False, "error": "action='upsert' requires non-empty `agent` name"}
-        norm_role = role.strip().lower()
+        norm_role, norm_state = role.strip().lower(), state.strip().lower()
         if norm_role not in VALID_SWARM_ROLES:
             return {"ok": False, "error": f"Invalid role `{role}`; expected one of {VALID_SWARM_ROLES}"}
-        norm_state = state.strip().lower()
         if norm_state not in VALID_SWARM_STATES:
             return {"ok": False, "error": f"Invalid state `{state}`; expected one of {VALID_SWARM_STATES}"}
         prev = data["agents"].get(agent, {})
-        prev_state = str(prev.get("state", ""))
         retry_count = int(prev.get("retry_count", 0))
-        if prev and norm_state == "running" and prev_state in ("stalled", "abandoned", "failed", "rework", "blocked"):
+        if prev and norm_state == "running" and str(prev.get("state", "")) in ("stalled", "abandoned", "failed", "rework", "blocked"):
             retry_count += 1
         eff_max_retries = max(0, int(max_retries)) if max_retries is not None else int(prev.get("max_retries", 1))
-        entry = {
-            "agent": agent,
-            "role": norm_role,
-            "state": norm_state,
+        data["agents"][agent] = {
+            "agent": agent, "role": norm_role, "state": norm_state,
             "owned_files": owned_files if owned_files is not None else prev.get("owned_files", []),
             "artifact": artifact or prev.get("artifact", ""),
             "note": note if note else prev.get("note", ""),
             "conversation_id": conv_id.strip() or prev.get("conversation_id", ""),
-            "retry_count": retry_count,
-            "max_retries": eff_max_retries,
-            "started_epoch": prev.get("started_epoch", now_ts),
-            "updated_epoch": now_ts,
+            "retry_count": retry_count, "max_retries": eff_max_retries,
+            "started_epoch": prev.get("started_epoch", now_ts), "updated_epoch": now_ts,
         }
-        data["agents"][agent] = entry
         msg = f"[{ts_label}] {agent} ({norm_role}) -> {norm_state}"
         if retry_count > 0 and norm_state == "running":
             msg += f" [retry {retry_count}/{eff_max_retries}]"
         if note:
             msg += f": {note}"
         data["timeline"].append(msg)
+        if verify_round > 0:
+            data["verify_round"] = int(verify_round)
+        if norm_verdict:
+            if verify_round <= 0 and norm_verdict in ("hold", "ship"):
+                data["verify_round"] = int(data.get("verify_round", 0)) + 1
+            data["verdict"] = norm_verdict
+            if norm_verdict == "ship":
+                data["must_fix_count"] = 0
+        if must_fix_count >= 0:
+            data["must_fix_count"] = int(must_fix_count)
+        if norm_verdict in ("hold", "ship"):
+            data["timeline"].append(
+                f"[{ts_label}] Verifier Round {data['verify_round']}: {norm_verdict.upper()} (must_fix={data['must_fix_count']})"
+            )
         data["timeline"] = data["timeline"][-30:]
     elif action == "close":
+        if not force_close and (data.get("verdict") == "hold" or int(data.get("must_fix_count", 0)) > 0):
+            return {
+                "ok": False,
+                "error": (
+                    f"VERIFIER_HOLD_BLOCKED: Cannot close swarm while latest verifier verdict is "
+                    f"`{data.get('verdict') or 'hold'}` (round={data.get('verify_round', 1)}, "
+                    f"must_fix={data.get('must_fix_count', 0)}). Rework findings and run a cold-start "
+                    f"Delta Re-Verify to record verdict='ship' (or pass force_close=True)."
+                ),
+                "verify_round": int(data.get("verify_round", 0)),
+                "verdict": str(data.get("verdict", "")),
+                "must_fix_count": int(data.get("must_fix_count", 0)),
+                "verifier_next_action": "escalate_to_user" if int(data.get("verify_round", 0)) >= 2 else "rework_then_delta_reverify",
+            }
         data["status"] = "closed"
         data["timeline"].append(f"[{ts_label}] Swarm closed" + (f": {note}" if note else ""))
         data["timeline"] = data["timeline"][-30:]
@@ -816,14 +853,11 @@ def update_swarm_board(
     state_fp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     # Render clean Markdown Overview Pane (`BOARD.md`)
+    v_hdr = f" | **Verify**: `R{data['verify_round']}:{data['verdict'] or 'pending'}`" if (data.get("verify_round") or data.get("verdict")) else ""
     md_lines = [
         f"# Swarm Overview Pane — {data['goal']}",
         "",
-        (
-            f"> **Status**: `{data['status']}` | **Wave**: `{data['wave']}` | "
-            f"**Agents**: `{len(data['agents'])}` | **Done**: `{len(done_agents)}` | "
-            f"**Stalled**: `{len(stalled_agents)}`"
-        ),
+        f"> **Status**: `{data['status']}` | **Wave**: `{data['wave']}` | **Agents**: `{len(data['agents'])}` | **Done**: `{len(done_agents)}` | **Stalled**: `{len(stalled_agents)}`{v_hdr}",
         "",
         "## Role Roster & Live Progress",
         "",
@@ -864,76 +898,50 @@ def update_swarm_board(
 
     board_html_fp = _render_board_html(board_md_fp, f"Swarm Overview — {data['goal']}") if render_html else None
 
+    cur_v = str(data.get("verdict", ""))
+    cur_r = int(data.get("verify_round", 0))
+    v_next = "ready_to_close" if cur_v == "ship" else (("escalate_to_user" if cur_r >= 2 else "rework_then_delta_reverify") if cur_v == "hold" else "")
     return {
-        "ok": True,
-        "action": action,
-        "board_md": str(board_md_fp),
+        "ok": True, "action": action, "board_md": str(board_md_fp),
         "board_html": str(board_html_fp) if board_html_fp else "",
-        "state_json": str(state_fp),
-        "task_md": str(task_fp) if task_fp else "",
-        "progress_synced": task_fp is not None,
-        "sidebar_markdown": sidebar_md,
-        "agent_count": len(data["agents"]),
-        "done_agents": done_agents,
-        "stalled_agents": stalled_agents,
-        "fallback_local_agents": fallback_local_agents,
+        "state_json": str(state_fp), "task_md": str(task_fp) if task_fp else "",
+        "progress_synced": task_fp is not None, "sidebar_markdown": sidebar_md,
+        "agent_count": len(data["agents"]), "done_agents": done_agents,
+        "stalled_agents": stalled_agents, "fallback_local_agents": fallback_local_agents,
         "partial_quorum_ready": bool(done_agents and stalled_agents),
-        "status": data["status"],
-        "wave": data["wave"],
+        "verify_round": cur_r, "verdict": cur_v,
+        "must_fix_count": int(data.get("must_fix_count", 0)),
+        "verifier_next_action": v_next,
+        "status": data["status"], "wave": data["wave"],
     }
 
 
 def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_dom = sub.add_parser("domain-pack", help="Pack full-source 1-2 hop domain bundle (Gemini 1M+ KV-Cache friendly)")
-    p_dom.add_argument("targets", nargs="+", help="Target files or directories")
-    p_dom.add_argument("--repo", default=".")
-    p_dom.add_argument("--budget-kb", type=int, default=120, help="Max bundle size in KB (default: 120)")
-    p_dom.add_argument("--no-tests", action="store_true", help="Exclude matching unit tests")
-    p_dom.add_argument("--include-rules", action="store_true", help="Include AGENTS.md/CLAUDE.md (omitted by default)")
-    p_dom.add_argument("--max-hops", type=int, default=2, help="Local import hop depth (0..2, default: 2)")
-    p_dom.add_argument("--out", default="", help="Optional output file path instead of stdout")
+    p_dom.add_argument("targets", nargs="+"); p_dom.add_argument("--repo", default=".")
+    p_dom.add_argument("--budget-kb", type=int, default=120); p_dom.add_argument("--no-tests", action="store_true")
+    p_dom.add_argument("--include-rules", action="store_true"); p_dom.add_argument("--max-hops", type=int, default=2); p_dom.add_argument("--out", default="")
 
     p_pat = sub.add_parser("apply-patch", help="Atomically apply unified .patch file(s) with Owned-Files gate & AST rollback")
-    p_pat.add_argument("patches", nargs="+", help="One or more .patch/.diff files")
-    p_pat.add_argument("--repo", default=".")
-    p_pat.add_argument("--allowed-files", nargs="*", default=[], help="Enforce worker Owned Files whitelist before applying")
-    p_pat.add_argument("--dry-run", action="store_true")
-    p_pat.add_argument("--no-syntax-check", action="store_true")
+    p_pat.add_argument("patches", nargs="+"); p_pat.add_argument("--repo", default=".")
+    p_pat.add_argument("--allowed-files", nargs="*", default=[]); p_pat.add_argument("--dry-run", action="store_true"); p_pat.add_argument("--no-syntax-check", action="store_true")
 
     p_tick = sub.add_parser("task-tick", help="Tick Markdown checklist items ([x] / [/] / [ ]) in <10ms")
-    p_tick.add_argument("--file", required=True, help="Path to task.md checklist file")
-    p_tick.add_argument("--done", default="", help="Substring matching item to mark [x]")
-    p_tick.add_argument("--active", default="", help="Substring matching item to mark [/]")
-    p_tick.add_argument("--reset", default="", help="Substring matching item to mark [ ]")
+    p_tick.add_argument("--file", required=True); p_tick.add_argument("--done", default=""); p_tick.add_argument("--active", default=""); p_tick.add_argument("--reset", default="")
 
-    p_brd = sub.add_parser("swarm-board", help="Update multi-role Swarm Overview Pane (BOARD.md) & run Watchdog stall checks")
+    p_brd = sub.add_parser("swarm-board", help="Update Swarm Overview Pane (BOARD.md/task.md), Watchdog & Verifier Ship gate")
     p_brd.add_argument("action", choices=("init", "upsert", "check-stalls", "close"))
-    p_brd.add_argument("--board-dir", default="", help="Directory for BOARD.md & board_state.json")
-    p_brd.add_argument("--goal", default="")
-    p_brd.add_argument("--wave", default="")
-    p_brd.add_argument("--agent", default="")
-    p_brd.add_argument("--role", default="worker")
-    p_brd.add_argument("--state", default="running")
-    p_brd.add_argument("--owned", nargs="*", default=None)
-    p_brd.add_argument("--artifact", default="")
-    p_brd.add_argument("--note", default="")
-    p_brd.add_argument("--conv-id", default="", help="Optional subagent conversation ID for stall cancellation")
-    p_brd.add_argument("--max-retries", type=int, default=1, help="Max Cloud respawns before fallback_local_lead (default: 1)")
-    p_brd.add_argument("--stall-timeout", type=int, default=240)
-    p_brd.add_argument("--sync-task", default="auto", help="Sync Swarm checklist into planner task.md ('auto'|<path>|'none')")
-    p_brd.add_argument("--no-html", action="store_true", help="Skip rendering offline Canvas BOARD.html")
+    p_brd.add_argument("--board-dir", default=""); p_brd.add_argument("--goal", default=""); p_brd.add_argument("--wave", default="")
+    p_brd.add_argument("--agent", default=""); p_brd.add_argument("--role", default="worker"); p_brd.add_argument("--state", default="running")
+    p_brd.add_argument("--owned", nargs="*", default=None); p_brd.add_argument("--artifact", default=""); p_brd.add_argument("--note", default="")
+    p_brd.add_argument("--conv-id", default=""); p_brd.add_argument("--max-retries", type=int, default=1); p_brd.add_argument("--stall-timeout", type=int, default=240)
+    p_brd.add_argument("--sync-task", default="auto"); p_brd.add_argument("--no-html", action="store_true")
+    p_brd.add_argument("--verify-round", type=int, default=0); p_brd.add_argument("--verdict", default=""); p_brd.add_argument("--must-fix", type=int, default=-1); p_brd.add_argument("--force-close", action="store_true")
 
 
 def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | None:
     if args.cmd == "domain-pack":
-        bundle = build_domain_pack(
-            repo,
-            targets=args.targets,
-            budget_kb=args.budget_kb,
-            include_tests=not args.no_tests,
-            max_hops=args.max_hops,
-            include_rules=bool(args.include_rules),
-        )
+        bundle = build_domain_pack(repo, targets=args.targets, budget_kb=args.budget_kb, include_tests=not args.no_tests, max_hops=args.max_hops, include_rules=bool(args.include_rules))
         if args.out:
             out_p = pathlib.Path(args.out).expanduser().resolve()
             out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -942,48 +950,20 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
         else:
             print(bundle)
         return 0
-
     if args.cmd == "apply-patch":
-        res = apply_unified_patch(
-            repo,
-            patch_paths=args.patches,
-            dry_run=args.dry_run,
-            validate_syntax=not args.no_syntax_check,
-            allowed_files=args.allowed_files or None,
-        )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res["ok"] else 1
-
+        res = apply_unified_patch(repo, patch_paths=args.patches, dry_run=args.dry_run, validate_syntax=not args.no_syntax_check, allowed_files=args.allowed_files or None)
+        print(json.dumps(res, ensure_ascii=False, indent=2)); return 0 if res["ok"] else 1
     if args.cmd == "task-tick":
-        res = tick_task_file(
-            pathlib.Path(args.file).expanduser().resolve(),
-            done_match=args.done,
-            active_match=args.active,
-            reset_match=args.reset,
-        )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res["ok"] else 1
-
+        res = tick_task_file(pathlib.Path(args.file).expanduser().resolve(), done_match=args.done, active_match=args.active, reset_match=args.reset)
+        print(json.dumps(res, ensure_ascii=False, indent=2)); return 0 if res["ok"] else 1
     if args.cmd == "swarm-board":
         bdir = pathlib.Path(args.board_dir).expanduser().resolve() if args.board_dir else None
         res = update_swarm_board(
-            action=args.action,
-            board_dir=bdir,
-            goal=args.goal,
-            wave=args.wave,
-            agent=args.agent,
-            role=args.role,
-            state=args.state,
-            owned_files=args.owned,
-            artifact=args.artifact,
-            note=args.note,
-            conv_id=args.conv_id,
-            max_retries=args.max_retries,
-            stall_timeout_sec=args.stall_timeout,
-            sync_task=args.sync_task,
-            render_html=not args.no_html,
+            action=args.action, board_dir=bdir, goal=args.goal, wave=args.wave, agent=args.agent, role=args.role,
+            state=args.state, owned_files=args.owned, artifact=args.artifact, note=args.note, conv_id=args.conv_id,
+            max_retries=args.max_retries, stall_timeout_sec=args.stall_timeout, sync_task=args.sync_task,
+            render_html=not args.no_html, verify_round=args.verify_round, verdict=args.verdict,
+            must_fix_count=args.must_fix, force_close=bool(args.force_close),
         )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res["ok"] else 1
-
+        print(json.dumps(res, ensure_ascii=False, indent=2)); return 0 if res["ok"] else 1
     return None

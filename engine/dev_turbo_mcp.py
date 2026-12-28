@@ -592,7 +592,7 @@ def dev_task_tick(
 
 
 @mcp.tool(
-    description="Swarm BOARD.md/BOARD.html + task.md Overview sync & Anti-Deadlock Watchdog.",
+    description="Swarm BOARD.md/BOARD.html + task.md Overview sync, Anti-Deadlock Watchdog & Verifier Ship gate.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_swarm_board(
@@ -611,6 +611,10 @@ def dev_swarm_board(
     stall_timeout_sec: int = 240,
     sync_task: str = "auto",
     render_html: bool = True,
+    verify_round: int = 0,
+    verdict: str = "",
+    must_fix_count: int = -1,
+    force_close: bool = False,
 ) -> dict[str, Any]:
     v2 = _v2()
     bdir = pathlib.Path(board_dir).expanduser().resolve() if board_dir.strip() else None
@@ -630,6 +634,10 @@ def dev_swarm_board(
         stall_timeout_sec=stall_timeout_sec,
         sync_task=sync_task,
         render_html=render_html,
+        verify_round=verify_round,
+        verdict=verdict,
+        must_fix_count=must_fix_count,
+        force_close=force_close,
     )
 
 
