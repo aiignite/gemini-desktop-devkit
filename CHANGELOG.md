@@ -2,6 +2,15 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.5] - 2026-12-28
+
+### Changed — Native Right-Side `Overview -> Progress` Per-Agent Flat Checklist (No Standalone HTML by Default)
+- **Flat 1-Level Per-Agent Rows in `task.md` (`engine/swarm_board_html.py` + `dev_turbo_v2.py`)**:
+  - Empirical verification in `Gemini.app` confirmed that right-side `Overview -> Progress` parses ONLY top-level `- [x]`/`- [/]`/`- [ ]` items in `artifacts/planner/task.md` (hiding nested sub-bullets and aggressively summarizing verbose 90-char lines).
+  - Rebuilt `_render_swarm_task_block` & `build_overview_steps` to emit **short, flat, zero-nesting, zero-backtick per-agent top-level rows** (`W0.5 @lead Contract & Snapshot`, `W1 @worker-be done`, `W1 @worker-fe STALLED -> fallback_local_lead`, `W2 @lead Merge & Local Gates`, `W3 @tester done`, `W3 @reviewer R1:SHIP`), surfacing every active agent and verdict directly in `Overview -> Progress`.
+- **No Standalone `BOARD.html` Noise by Default (`dev_turbo_v2.py` + `dev_turbo_mcp.py` + `skills/gemini-swarm/SKILL.md`)**:
+  - Set `render_html=False` by default on `dev_swarm_board` / `update_swarm_board` (opt-in via `render_html=True` / `--html` only if the user explicitly asks for an offline HTML report), keeping Swarm progress focused natively inside Gemini.app's right-side `Overview`.
+
 ## [2.3.4] - 2026-12-28
 
 ### Added — Dedicated Visual Swarm Dashboard (`BOARD.html`) & Inline `@agent(state)` Overview Progress

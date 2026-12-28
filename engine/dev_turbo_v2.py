@@ -591,74 +591,18 @@ def _render_swarm_task_block(
     data: dict[str, Any],
     stalled_map: dict[str, dict[str, Any]],
 ) -> str:
-    status = str(data.get("status", "active"))
-    wave = str(data.get("wave", "Wave 0.5"))
-    w_idx = _wave_order_index(wave)
-    closed = status == "closed"
-
-    def _wmark(target: float) -> str:
-        if closed or w_idx > target:
-            return "x"
-        if abs(w_idx - target) < 0.01:
-            return "/"
-        return " "
-
-    agents = data.get("agents", {})
-    w1_agents = [
-        (k, v)
-        for k, v in sorted(agents.items())
-        if v.get("role") in ("worker", "planner", "monitor")
-    ]
-    w3_agents = [
-        (k, v)
-        for k, v in sorted(agents.items())
-        if v.get("role") in ("tester", "reviewer")
-    ]
-
-    def _summary_suffix(items: list[tuple[str, dict[str, Any]]]) -> str:
-        if not items:
-            return ""
-        d_cnt = sum(1 for _, v in items if v.get("state") == "done")
-        s_cnt = sum(1 for _, v in items if v.get("state") in ("stalled", "abandoned", "blocked", "failed"))
-        return f" (`{d_cnt}/{len(items)}` done" + (f", `{s_cnt}` alert)" if s_cnt else ")")
-
-    def _append_agent_rows(out: list[str], items: list[tuple[str, dict[str, Any]]]) -> None:
-        for ag_name, ag in items:
-            st = str(ag.get("state", "queued"))
-            cb = "x" if st == "done" else ("/" if st in ("running", "rework", "fallback_local") else " ")
-            detail = st
-            if ag_name in stalled_map:
-                detail = f"**STALLED** -> `{stalled_map[ag_name]['recommended_action']}`"
-            elif st in ("abandoned", "fallback_local", "blocked", "failed"):
-                detail = f"**{st.upper()}**"
-            note_tail = f" — {ag['note']}" if ag.get("note") else ""
-            out.append(f"  - [{cb}] `{ag_name}` (`{ag.get('role', 'worker')}`): {detail}{note_tail}")
-
-    v_round = int(data.get("verify_round", 0))
-    v_verdict = str(data.get("verdict", "")).strip().lower()
-    v_mf = int(data.get("must_fix_count", 0))
-    v_badge = ""
-    if v_round > 0 or v_verdict in ("hold", "ship"):
-        v_tag = v_verdict.upper() if v_verdict else "RUNNING"
-        mf_s = f", {v_mf} Must fix" if v_verdict == "hold" and v_mf > 0 else ""
-        v_badge = f" [Round {max(1, v_round)}: {v_tag}{mf_s}]"
-
+    """Render flat 1-level per-agent checklist so Gemini.app Overview -> Progress shows every @agent live."""
     import swarm_board_html as _sbh
 
-    w1_inline = _sbh.format_inline_agents(w1_agents, stalled_map)
-    w3_inline = _sbh.format_inline_agents(w3_agents, stalled_map)
+    steps = _sbh.build_overview_steps(data, stalled_map)
+    cb_map = {"done": "x", "in_progress": "/", "pending": " "}
     lines = [
         SWARM_TASK_START,
-        f"## Swarm Live Progress — {data.get('goal', 'Gemini-Native Swarm')}",
-        f"- [{_wmark(0.5)}] Wave 0.5 — Contract Freeze, Snapshot & Board Init (`@lead`)",
-        f"- [{_wmark(1.0)}] Wave 1 — Parallel Cloud Workers{_summary_suffix(w1_agents)}" + (f" · {w1_inline}" if w1_inline else ""),
+        f"## Swarm — {data.get('goal', 'Gemini-Native Swarm')}",
     ]
-    _append_agent_rows(lines, w1_agents)
-    lines.extend([
-        f"- [{_wmark(2.0)}] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring (`@lead`)",
-        f"- [{_wmark(3.0)}] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`){_summary_suffix(w3_agents)}{v_badge}" + (f" · {w3_inline}" if w3_inline else ""),
-    ])
-    _append_agent_rows(lines, w3_agents)
+    for step in steps:
+        cb = cb_map.get(step.get("status", "pending"), " ")
+        lines.append(f"- [{cb}] {step['label']}")
     lines.append(SWARM_TASK_END)
     return "\n".join(lines)
 
@@ -712,7 +656,7 @@ def update_swarm_board(
     max_retries: int = 1,
     stall_timeout_sec: int = 240,
     sync_task: str = "auto",
-    render_html: bool = True,
+    render_html: bool = False,
     verify_round: int = 0,
     verdict: str = "",
     must_fix_count: int = -1,
@@ -913,10 +857,10 @@ def update_swarm_board(
         "progress_synced": task_fp is not None,
         "overview_sync_required": True,
         "overview_sync_hint": (
-            "Local disk writes do NOT refresh Gemini.app's right-side Overview -> Progress UI. "
-            "Update Gemini.app's native Overview Progress / Cloud sidebar checklist using the exact flat labels in "
-            "`overview_steps` (keep inline `@agent(state)` verbatim; never paraphrase into generic phrases without agent names) "
-            "AND keep `sidebar_markdown` merged into `artifacts/planner/task.md`."
+            "Write `sidebar_markdown` verbatim into Gemini.app's sidebar `artifacts/planner/task.md` "
+            "(built-in artifact write, `IsArtifact: true`, keeping existing top-level phases if any). "
+            "Each @agent is already a short flat top-level `- [x]`/`- [/]`/`- [ ]` item so Gemini.app's "
+            "right-side Overview -> Progress renders per-agent status live without any standalone HTML."
         ),
         "overview_steps": overview_steps,
         "sidebar_markdown": sidebar_md,
@@ -949,7 +893,7 @@ def register_subcommands(sub: argparse._SubParsersAction) -> None:
     p_brd.add_argument("--agent", default=""); p_brd.add_argument("--role", default="worker"); p_brd.add_argument("--state", default="running")
     p_brd.add_argument("--owned", nargs="*", default=None); p_brd.add_argument("--artifact", default=""); p_brd.add_argument("--note", default="")
     p_brd.add_argument("--conv-id", default=""); p_brd.add_argument("--max-retries", type=int, default=1); p_brd.add_argument("--stall-timeout", type=int, default=240)
-    p_brd.add_argument("--sync-task", default="auto"); p_brd.add_argument("--no-html", action="store_true")
+    p_brd.add_argument("--sync-task", default="auto"); p_brd.add_argument("--html", action="store_true"); p_brd.add_argument("--no-html", action="store_true")
     p_brd.add_argument("--verify-round", type=int, default=0); p_brd.add_argument("--verdict", default=""); p_brd.add_argument("--must-fix", type=int, default=-1); p_brd.add_argument("--force-close", action="store_true")
 
 
@@ -976,7 +920,7 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
             action=args.action, board_dir=bdir, workspace_dir=args.workspace_dir, goal=args.goal, wave=args.wave, agent=args.agent, role=args.role,
             state=args.state, owned_files=args.owned, artifact=args.artifact, note=args.note, conv_id=args.conv_id,
             max_retries=args.max_retries, stall_timeout_sec=args.stall_timeout, sync_task=args.sync_task,
-            render_html=not args.no_html, verify_round=args.verify_round, verdict=args.verdict,
+            render_html=bool(args.html) and not bool(args.no_html), verify_round=args.verify_round, verdict=args.verdict,
             must_fix_count=args.must_fix, force_close=bool(args.force_close),
         )
         print(json.dumps(res, ensure_ascii=False, indent=2)); return 0 if res["ok"] else 1

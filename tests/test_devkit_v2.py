@@ -216,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.4" in txt, f"{rel} missing v2.3.4 version marker"
+        assert "2.3.5" in txt, f"{rel} missing v2.3.5 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -563,7 +563,7 @@ def test_v212_swarm_board_syncs_planner_task_md_and_renders_canvas_html(tmp_path
     )
 
     r1 = dev_turbo_v2.update_swarm_board(
-        "init", bdir, goal="RPA Refactor Swarm", wave="Wave 0.5", sync_task="auto", now_epoch=100.0,
+        "init", bdir, goal="RPA Refactor Swarm", wave="Wave 0.5", sync_task="auto", render_html=True, now_epoch=100.0,
     )
     assert r1["ok"] is True
     assert r1["progress_synced"] is True
@@ -573,7 +573,7 @@ def test_v212_swarm_board_syncs_planner_task_md_and_renders_canvas_html(tmp_path
     assert "<script" not in html_txt.lower()
     assert "RPA Refactor Swarm" in html_txt
 
-    # Move to Wave 1 with 1 done + 1 stalled worker -> managed block updates in-place, user phases intact
+    # Move to Wave 1 with 1 done + 1 stalled worker -> flat per-agent top-level rows, user phases intact
     dev_turbo_v2.update_swarm_board(
         "upsert", bdir, wave="Wave 1", agent="@worker-a", role="worker", state="done",
         artifact="contrib://a.patch", now_epoch=110.0,
@@ -584,27 +584,29 @@ def test_v212_swarm_board_syncs_planner_task_md_and_renders_canvas_html(tmp_path
     )
     r_chk = dev_turbo_v2.update_swarm_board("check-stalls", bdir, stall_timeout_sec=240, now_epoch=400.0)
     assert r_chk["stalled_agents"][0]["recommended_action"] == "fallback_local_lead"
+    assert r_chk["board_html"] == ""  # default render_html=False (no standalone HTML noise)
 
     task_txt = task_fp.read_text("utf-8")
     assert "- [x] Preflight Baseline Probe" in task_txt
     assert "- [/] P0 Architecture Refactor" in task_txt
     assert "- [ ] P1 Full Verification" in task_txt
     assert task_txt.count("<!-- SWARM_PROGRESS_START -->") == 1
-    assert "- [x] Wave 0.5 — Contract Freeze, Snapshot & Board Init" in task_txt
-    assert "- [/] Wave 1 — Parallel Cloud Workers (`1/2` done, `1` alert)" in task_txt
-    assert "- [x] `@worker-a` (`worker`): done" in task_txt
-    assert "**STALLED** -> `fallback_local_lead`" in task_txt
+    assert "- [x] W0.5 @lead Contract & Snapshot" in task_txt
+    assert "- [x] W1 @worker-a done" in task_txt
+    assert "- [ ] W1 @worker-b STALLED -> fallback_local_lead" in task_txt
+    # Strictly flat 1-level checklist inside managed block (no nested sub-bullets that Overview hides)
+    assert "\n  - [" not in r_chk["sidebar_markdown"]
 
-    # Closing swarm checks off all 4 waves cleanly without duplicating the managed block
+    # Closing swarm checks off all waves cleanly without duplicating the managed block
     r_close = dev_turbo_v2.update_swarm_board("close", bdir, note="All merged", now_epoch=500.0)
     assert r_close["ok"] is True
     closed_txt = task_fp.read_text("utf-8")
     assert closed_txt.count("<!-- SWARM_PROGRESS_START -->") == 1
-    assert "- [x] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`)" in closed_txt
+    assert "- [x] W3 @tester + @reviewer Pending" in closed_txt
 
-    # Verify gemini-swarm/SKILL.md documents right-side Overview sync (no ghost render_artifact)
+    # Verify gemini-swarm/SKILL.md documents right-side Overview per-agent flat sync
     swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
-    for tok in ("SWARM_PROGRESS_START", "artifacts/planner/task.md", "BOARD.html", "IsArtifact: true", "google:show_file"):
+    for tok in ("SWARM_PROGRESS_START", "artifacts/planner/task.md", "IsArtifact: true", "overview_steps"):
         assert tok in swarm_md, f"gemini-swarm/SKILL.md missing `{tok}`"
 
 
@@ -628,14 +630,13 @@ def test_v220_swarm_board_groups_wave3_dual_redteam_agents_under_wave3(tmp_path:
     )
 
     txt = task_fp.read_text("utf-8")
-    w1_pos = txt.index("- [x] Wave 1 — Parallel Cloud Workers (`1/1` done)")
-    w2_pos = txt.index("- [x] Wave 2 — Owned-Files Atomic Patch Merge & Root Wiring")
-    w3_pos = txt.index("- [/] Wave 3 — Mandatory Red-Team Dual Gate (`@tester` + `@reviewer`) (`1/2` done)")
-    worker_pos = txt.index("`@worker-be` (`worker`): done")
-    tester_pos = txt.index("`@tester` (`tester`): done")
-    reviewer_pos = txt.index("`@reviewer` (`reviewer`): running")
-    assert w1_pos < worker_pos < w2_pos < w3_pos < tester_pos
-    assert w3_pos < reviewer_pos
+    w05_pos = txt.index("- [x] W0.5 @lead Contract & Snapshot")
+    worker_pos = txt.index("- [x] W1 @worker-be done")
+    w2_pos = txt.index("- [x] W2 @lead Merge & Local Gates")
+    tester_pos = txt.index("- [x] W3 @tester done")
+    reviewer_pos = txt.index("- [/] W3 @reviewer running")
+    assert w05_pos < worker_pos < w2_pos < tester_pos
+    assert w2_pos < reviewer_pos
 
 
 def test_v221_domain_pack_prioritizes_same_domain_and_compacts_huge_infra(tmp_path: pathlib.Path) -> None:
@@ -887,7 +888,7 @@ def test_v232_verifier_rework_delta_reverify_loop_and_ship_close_gate(tmp_path: 
     assert r1["ok"] is True
     assert r1["verify_round"] == 1 and r1["verdict"] == "hold" and r1["must_fix_count"] == 2
     assert r1["verifier_next_action"] == "rework_then_delta_reverify"
-    assert "[Round 1: HOLD, 2 Must fix]" in task_fp.read_text("utf-8")
+    assert "- [/] W3 @reviewer R1:HOLD 2 Must fix" in task_fp.read_text("utf-8")
 
     # Attempting to self-close while verdict == hold MUST be machine-blocked!
     r_blk = dev_turbo_v2.update_swarm_board("close", bdir, now_epoch=130.0)
@@ -908,7 +909,7 @@ def test_v232_verifier_rework_delta_reverify_loop_and_ship_close_gate(tmp_path: 
     )
     assert r2_ship["verdict"] == "ship" and r2_ship["must_fix_count"] == 0
     assert r2_ship["verifier_next_action"] == "ready_to_close"
-    assert "[Round 2: SHIP]" in task_fp.read_text("utf-8")
+    assert "- [x] W3 @reviewer R2:SHIP" in task_fp.read_text("utf-8")
 
     r_cls = dev_turbo_v2.update_swarm_board("close", bdir, note="Shipped", now_epoch=200.0)
     assert r_cls["ok"] is True and r_cls["status"] == "closed"
@@ -944,7 +945,7 @@ def test_v233_swarm_board_workspace_dir_and_overview_sync_hint(tmp_path: pathlib
 def test_v234_swarm_overview_steps_inline_agents_and_visual_board_html(tmp_path: pathlib.Path) -> None:
     ws = tmp_path / "ws234"
     dev_turbo_v2.update_swarm_board(
-        "init", workspace_dir=str(ws), goal="Visual Dashboard & Agent Progress", wave="Wave 0.5", now_epoch=100.0,
+        "init", workspace_dir=str(ws), goal="Flat Agent Overview Progress", wave="Wave 0.5", now_epoch=100.0,
     )
     dev_turbo_v2.update_swarm_board(
         "upsert", workspace_dir=str(ws), wave="Wave 1", agent="@worker-be", role="worker", state="done",
@@ -956,19 +957,21 @@ def test_v234_swarm_overview_steps_inline_agents_and_visual_board_html(tmp_path:
         owned_files=["frontend/c.tsx"], now_epoch=135.0,
     )
     r_st = dev_turbo_v2.update_swarm_board("check-stalls", workspace_dir=str(ws), stall_timeout_sec=240, now_epoch=400.0)
-    steps_w1 = {s["wave"]: s for s in r_st["overview_steps"]}
-    assert "@lead" in steps_w1["Wave 0.5"]["label"]
-    assert "@worker-be(done)" in steps_w1["Wave 1"]["label"]
-    assert "@worker-fe(STALLED!)" in steps_w1["Wave 1"]["label"]
-    assert "@worker-be(done)" in r_st["sidebar_markdown"]
+    assert r_st["board_html"] == ""  # no standalone HTML by default
+    labels_w1 = [s["label"] for s in r_st["overview_steps"]]
+    assert "W0.5 @lead Contract & Snapshot" in labels_w1
+    assert "W1 @worker-be done" in labels_w1
+    assert any("W1 @worker-fe STALLED" in lb for lb in labels_w1)
+    assert "- [x] W1 @worker-be done" in r_st["sidebar_markdown"]
+    assert "\n  - [" not in r_st["sidebar_markdown"]
 
+    # Opt-in render_html=True still generates dedicated XSS-safe visual dashboard on demand
     r_rev = dev_turbo_v2.update_swarm_board(
         "upsert", workspace_dir=str(ws), wave="Wave 3", agent="@reviewer", role="reviewer", state="done",
-        verify_round=1, verdict="ship", note="All clean", now_epoch=450.0,
+        verify_round=1, verdict="ship", note="All clean", render_html=True, now_epoch=450.0,
     )
-    steps_w3 = {s["wave"]: s for s in r_rev["overview_steps"]}
-    assert "@reviewer(done)" in steps_w3["Wave 3"]["label"]
-    assert "[R1:SHIP]" in steps_w3["Wave 3"]["label"]
+    labels_w3 = [s["label"] for s in r_rev["overview_steps"]]
+    assert "W3 @reviewer R1:SHIP" in labels_w3
 
     html_txt = pathlib.Path(r_rev["board_html"]).read_text("utf-8")
     assert "<script" not in html_txt.lower()

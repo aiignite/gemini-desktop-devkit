@@ -149,47 +149,75 @@ def build_overview_steps(
     data: dict[str, Any],
     stalled_map: dict[str, dict[str, Any]],
 ) -> list[dict[str, str]]:
-    """Return 4 flat top-level steps with inline `@agent(state)` for Gemini.app Overview -> Progress."""
+    """Return flat 1-level per-agent steps so every @agent shows directly in Gemini.app Overview -> Progress."""
     status = str(data.get("status", "active")).lower()
     w_num = _wave_num(str(data.get("wave", "Wave 0.5")))
     closed = status == "closed"
     agents: dict[str, dict[str, Any]] = data.get("agents", {}) or {}
 
-    def _st(target: float) -> str:
+    def _wave_st(target: float) -> str:
         if closed or w_num > target:
             return "done"
         return "in_progress" if abs(w_num - target) < 0.01 else "pending"
+
+    def _agent_st(ag_name: str, st: str) -> tuple[str, str]:
+        if ag_name in stalled_map:
+            rec = stalled_map[ag_name].get("recommended_action", "fallback_local_lead")
+            return "pending", f"STALLED -> {rec}"
+        if st == "done":
+            return "done", "done"
+        if st == "fallback_local":
+            return "in_progress", "FALLBACK_LOCAL"
+        if st in ("running", "rework"):
+            return "in_progress", st
+        if st in ("abandoned", "blocked", "failed"):
+            return "pending", st.upper()
+        return "pending", st
 
     planners = [(k, v) for k, v in sorted(agents.items()) if v.get("role") == "planner"]
     workers = [(k, v) for k, v in sorted(agents.items()) if v.get("role") in ("worker", "monitor")]
     redteam = [(k, v) for k, v in sorted(agents.items()) if v.get("role") in ("tester", "reviewer")]
 
-    w05_ag = f"@lead, {format_inline_agents(planners, stalled_map)}" if planners else "@lead"
-    if workers:
-        w1_done = sum(1 for _, v in workers if v.get("state") == "done")
-        w1_lbl = f"Wave 1 · {format_inline_agents(workers, stalled_map)} [{w1_done}/{len(workers)}]"
-    else:
-        w1_lbl = "Wave 1 · @worker-* Parallel Cloud Workers"
-
     v_round = int(data.get("verify_round", 0))
     v_verdict = str(data.get("verdict", "")).strip().lower()
     v_mf = int(data.get("must_fix_count", 0))
-    v_tag = ""
+    v_badge = ""
     if v_round > 0 or v_verdict in ("hold", "ship"):
         vt = v_verdict.upper() if v_verdict else "RUNNING"
-        mf_s = f", {v_mf} Must fix" if v_verdict == "hold" and v_mf > 0 else ""
-        v_tag = f" [R{max(1, v_round)}:{vt}{mf_s}]"
-    if redteam:
-        w3_lbl = f"Wave 3 · {format_inline_agents(redteam, stalled_map)}{v_tag}"
-    else:
-        w3_lbl = f"Wave 3 · @tester + @reviewer Red-Team Gate{v_tag}"
+        mf_s = f" {v_mf} Must fix" if v_verdict == "hold" and v_mf > 0 else ""
+        v_badge = f"R{max(1, v_round)}:{vt}{mf_s}"
 
-    return [
-        {"wave": "Wave 0.5", "status": _st(0.5), "label": f"Wave 0.5 · {w05_ag} Contract & Snapshot"},
-        {"wave": "Wave 1", "status": _st(1.0), "label": w1_lbl},
-        {"wave": "Wave 2", "status": _st(2.0), "label": "Wave 2 · @lead Patch Merge & Wiring"},
-        {"wave": "Wave 3", "status": _st(3.0), "label": w3_lbl},
+    steps: list[dict[str, str]] = [
+        {"wave": "Wave 0.5", "status": _wave_st(0.5), "label": "W0.5 @lead Contract & Snapshot"},
     ]
+    for ag_name, ag in planners:
+        st_k, st_lbl = _agent_st(ag_name, str(ag.get("state", "queued")).lower())
+        steps.append({"wave": "Wave 0.5", "agent": ag_name, "status": st_k, "label": f"W0.5 {ag_name} {st_lbl}"})
+
+    if workers:
+        for ag_name, ag in workers:
+            st_k, st_lbl = _agent_st(ag_name, str(ag.get("state", "queued")).lower())
+            steps.append({"wave": "Wave 1", "agent": ag_name, "status": st_k, "label": f"W1 {ag_name} {st_lbl}"})
+    else:
+        steps.append({"wave": "Wave 1", "status": _wave_st(1.0), "label": "W1 @worker-* Pending"})
+
+    steps.append({"wave": "Wave 2", "status": _wave_st(2.0), "label": "W2 @lead Merge & Local Gates"})
+
+    if redteam:
+        for ag_name, ag in redteam:
+            st_k, st_lbl = _agent_st(ag_name, str(ag.get("state", "queued")).lower())
+            if ag.get("role") == "reviewer" and v_badge:
+                st_lbl = v_badge
+                if v_verdict == "hold":
+                    st_k = "in_progress"
+                elif v_verdict == "ship":
+                    st_k = "done"
+            steps.append({"wave": "Wave 3", "agent": ag_name, "status": st_k, "label": f"W3 {ag_name} {st_lbl}"})
+    else:
+        tail = f" {v_badge}" if v_badge else " Pending"
+        steps.append({"wave": "Wave 3", "status": _wave_st(3.0), "label": f"W3 @tester + @reviewer{tail}"})
+
+    return steps
 
 
 def render_swarm_board_html(

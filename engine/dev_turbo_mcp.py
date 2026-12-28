@@ -592,7 +592,7 @@ def dev_task_tick(
 
 
 @mcp.tool(
-    description="Swarm BOARD.md/BOARD.html + task.md Overview sync, Anti-Deadlock Watchdog & Verifier Ship gate.",
+    description="Swarm live Overview -> Progress (flat per-agent task.md) sync, BOARD.md, Watchdog & Verifier Ship gate.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_swarm_board(
@@ -611,7 +611,7 @@ def dev_swarm_board(
     max_retries: int = 1,
     stall_timeout_sec: int = 240,
     sync_task: str = "auto",
-    render_html: bool = True,
+    render_html: bool = False,
     verify_round: int = 0,
     verdict: str = "",
     must_fix_count: int = -1,

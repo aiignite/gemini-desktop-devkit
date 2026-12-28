@@ -2,7 +2,7 @@
 
 面向 **macOS Google `Gemini.app`（Task 模式）** 与 **Gemini 云端沙箱（Cloud VM）** 的通用化极速开发、双平面并行蜂群、Gemini 原生长上下文/多模态工程化与 **CUA/纯手工双通道装配**独立工具包。
 
-> **当前版本：`v2.3.4`（2026-12-28）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> **当前版本：`v2.3.5`（2026-12-28）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
 > 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill（MCP 优先低往返 + Gemini 原生蜂群「3 必选核心 + 1 按需架构师」）**、**17 工具全免弹窗 `dev-turbo` MCP（含 `dev_batch_search`、`dev_run_checks`、`dev_plan_pack`、`dev_snapshot_pack` 与 `dev_ast_patch` 单回合内联验证）**、**防卡死熔断看门狗 + Gemini.app 右侧 Overview 实时联动看板**与 `~/.gemini-devkit` 跨仓库可移植软链。
 
 ---
@@ -23,7 +23,7 @@
 ```text
 gemini-desktop-devkit/
 ├── README.md                              # 本入口文档
-├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.3.4)
+├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.3.5)
 ├── config/
 │   ├── devkit.config.example.json         # 通用目标项目 .gemini-devkit.json 模板
 │   └── mcp-catalog.template.json          # 6 大 MCP 声明式配置模板

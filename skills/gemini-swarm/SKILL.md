@@ -1,6 +1,6 @@
 ---
 name: gemini-swarm
-description: 'Gemini-native parallel Cloud VM swarm orchestrator (Mandatory @lead + @worker-* + Wave-3 Dual Red-Team @tester & @reviewer; on-demand @planner) with live Overview Progress/BOARD.html sync, Owned-Files patch guard & anti-deadlock circuit breaker. Load for >15-file features, >=3-tier (Agent/BE/FE) stacks, or explicit multi-agent tasks (多代理/多智能体/并行开发/蜂群/红方测试). Skip for <=15-file single/dual-layer edits or read-only reviews.'
+description: 'Gemini-native parallel Cloud VM swarm orchestrator (Mandatory @lead + @worker-* + Wave-3 Dual Red-Team @tester & @reviewer; on-demand @planner) with live right-side Overview Progress per-agent sync, Owned-Files patch guard & anti-deadlock circuit breaker. Load for >15-file features, >=3-tier (Agent/BE/FE) stacks, or explicit multi-agent tasks (多代理/多智能体/并行开发/蜂群/红方测试). Skip for <=15-file single/dual-layer edits or read-only reviews.'
 ---
 # gemini-swarm
 
@@ -10,7 +10,7 @@ Gemini-native parallel Cloud VM swarm orchestrator for `Gemini.app`'s dual-plane
 ## 1. Gemini-Native Roster ("3 Mandatory Core + 1 On-Demand")
 | Role | Mode | Plane & Cap | Responsibility |
 | :--- | :---: | :--- | :--- |
-| **`@lead`** (Coordinator) | **Mandatory** | Mac Local (NEVER Cloud bash) | Freeze contracts, `AsUri` snapshot, `swarm-board` Watchdog/Overview sync (`task.md`+`BOARD.html`), `apply-patch --allowed-files`, wiring, gates |
+| **`@lead`** (Coordinator) | **Mandatory** | Mac Local (NEVER Cloud bash) | Freeze contracts, `AsUri` snapshot, `swarm-board` Watchdog/Overview sync (`task.md`), `apply-patch --allowed-files`, wiring, gates |
 | **`@worker-*`** | **Mandatory (Wave 1)** | Cloud VM (`<= 3`/wave, `<= 18` steps) | Disjoint `Owned Files`, `timeout 45` smoke tests + `_ast_probes.py`, `.patch`; emit `CONTRACT_GAP:` instead of cross-editing |
 | **`@tester`** (Red-Team) | **Mandatory (Wave 3)** | Cloud VM (`<= 15` steps) | On **post-Wave-2 merged code** parallel with `@reviewer`: anti-tautological integration/403/boundary tests `.patch` |
 | **`@reviewer`** (Cold-Start) | **Mandatory (Wave 3)** | Cloud VM (`<= 15` / Delta `<= 8` steps) | `Author != Reviewer`: 6 failure classes + cross-shard parity; **Delta Re-Verify** on `Hold` until `Ship` (`Must fix == 0`) |
@@ -21,9 +21,9 @@ Gemini-native parallel Cloud VM swarm orchestrator for `Gemini.app`'s dual-plane
 ## 2. Threshold, Zero-Copy Prefix, Overview Sync & Anti-Deadlock
 - **Threshold & MCP**: Cloud Swarm ONLY for **`> 15` files**, **`>= 3` tiers (`Agent`/`BE`/`FE`)**, or explicit multi-agent/`多代理`/`蜂群`; keep `<= 15` files in `gemini-code` (or API `dev_swarm_dispatch`). Prefer `dev_swarm_board`, `dev_plan_pack`, `dev_snapshot_pack`, `dev_apply_patch`, `dev_fast_verify(include_seams=True)` (`DEVKIT` fallback in `gemini-workspace`).
 - **Zero-Copy `[SHARED PREFIX]` (`<= 1.5 KB`)**: Bundle `_wave05_contracts.md` via `--extra-file` (`0` tokens); point prompts to `.snapshot_meta/_wave05_contracts.md`.
-- **Overview Live Sync (Mandatory 2-Step — Disk Does NOT Refresh UI)**:
-  1. Call `dev_swarm_board(..., workspace_dir="$GEMINI_WORKSPACE_DIR")` -> builds visual `BOARD.html` dashboard and returns `overview_steps` (4 flat lines with inline `@agent(state)`) + `sidebar_markdown`.
-  2. **Immediately** sync BOTH at **all 5 transitions** (Wave 0.5 init, Wave 1 dispatch/done/stall, Wave 2 merge, Wave 3 Round 1/2 verdict, `close`): update Gemini.app's **native Overview -> Progress / Cloud sidebar checklist** using `overview_steps` verbatim (keep `@agent(state)` on every top-level line — never drop agent names), AND merge `sidebar_markdown` (`<!-- SWARM_PROGRESS_START -->...<!-- SWARM_PROGRESS_END -->`) into `artifacts/planner/task.md` (`IsArtifact: true`); link `[BOARD.html](file:///...)` (optional `google:show_file`).
+- **Right-Side Overview Live Sync (Mandatory 2-Step — Flat Per-Agent Rows, No HTML)**:
+  1. Call `dev_swarm_board(..., workspace_dir="$GEMINI_WORKSPACE_DIR")` -> updates `BOARD.md` and returns `sidebar_markdown` + `overview_steps` where each `@agent` is its own flat top-level row (`W1 @worker-be done`, `W3 @reviewer R1:SHIP`).
+  2. **Immediately** merge `sidebar_markdown` verbatim (`<!-- SWARM_PROGRESS_START -->...<!-- SWARM_PROGRESS_END -->`, keep every `@agent` flat at top level — never nest or paraphrase away `@agent` names) into `artifacts/planner/task.md` (`IsArtifact: true`) at **all 5 transitions** (Wave 0.5 init, Wave 1 dispatch/done/stall, Wave 2 merge, Wave 3 Round 1/2 verdict, `close`). Pass `render_html=True` only if user asks for HTML.
 - **Anti-Deadlock**: Max `<= 3` Cloud subagents/wave (`dev_swarm_dispatch` `per_worker_timeout_sec=150` if API key); 4 Anti-Hang rules (step cap, `timeout 45`, ban `client:*`/installs/daemons/nested subagents, `FAST_FAIL -> STATUS: BLOCKED` after 2 env errors); track `--conv-id --max-retries 1` + `conversations:read` + `check-stalls --stall-timeout 240`. On stall: mark `abandoned`, merge `N-1` patches (**Partial Quorum**), `<= 1` respawn, then `fallback_local_lead` -> `fallback_local`.
 
 ## 3. 4-Wave Pipeline (Wave-Gate + Mandatory Delta Re-Verify Loop)
