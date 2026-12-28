@@ -216,7 +216,7 @@ def test_v2_version_consistency_and_portable_skill_paths() -> None:
         "docs/mcp-configuration-guide.md",
     ):
         txt = (DEVKIT_DIR / rel).read_text("utf-8")
-        assert "2.3.5" in txt, f"{rel} missing v2.3.5 version marker"
+        assert "2.3.6" in txt, f"{rel} missing v2.3.6 version marker"
 
     # Every SKILL.md referencing devkit scripts must use portable GEMINI_DEVKIT_HOME / ~/.gemini-devkit
     for smd in sorted((DEVKIT_DIR / "skills").glob("*/SKILL.md")):
@@ -983,3 +983,11 @@ def test_v234_swarm_overview_steps_inline_agents_and_visual_board_html(tmp_path:
 
     swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
     assert "overview_steps" in swarm_md and len(swarm_md.encode("utf-8")) < 6500
+
+
+def test_v236_inline_bundle_fast_path_unified3_and_skill_budget() -> None:
+    swarm_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    review_md = (DEVKIT_DIR / "skills/gemini-review/SKILL.md").read_text("utf-8")
+    assert "<= 28 KB" in swarm_md and "--unified=3" in swarm_md and "--unified=1" not in swarm_md
+    assert "<= 28 KB" in review_md and "--unified=3" in review_md and "--unified=1" not in review_md
+    assert len(swarm_md.encode("utf-8")) < 6500

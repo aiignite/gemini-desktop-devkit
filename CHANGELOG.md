@@ -2,6 +2,13 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.6] - 2026-12-28
+
+### Added — `<= 28 KB` Inline Bundle Fast-Path (`--unified=3`) for Cloud Subagents Without `materialize_contrib`
+- **`gemini-swarm` & `gemini-review` Fast-Path Inline Bundle (`skills/gemini-swarm/SKILL.md` + `skills/gemini-review/SKILL.md`)**:
+  - Formalized the `<= 28 KB` byte-identical inline `[SHARED_BUNDLE]` / `[SHARED_REVIEW_BUNDLE]` fast-path for `generalist` Cloud subagents (especially Wave-3 `@reviewer` & `@tester` or small shards) when `materialize_contrib` is unavailable — eliminating `contrib://` unpack retries and cutting Wave-3 dual red-team turnaround to `< 25s` / `<= 8` steps.
+  - Upgraded inline diff context from `--unified=1` to `--unified=3` so cold-start `@reviewer` retains function/lock context without false negatives, while keeping `gemini-swarm/SKILL.md` strictly under the `< 6,500 B` KV-cache budget.
+
 ## [2.3.5] - 2026-12-28
 
 ### Changed — Native Right-Side `Overview -> Progress` Per-Agent Flat Checklist (No Standalone HTML by Default)
