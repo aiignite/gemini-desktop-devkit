@@ -125,7 +125,6 @@ def _extract_2hop_callee_bodies(
 ) -> str:
     """Extract bounded 1-2 hop imported Python callee function bodies for Cloud subagent visibility."""
     import ast as _ast
-    selected_set = {rel for rel, _, _ in selected}
     blocks: list[str] = []
     seen_keys: set[tuple[str, str]] = set()
     total_bytes = 0

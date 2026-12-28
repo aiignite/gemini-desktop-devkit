@@ -2,6 +2,18 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.3.8] - 2026-12-28
+
+### Fixed — Universal MCP `$VAR` Path Guard, Role-Locked Ship Verdict, Queued Close Gate & Zero-Lint Cleanup
+- **Shared `resolve_mcp_path()` Across All MCP Path Inputs (`engine/dev_turbo_v2.py`, `dev_turbo_mcp.py`, `turbo_batch.py`)**:
+  - Wired `resolve_mcp_path` into all 5 remaining MCP path entrypoints (`sync_task` before `mkdir`, `apply_unified_patch` patch paths, `dev_task_tick` `task_file`, `_resolve_repo` `repo_dir`, and `dev_run_checks` `cwd`), deduplicating the regex guard in `turbo_batch.py`.
+- **Fail-Closed Swarm State Machine (`engine/dev_turbo_v2.py`)**:
+  - `action="upsert"` now enforces `VERDICT_ROLE_FORBIDDEN` so ONLY `role="reviewer"` can record `verdict`/`verify_round`/`must_fix_count` (blocking `@lead`/`@worker-*` self-certification).
+  - `action="close"` now includes `"queued"` in the `ACTIVE_OR_FAILED_AGENTS_BLOCKED` check so registered-but-unrun agents cannot be silently skipped.
+- **Installer 17-Tool Verification & Incremental `tsc` (`installer/gemini_devkit_setup.py`)**:
+  - Upgraded `_verify_mcp_stdio_handshake` from `>= 13` to `>= 17` tools (requiring `dev_ast_patch`, `dev_fast_verify`, `dev_batch_search`, `dev_run_checks`, `dev_plan_pack`, `dev_snapshot_pack`), updated CLI help text, and switched `cmd_init_config`'s generated `tsc` lane to `--incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo`.
+- **Lean & Gate Hygiene**: Updated `dev_turbo_mcp.py` top docstring to all 17 tools, deleted 0-caller `_wave_order_index`, cleared all 13 `ruff` `F401`/`F841` unused imports/variables across the entire package, and split Swarm Board tests into `tests/test_swarm_board.py` so every `.py` file (including tests) stays strictly `<= 1,000` lines.
+
 ## [2.3.7] - 2026-12-28
 
 ### Added & Fixed — Dual-Plane In-Place Multi-File Skill Storage Sync Protocol & `bootstrap_prompt.md` Fix

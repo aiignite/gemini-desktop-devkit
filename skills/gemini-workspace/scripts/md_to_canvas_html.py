@@ -212,11 +212,6 @@ def _render_mermaid_block(code_lines: list[str]) -> str:
     edges: list[tuple[str, str, str]] = []
 
     node_def_re = re.compile(r'^([A-Za-z0-9_]+)\s*(?:\["?(.+?)"?\]|\("?(.+?)"?\)|\{"?(.+?)"?\})$')
-    edge_re = re.compile(
-        r"^([A-Za-z0-9_]+)(?:\s*(?:\[.+?\]|\(.+?\)|\{.+?\}))?\s*"
-        r"[-=.]+>(?:\|([^|]+)\|)?\s*"
-        r"([A-Za-z0-9_]+)(?:\s*(?:\[(.+?)\]|\((.+?)\)|\{(.+?)\}))?$"
-    )
 
     def _register_token(raw_tok: str) -> str:
         tok = raw_tok.strip()

@@ -26,7 +26,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import time
 from typing import Any
 
 ENTRY_DIR_TOKENS = frozenset({"routers", "router", "routes", "controllers", "handlers", "api", "endpoints", "cmd"})
@@ -673,7 +672,6 @@ def build_universal_audit_pack(
         except (OSError, subprocess.SubprocessError):
             pass
 
-    t0 = time.monotonic()
     code_files = all_repo_files if all_repo_files is not None else list_audit_code_files(repo, cfg)
     house_rules, rule_flags = _extract_house_rules(repo)
     topo = _discover_universal_topology(repo, code_files, targets)

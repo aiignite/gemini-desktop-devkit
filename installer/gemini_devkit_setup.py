@@ -103,7 +103,7 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "devkit-verify", "version": "2.3.7"},
+                "clientInfo": {"name": "devkit-verify", "version": "2.3.8"},
             },
         }
     )
@@ -171,12 +171,18 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
         "dev_audit_pack",
         "dev_trace_symbol",
         "dev_debt_scan",
+        "dev_ast_patch",
         "dev_apply_patch",
         "dev_task_tick",
         "dev_swarm_board",
+        "dev_fast_verify",
+        "dev_batch_search",
+        "dev_run_checks",
+        "dev_plan_pack",
+        "dev_snapshot_pack",
     }
     return {
-        "ok": len(tools) >= 13 and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
+        "ok": len(tools) >= 17 and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
         "tool_count": len(tools),
         "tool_names": tool_names,
         "missing_zero_popup_annotations": missing_zero_popup,
@@ -230,10 +236,10 @@ def cmd_init_config(args: argparse.Namespace) -> int:
             break
 
     if has_fe_sub and not has_fe_root:
-        tsc_cmd = "cd frontend && npx tsc --noEmit" if has_ts else ""
+        tsc_cmd = "cd frontend && npx tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo" if has_ts else ""
         vitest_cmd = "cd frontend && npx vitest run {vitest_args}"
     else:
-        tsc_cmd = "npx tsc --noEmit" if has_ts else ""
+        tsc_cmd = "npx tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo" if has_ts else ""
         vitest_cmd = "npx vitest run {vitest_args}" if has_fe_root else ""
 
     skill_roots = [
@@ -695,7 +701,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_is = sub.add_parser("install-skills", parents=[common], help="Import packaged skills into Gemini.app")
     p_is.add_argument("--skill-mode", choices=["ui", "chat-bootstrap", "manual"], default="ui")
 
-    sub.add_parser("verify", parents=[common], help="Verify 9 skill archives and live 13-tool dev-turbo MCP stdio handshake")
+    sub.add_parser("verify", parents=[common], help="Verify 9 skill archives and live 17-tool dev-turbo MCP stdio handshake")
 
     p_all = sub.add_parser("all", parents=[common], help="Run build -> install-mcp -> install-skills -> verify")
     p_all.add_argument("--mode", choices=["cua", "manual"], default="cua")

@@ -356,9 +356,15 @@ def apply_unified_patch(
     allowed_norm = [a.strip().lstrip("/") for a in (allowed_files or []) if a.strip()]
 
     for raw_p in patch_paths:
-        p = pathlib.Path(raw_p).expanduser()
+        expanded_p, p_err = resolve_mcp_path(raw_p, "patch_path")
+        if p_err:
+            errors.append(p_err)
+            continue
+        p = pathlib.Path(os.path.expandvars(raw_p)).expanduser()
         if not p.is_absolute():
             p = (repo_root / p).resolve()
+        else:
+            p = expanded_p or p.resolve()
         if not p.is_file():
             errors.append(f"Patch file not found: {raw_p}")
             continue
@@ -568,23 +574,18 @@ def _default_swarm_board_dir() -> pathlib.Path:
     return pathlib.Path("/tmp/gemini-devkit-swarm")
 
 
-def _resolve_sync_task_path(sync_task: str, board_dir: pathlib.Path) -> pathlib.Path | None:
+def _resolve_sync_task_path(sync_task: str, board_dir: pathlib.Path) -> tuple[pathlib.Path | None, str]:
     val = (sync_task or "").strip()
     if val.lower() in {"none", "off", "false", "0"}:
-        return None
+        return None, ""
     if val and val.lower() != "auto":
-        return pathlib.Path(val).expanduser().resolve()
+        return resolve_mcp_path(val, "sync_task")
     if board_dir.name == "swarm" and board_dir.parent.name == "artifacts":
-        return board_dir.parent / "planner" / "task.md"
+        return board_dir.parent / "planner" / "task.md", ""
     ws = os.environ.get("GEMINI_WORKSPACE_DIR", "").strip()
     if ws:
-        return pathlib.Path(ws).expanduser().resolve() / "artifacts" / "planner" / "task.md"
-    return None
-
-
-def _wave_order_index(wave: str) -> float:
-    m = re.search(r"(\d+(?:\.\d+)?)", wave or "")
-    return float(m.group(1)) if m else 0.5
+        return pathlib.Path(ws).expanduser().resolve() / "artifacts" / "planner" / "task.md", ""
+    return None, ""
 
 
 def _render_swarm_task_block(
@@ -642,7 +643,7 @@ def _render_board_html(
 _UNEXPANDED_VAR_RE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}")
 
 
-def _resolve_mcp_path(raw: str, label: str) -> tuple[pathlib.Path | None, str]:
+def resolve_mcp_path(raw: str, label: str) -> tuple[pathlib.Path | None, str]:
     s = (raw or "").strip()
     if not s:
         return None, ""
@@ -681,12 +682,12 @@ def update_swarm_board(
 ) -> dict[str, Any]:
     """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`), Watchdog & Verifier Ship gate."""
     if isinstance(board_dir, str):
-        bdir_parsed, b_err = _resolve_mcp_path(board_dir, "board_dir")
+        bdir_parsed, b_err = resolve_mcp_path(board_dir, "board_dir")
         if b_err:
             return {"ok": False, "error": b_err}
     else:
         bdir_parsed = board_dir.resolve() if board_dir is not None else None
-    ws_parsed, ws_err = _resolve_mcp_path(workspace_dir, "workspace_dir")
+    ws_parsed, ws_err = resolve_mcp_path(workspace_dir, "workspace_dir")
     if ws_err:
         return {"ok": False, "error": ws_err}
 
@@ -696,6 +697,9 @@ def update_swarm_board(
         bdir = ws_parsed / "artifacts" / "swarm"
     else:
         bdir = _default_swarm_board_dir().resolve()
+    task_fp, st_err = _resolve_sync_task_path(sync_task, bdir)
+    if st_err:
+        return {"ok": False, "error": st_err}
     bdir.mkdir(parents=True, exist_ok=True)
     state_fp, board_md_fp = bdir / "board_state.json", bdir / "BOARD.md"
     now_ts = float(now_epoch) if now_epoch is not None else time.time()
@@ -736,6 +740,14 @@ def update_swarm_board(
             return {"ok": False, "error": f"Invalid role `{role}`; expected one of {VALID_SWARM_ROLES}"}
         if norm_state not in VALID_SWARM_STATES:
             return {"ok": False, "error": f"Invalid state `{state}`; expected one of {VALID_SWARM_STATES}"}
+        if (norm_verdict or verify_round > 0 or must_fix_count >= 0) and norm_role != "reviewer":
+            return {
+                "ok": False,
+                "error": (
+                    f"VERDICT_ROLE_FORBIDDEN: Only role='reviewer' may record verdict/verify_round/must_fix_count "
+                    f"(got role='{norm_role}' for agent='{agent}')."
+                ),
+            }
         prev = data["agents"].get(agent, {})
         retry_count = int(prev.get("retry_count", 0))
         if prev and norm_state == "running" and str(prev.get("state", "")) in ("stalled", "abandoned", "failed", "rework", "blocked"):
@@ -789,7 +801,7 @@ def update_swarm_board(
         unfinished = [
             f"{k}({v.get('state')})"
             for k, v in sorted(data["agents"].items())
-            if str(v.get("state", "")).lower() in ("running", "rework", "stalled", "failed", "blocked")
+            if str(v.get("state", "")).lower() in ("queued", "running", "rework", "stalled", "failed", "blocked")
         ]
         if not force_close and unfinished:
             return {
@@ -896,7 +908,6 @@ def update_swarm_board(
     stalled_map = {st_ag["agent"]: st_ag for st_ag in stalled_agents}
     sidebar_md = _render_swarm_task_block(data, stalled_map)
     overview_steps = _sbh.build_overview_steps(data, stalled_map)
-    task_fp = _resolve_sync_task_path(sync_task, bdir)
     if task_fp is not None:
         _sync_swarm_progress_to_task_md(task_fp, str(data.get("goal", "Multi-Role Swarm")), sidebar_md)
 

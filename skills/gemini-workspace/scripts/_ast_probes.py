@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import argparse
 import ast
-import builtins
 import json
 import pathlib
 import re
-import subprocess
 import sys
 
 if str(pathlib.Path(__file__).resolve().parent) not in sys.path:

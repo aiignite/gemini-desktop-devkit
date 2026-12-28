@@ -663,7 +663,6 @@ def check_orm_alembic_and_ssot(repo: pathlib.Path, touched: list[str], added: se
                 rev_to_file[rm.group(1)] = str(mf.relative_to(repo))
         tracked_r = subprocess.run(["git", "ls-files", "backend/alembic/versions/"], cwd=repo, capture_output=True, text=True, check=False)
         tracked_migs = {ln.strip() for ln in tracked_r.stdout.splitlines() if ln.strip()}
-        touched_set = set(touched)
         for tm in touched_migs:
             dm = re.search(r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', (repo / tm).read_text("utf-8", errors="replace"), re.M)
             if not dm:

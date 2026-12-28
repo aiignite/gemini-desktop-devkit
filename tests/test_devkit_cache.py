@@ -18,7 +18,7 @@ DESIGN_SCRIPTS = DEVKIT_ROOT / "skills/gemini-plan/scripts"
 if str(FILE_OPS_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(FILE_OPS_SCRIPTS))
 
-from _cache_store import DevkitCache, compute_worktree_fingerprint, resolve_cache_db_path  # noqa: E402
+from _cache_store import DevkitCache, resolve_cache_db_path  # noqa: E402
 from _ast_probes import scan_python_ast_and_security  # noqa: E402
 import verify_seams_and_gates as vsg  # noqa: E402
 
@@ -192,7 +192,7 @@ def test_pack_repo_snapshot_deterministic_bytes_and_cache_hit(tmp_path: pathlib.
         env=env, capture_output=True, text=True, check=True,
     )
     time.sleep(1.05)  # cross second boundary to prove mtime=0 determinism
-    c2 = subprocess.run(
+    subprocess.run(
         [sys.executable, str(WORKFLOW_SCRIPTS / "pack_repo_snapshot.py"), "--repo", str(repo), "--out", str(out2), "--no-cache", "--json"],
         env=env, capture_output=True, text=True, check=True,
     )

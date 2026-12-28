@@ -12,13 +12,17 @@ Tools (all annotated readOnlyHint=True, destructiveHint=False for popup-free Tas
   4. dev_pack_slices    : 32KB-cap multi-file outline, exact line slices & ripgrep anchor pack
   5. dev_trace_symbol   : denoised symbol call-chain tracer ([DEF] vs [CALL], optional callers_only)
   6. dev_debt_scan      : repository `shortcut:` / `ponytail:` debt ledger & missing-trigger scanner
-  7. dev_ast_patch      : <30ms atomic multi-file writer & AST/anchor-hunk patcher
+  7. dev_ast_patch      : <30ms atomic multi-file writer, AST/anchor-hunk patcher & optional inline verify
   8. dev_apply_patch    : atomic unified `.patch` applicator with Owned-Files gate, `git apply --check` & rollback
   9. dev_task_tick      : <10ms planner checklist updater (`[x]` / `[/]`) for task.md
-  10. dev_swarm_board   : multi-role Swarm Overview Pane (`BOARD.md`) & Watchdog stall detector
-  11. dev_fast_verify   : concurrent syntax + lint + guardrails + doc-paths + gate_cmds + tests gate
+  10. dev_swarm_board   : multi-role Swarm live Overview (`task.md`/`BOARD.md`), Watchdog & Verifier Ship gate
+  11. dev_fast_verify   : concurrent syntax + lint + guardrails + doc-paths + gate_cmds + tests + optional seams
   12. dev_swarm_dispatch: local-disk parallel LLM worker dispatcher with Owned-Paths safety
   13. dev_git_safe_diff : safe `git --no-ext-diff diff` immune to global `.gitconfig` crashes
+  14. dev_batch_search  : parallel multi-query search (<=20 text/regex/glob/read-only git queries in 1 call)
+  15. dev_run_checks    : concurrent non-interactive command runner with compact 1-line PASS summaries
+  16. dev_plan_pack     : 1-turn /plan preflight pack (domain-pack + design_preflight + freeze_signatures)
+  17. dev_snapshot_pack : deterministic Cloud VM snapshot packer (.tar.gz or bundle-md) via persistent MCP
 """
 from __future__ import annotations
 
@@ -83,7 +87,9 @@ mcp = _MCPServerCls(
 
 def _resolve_repo(repo_dir: str = "") -> pathlib.Path:
     raw = (repo_dir or os.environ.get("DEVKIT_REPO_DIR", "") or os.getcwd()).strip()
-    p = pathlib.Path(raw).expanduser().resolve()
+    p, err = _v2().resolve_mcp_path(raw, "repo_dir")
+    if err or p is None:
+        raise ValueError(err or f"Invalid repository directory: {raw}")
     if not p.is_dir():
         raise ValueError(f"Repository directory does not exist: {p}")
     return p
@@ -583,8 +589,11 @@ def dev_task_tick(
     reset_match: str = "",
 ) -> dict[str, Any]:
     v2 = _v2()
+    fp, err = v2.resolve_mcp_path(task_file, "task_file")
+    if err or fp is None:
+        return {"ok": False, "error": err or "task_file is required"}
     return v2.tick_task_file(
-        pathlib.Path(task_file).expanduser().resolve(),
+        fp,
         done_match=done_match,
         active_match=active_match,
         reset_match=reset_match,
