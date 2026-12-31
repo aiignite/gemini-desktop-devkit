@@ -164,12 +164,12 @@ def extract_ts_contracts(fp: pathlib.Path, rel: str) -> list[str]:
     return out
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Freeze verbatim AST signatures, ORM columns, and occupied routes.")
     ap.add_argument("--repo", default=".", help="Repository root")
     ap.add_argument("--files", nargs="+", required=True, help="Relative file paths (optionally `path.py::Symbol1,Symbol2`)")
     ap.add_argument("--out", default="", help="Optional output markdown file path")
-    ns = ap.parse_args()
+    ns = ap.parse_args(argv)
 
     repo = pathlib.Path(ns.repo).resolve()
     blocks: list[str] = [

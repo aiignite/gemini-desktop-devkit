@@ -95,9 +95,23 @@ def _normalize_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
     return info
 
 
-def _add_bytes(tf: tarfile.TarFile, arcname: str, data: bytes) -> None:
+_CLOUD_BOOTSTRAP_SH = """#!/usr/bin/env bash
+set -euo pipefail
+if [ ! -d .git ]; then
+  git init -q && git config user.email "swarm@local" && git config user.name "Swarm"
+  git add -A && git commit -q -m base
+fi
+PY_VER="$(python3 -V 2>&1 || true)"
+HAS_PYTEST="$(python3 -c 'import pytest; print("yes")' 2>/dev/null || echo no)"
+NODE_VER="$(node -v 2>/dev/null || echo none)"
+echo "CLOUD_ENV: python=${PY_VER} pytest=${HAS_PYTEST} node=${NODE_VER}"
+"""
+
+
+def _add_bytes(tf: tarfile.TarFile, arcname: str, data: bytes, mode: int = 0o644) -> None:
     info = tarfile.TarInfo(name=arcname)
     info.size = len(data)
+    info.mode = mode
     info.mtime = 0
     info.uid = 0
     info.gid = 0
@@ -246,9 +260,34 @@ def _discover_auto_3hop_scope(
                         indexed_tests.append((tname, str(tf.relative_to(repo))))
 
     import_re = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_.]+)", re.M)
+    ts_import_re = re.compile(r"""(?:from|import)\s*(?:\(\s*)?['"]((?:\.\.?/|@/)[^'"]+)['"]""")
     for rel in sorted(touched):
         fp = repo / rel
-        if not fp.is_file() or fp.suffix != ".py":
+        if not fp.is_file():
+            continue
+        if fp.suffix in (".ts", ".tsx", ".js", ".jsx"):
+            txt = fp.read_text("utf-8", errors="replace")
+            for raw_spec in ts_import_re.findall(txt):
+                if raw_spec.startswith("@/"):
+                    sub = raw_spec[2:]
+                    bases = [repo / "frontend" / "src" / sub, repo / "src" / sub]
+                else:
+                    bases = [(fp.parent / raw_spec).resolve()]
+                for b in bases:
+                    for cand in (
+                        b,
+                        b.with_suffix(".ts"),
+                        b.with_suffix(".tsx"),
+                        b.with_suffix(".js"),
+                        b.with_suffix(".jsx"),
+                        b / "index.ts",
+                        b / "index.tsx",
+                    ):
+                        if cand.is_file() and cand.is_relative_to(repo):
+                            imports_1hop.add(cand.relative_to(repo).as_posix())
+                            break
+            continue
+        if fp.suffix != ".py":
             continue
         txt = fp.read_text("utf-8", errors="replace")
         for mod in import_re.findall(txt):
@@ -329,7 +368,7 @@ def _compute_snapshot_input_hash(
     return h.hexdigest()[:24]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Pack auto-sharded source snapshot (.tar.gz) for Cloud sandbox subagents.")
     ap.add_argument("--repo", default=".", help="Path to git repository root")
     ap.add_argument("--out", required=True, help="Output path (.md/.txt for zero-popup plain-text bundle, or .tar.gz)")
@@ -346,7 +385,7 @@ def main() -> int:
     ap.add_argument("--no-diff-meta", action="store_true", help="Omit .snapshot_meta/git_status.txt and git_diff.patch")
     ap.add_argument("--no-cache", action="store_true", help="Rebuild archive even if deterministic snapshot hash matches")
     ap.add_argument("--json", action="store_true", help="Print JSON summary of generated shard paths")
-    ns = ap.parse_args()
+    ns = ap.parse_args(argv)
 
     t0 = time.monotonic()
     repo = pathlib.Path(ns.repo).resolve()
@@ -427,18 +466,23 @@ def main() -> int:
     ):
         print(json.dumps({"ok": False, "error": f"INVALID_GIT_BASE: unsafe git revision `{ns.base}`"}))
         return 2
+    diff_truncated = False
     if not ns.no_diff_meta:
         st = subprocess.run(["git", "status", "-uall", "--short"], cwd=repo, capture_output=True, check=False)
         if st.returncode == 0:
             status_bytes = st.stdout
         df = subprocess.run(["git", "diff", "--no-ext-diff", "-U5", base_rev, "--"], cwd=repo, capture_output=True, check=False)
         if df.returncode == 0:
-            diff_bytes = df.stdout[: 512 * 1024]
+            if len(df.stdout) > 512 * 1024:
+                diff_truncated = True
+                diff_bytes = df.stdout[: 512 * 1024] + b"\n# ... [DIFF TRUNCATED at 512 KB]\n"
+            else:
+                diff_bytes = df.stdout
 
     out_format = ns.format
     if out_format == "auto":
         out_format = "bundle-md" if out_p.suffix.lower() in {".md", ".txt"} else "tar.gz"
-    callee_md = _extract_2hop_callee_bodies(repo, selected) if (out_format == "bundle-md" and ns.auto_3hop) else ""
+    callee_md = _extract_2hop_callee_bodies(repo, selected) if ns.auto_3hop else ""
     snap_hash = _compute_snapshot_input_hash(
         selected,
         status_bytes,
@@ -508,6 +552,10 @@ def main() -> int:
                                 ep = pathlib.Path(ef).expanduser().resolve()
                                 if ep.is_file():
                                     tf.add(ep, arcname=f".snapshot_meta/{ep.name}", recursive=False, filter=_normalize_tarinfo)
+                            if callee_md.strip():
+                                _add_bytes(tf, ".snapshot_meta/callee_bodies_2hop.md", callee_md.encode("utf-8"))
+                            if ns.cloud_testable:
+                                _add_bytes(tf, ".snapshot_meta/bootstrap.sh", _CLOUD_BOOTSTRAP_SH.encode("utf-8"), mode=0o755)
             archive_records.append({
                 "path": str(sp),
                 "files": len(items),
@@ -533,6 +581,7 @@ def main() -> int:
         "files_capped": files_capped,
         "files_excluded": skipped_excluded,
         "files_skipped_large": skipped_large,
+        "diff_truncated": diff_truncated,
         "elapsed_sec": elapsed,
         "archives": archive_records,
     }

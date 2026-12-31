@@ -24,9 +24,28 @@ files, and only written to disk when every edit passes (unless dry_run=True).
 from __future__ import annotations
 
 import ast
+import codecs
+import hashlib
+import json
+import os
 import pathlib
 import re
+import subprocess
+import time
 from typing import Any
+
+try:
+    import tomllib as _tomllib
+except ImportError:  # pragma: no cover — Python < 3.11
+    _tomllib = None  # type: ignore[assignment]
+
+
+def normalize_rel_path(rel_path: str) -> str:
+    """Normalize a repo-relative path by stripping leading `./` and `/` segments safely."""
+    raw = str(rel_path).strip().replace("\\", "/")
+    while raw.startswith("./"):
+        raw = raw[2:]
+    return raw.lstrip("/")
 
 
 def _safe_resolve(repo: pathlib.Path, rel_path: str) -> pathlib.Path:
@@ -65,48 +84,55 @@ def _replace_unique_stripped_block(text: str, old: str, new: str) -> str | None:
 
 
 def _apply_hunk(text: str, hunk: dict[str, Any]) -> str:
+    # Preserve original CRLF line endings while letting Cloud Linux LF hunks match cleanly
+    uses_crlf = "\r\n" in text
+    work = text.replace("\r\n", "\n") if uses_crlf else text
+
+    def _finish(out: str) -> str:
+        return out.replace("\n", "\r\n") if uses_crlf else out
+
     if "old" in hunk:
-        old = str(hunk["old"])
-        new = str(hunk.get("new", ""))
+        old = str(hunk["old"]).replace("\r\n", "\n") if uses_crlf else str(hunk["old"])
+        new = str(hunk.get("new", "")).replace("\r\n", "\n") if uses_crlf else str(hunk.get("new", ""))
         if not old:
             raise ValueError("Hunk 'old' must be non-empty")
-        count = text.count(old)
+        count = work.count(old)
         if count == 0:
             if not hunk.get("replace_all", False):
-                recovered = _replace_unique_stripped_block(text, old, new)
+                recovered = _replace_unique_stripped_block(work, old, new)
                 if recovered is not None:
-                    return recovered
+                    return _finish(recovered)
             raise ValueError(f"Target literal not found: {old[:80]!r}")
         if count > 1 and not hunk.get("replace_all", False):
             raise ValueError(
                 f"Target literal matched {count} times (set replace_all=true or add context): {old[:80]!r}"
             )
-        return text.replace(old, new) if hunk.get("replace_all") else text.replace(old, new, 1)
+        return _finish(work.replace(old, new) if hunk.get("replace_all") else work.replace(old, new, 1))
 
     if "insert_after" in hunk:
-        anchor = str(hunk["insert_after"])
-        new = str(hunk.get("new", ""))
-        idx = text.find(anchor)
+        anchor = str(hunk["insert_after"]).replace("\r\n", "\n") if uses_crlf else str(hunk["insert_after"])
+        new = str(hunk.get("new", "")).replace("\r\n", "\n") if uses_crlf else str(hunk.get("new", ""))
+        idx = work.find(anchor)
         if idx == -1:
             raise ValueError(f"insert_after anchor not found: {anchor[:80]!r}")
-        if text.count(anchor) > 1:
+        if work.count(anchor) > 1:
             raise ValueError(f"insert_after anchor is ambiguous: {anchor[:80]!r}")
         pos = idx + len(anchor)
         sep = "" if (not new or anchor.endswith("\n") or new.startswith("\n")) else "\n"
-        return text[:pos] + sep + new + text[pos:]
+        return _finish(work[:pos] + sep + new + work[pos:])
 
     if "start_anchor" in hunk and "end_anchor" in hunk:
-        sa = str(hunk["start_anchor"])
-        ea = str(hunk["end_anchor"])
-        new = str(hunk.get("new", ""))
-        s_idx = text.find(sa)
+        sa = str(hunk["start_anchor"]).replace("\r\n", "\n") if uses_crlf else str(hunk["start_anchor"])
+        ea = str(hunk["end_anchor"]).replace("\r\n", "\n") if uses_crlf else str(hunk["end_anchor"])
+        new = str(hunk.get("new", "")).replace("\r\n", "\n") if uses_crlf else str(hunk.get("new", ""))
+        s_idx = work.find(sa)
         if s_idx == -1:
             raise ValueError(f"start_anchor not found: {sa[:80]!r}")
-        e_idx = text.find(ea, s_idx + len(sa))
+        e_idx = work.find(ea, s_idx + len(sa))
         if e_idx == -1:
             raise ValueError(f"end_anchor not found after start_anchor: {ea[:80]!r}")
         end_pos = e_idx + len(ea)
-        return text[:s_idx] + new + text[end_pos:]
+        return _finish(work[:s_idx] + new + work[end_pos:])
 
     raise ValueError(f"Unsupported hunk keys: {sorted(hunk.keys())}")
 
@@ -229,6 +255,16 @@ def _apply_ast_op(text: str, op_spec: dict[str, Any], suffix: str) -> str:
     raise ValueError(f"Unsupported ast_op: {op!r}")
 
 
+def _validate_file_syntax(rel: str, text: str) -> None:
+    suf = pathlib.PurePosixPath(rel).suffix.lower()
+    if suf == ".py":
+        ast.parse(text, filename=rel)
+    elif suf == ".json":
+        json.loads(text)
+    elif suf == ".toml" and _tomllib is not None:
+        _tomllib.loads(text)
+
+
 def apply_ast_or_hunk_specs(
     repo: pathlib.Path,
     edits: list[dict[str, Any]],
@@ -236,23 +272,27 @@ def apply_ast_or_hunk_specs(
     dry_run: bool = False,
     best_effort: bool = False,
     allowed_files: list[str] | None = None,
+    expected_sha256: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Validate and apply a batch of file edits inside `repo` (atomic by default; partial write on best_effort)."""
-    staged: list[tuple[pathlib.Path, str, str, int, int]] = []
+    """Validate and apply a batch of file edits inside `repo` (supports content/hunks/ast_ops/delete + SHA guard)."""
+    staged: list[tuple[pathlib.Path, str, str | None, int, int]] = []
     errors: list[dict[str, str]] = []
     repo_res = repo.resolve()
     allowed_norm: list[str] | None = None
     if allowed_files is not None:
         allowed_norm = []
         for a in allowed_files:
-            s = str(a).strip().replace("\\", "/")
-            while s.startswith("./"):
-                s = s[2:]
-            if not s or s.startswith("/") or ".." in pathlib.PurePosixPath(s).parts:
+            s = normalize_rel_path(a)
+            if not s or ".." in pathlib.PurePosixPath(s).parts:
                 continue
             ap = (repo_res / s).resolve()
             if ap == repo_res or repo_res in ap.parents:
                 allowed_norm.append(ap.relative_to(repo_res).as_posix())
+    norm_expected: dict[str, str] = {
+        normalize_rel_path(k): str(v).strip().lower()
+        for k, v in (expected_sha256 or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
 
     for idx, spec in enumerate(edits):
         rel = str(spec.get("path", "")).strip()
@@ -264,10 +304,25 @@ def apply_ast_or_hunk_specs(
             ):
                 raise ValueError(f"[OUT_OF_OWNED_SCOPE] Edit touches `{rel}` (`{rel_norm}`) outside allowed_files {allowed_norm}")
             existed = target.is_file()
-            before = target.read_text("utf-8") if existed else ""
-            after = before
+            before = target.read_bytes().decode("utf-8") if existed else ""
 
+            if spec.get("delete") is True:
+                if not existed:
+                    raise FileNotFoundError(f"Cannot delete missing file: {rel}")
+                staged.append((target, rel_norm, None, len(before.splitlines()), 0))
+                continue
+
+            after = before
             if "content" in spec:
+                # Guard ONLY whole-file `content` overwrites against concurrent Mac edits (never block surgical hunks!)
+                exp_hash = norm_expected.get(rel_norm)
+                if existed and exp_hash:
+                    cur_hash = hashlib.sha256(before.encode("utf-8")).hexdigest().lower()
+                    if not cur_hash.startswith(exp_hash):
+                        raise ValueError(
+                            f"[STALE_BASE_CONFLICT] `{rel_norm}` changed locally (expected sha256 prefix `{exp_hash}`, "
+                            f"current `{cur_hash[:12]}`). Use surgical `hunks` or re-slice before overwriting."
+                        )
                 after = str(spec["content"])
             else:
                 if not existed:
@@ -277,12 +332,10 @@ def apply_ast_or_hunk_specs(
                 for hunk in spec.get("hunks") or []:
                     after = _apply_hunk(after, hunk)
 
-            if target.suffix.lower() == ".py":
-                ast.parse(after, filename=rel)
-
+            _validate_file_syntax(rel_norm, after)
             old_lines = len(before.splitlines())
             new_lines = len(after.splitlines())
-            staged.append((target, rel, after, old_lines, new_lines))
+            staged.append((target, rel_norm, after, old_lines, new_lines))
         except Exception as exc:
             errors.append({"index": str(idx), "path": rel, "error": str(exc)})
 
@@ -292,11 +345,15 @@ def apply_ast_or_hunk_specs(
     summary: list[dict[str, Any]] = []
     for target, rel, after, old_lines, new_lines in staged:
         if not dry_run:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(after, "utf-8")
+            if after is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(after.encode("utf-8"))
         summary.append(
             {
                 "path": rel,
+                "deleted": after is None,
                 "old_lines": old_lines,
                 "new_lines": new_lines,
                 "delta": new_lines - old_lines,
@@ -310,4 +367,262 @@ def apply_ast_or_hunk_specs(
         "best_effort": best_effort,
         "files": summary,
         "errors": errors,
+    }
+
+
+def unquote_git_path(raw: str) -> str:
+    """Decode Git C-escaped quoted paths and strip `a/`/`b/` prefix."""
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        inner = s[1:-1]
+        try:
+            decoded_bytes, _ = codecs.escape_decode(inner.encode("ascii"))  # type: ignore[arg-type]
+            s = decoded_bytes.decode("utf-8", errors="replace")
+        except Exception:
+            s = inner
+    if s.startswith(("a/", "b/")):
+        s = s[2:]
+    return s
+
+
+def extract_patch_paths(patch_text: str) -> tuple[list[str], list[str], list[str]]:
+    """Extract (touched, created, deleted) file paths from a unified diff (including quoted UTF-8 paths)."""
+    touched: list[str] = []
+    created: list[str] = []
+    deleted: list[str] = []
+    seen_touched: set[str] = set()
+    prev_minus_raw = ""
+    for line in patch_text.splitlines():
+        if line.startswith("--- "):
+            prev_minus_raw = line[4:].split("\t", 1)[0].strip()
+        elif line.startswith("+++ "):
+            plus_raw = line[4:].split("\t", 1)[0].strip()
+            if plus_raw == "/dev/null":
+                if prev_minus_raw and prev_minus_raw != "/dev/null":
+                    del_clean = unquote_git_path(prev_minus_raw)
+                    if del_clean not in deleted:
+                        deleted.append(del_clean)
+                continue
+            clean = unquote_git_path(plus_raw)
+            if clean not in seen_touched:
+                seen_touched.add(clean)
+                touched.append(clean)
+            if prev_minus_raw == "/dev/null" and clean not in created:
+                created.append(clean)
+            elif prev_minus_raw and prev_minus_raw != "/dev/null":
+                minus_clean = unquote_git_path(prev_minus_raw)
+                if minus_clean != clean and minus_clean not in deleted:
+                    deleted.append(minus_clean)
+    return touched, created, deleted
+
+
+def path_in_allowed(rel: str, allowed_norm: list[str]) -> bool:
+    rel_clean = normalize_rel_path(rel)
+    for entry in allowed_norm:
+        e = normalize_rel_path(entry)
+        if not e:
+            continue
+        if rel_clean == e or e == "." or rel_clean.startswith(e.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def apply_unified_patch_batch(
+    repo: pathlib.Path,
+    patch_paths: list[str],
+    *,
+    resolve_path_fn: Any,
+    dry_run: bool = False,
+    validate_syntax: bool = True,
+    allowed_files: list[str] | None = None,
+    partial_ok: bool = False,
+) -> dict[str, Any]:
+    """Atomically apply unified `.patch` files; when `partial_ok=True`, isolate conflicts per patch for Partial Quorum."""
+    t0 = time.monotonic()
+    if partial_ok and len(patch_paths) > 1:
+        applied_patches: list[str] = []
+        failed_patches: list[dict[str, Any]] = []
+        all_t: list[str] = []
+        all_c: list[str] = []
+        all_d: list[str] = []
+        all_errs: list[str] = []
+        for single in patch_paths:
+            sub = apply_unified_patch_batch(
+                repo,
+                [single],
+                resolve_path_fn=resolve_path_fn,
+                dry_run=dry_run,
+                validate_syntax=validate_syntax,
+                allowed_files=allowed_files,
+                partial_ok=False,
+            )
+            if sub["ok"]:
+                applied_patches.append(single)
+                all_t.extend(x for x in sub["touched_files"] if x not in all_t)
+                all_c.extend(x for x in sub["created_files"] if x not in all_c)
+                all_d.extend(x for x in sub["deleted_files"] if x not in all_d)
+            else:
+                failed_patches.append({"patch": single, "errors": sub["errors"]})
+                all_errs.extend(sub["errors"])
+        return {
+            "ok": len(failed_patches) == 0,
+            "partial_ok": bool(applied_patches and failed_patches),
+            "dry_run": dry_run,
+            "rolled_back": bool(failed_patches and not applied_patches),
+            "applied_patches": applied_patches,
+            "failed_patches": failed_patches,
+            "touched_files": all_t,
+            "created_files": all_c,
+            "deleted_files": all_d,
+            "errors": all_errs,
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    repo_root = repo.resolve()
+    resolved_patches: list[pathlib.Path] = []
+    all_touched: list[str] = []
+    all_created: list[str] = []
+    all_deleted: list[str] = []
+    errors: list[str] = []
+    allowed_norm = [normalize_rel_path(a) for a in (allowed_files or []) if normalize_rel_path(a)]
+
+    for raw_p in patch_paths:
+        expanded_p, p_err = resolve_path_fn(raw_p, "patch_path")
+        if p_err:
+            errors.append(p_err)
+            continue
+        p = pathlib.Path(os.path.expandvars(raw_p)).expanduser()
+        p = (repo_root / p).resolve() if not p.is_absolute() else (expanded_p or p.resolve())
+        if not p.is_file():
+            errors.append(f"Patch file not found: {raw_p}")
+            continue
+        txt = p.read_text("utf-8", errors="replace")
+        touched, created, deleted = extract_patch_paths(txt)
+        for rel in touched + deleted:
+            if rel.startswith("/") or ".." in pathlib.PurePosixPath(rel).parts:
+                errors.append(f"Unsafe path in patch `{p.name}`: {rel}")
+            elif allowed_norm and not path_in_allowed(rel, allowed_norm):
+                errors.append(f"[OUT_OF_OWNED_SCOPE] Patch `{p.name}` touches `{rel}` outside allowed_files {allowed_norm}")
+        all_touched.extend(t for t in touched if t not in all_touched)
+        all_created.extend(c for c in created if c not in all_created)
+        all_deleted.extend(d for d in deleted if d not in all_deleted)
+        resolved_patches.append(p)
+
+    if errors or not resolved_patches:
+        return {
+            "ok": False,
+            "dry_run": dry_run,
+            "rolled_back": False,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": errors or ["No patch files provided"],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    chk = subprocess.run(
+        ["git", "apply", "--check", "--whitespace=nowarn", *[str(p) for p in resolved_patches]],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if chk.returncode != 0:
+        return {
+            "ok": False,
+            "dry_run": dry_run,
+            "rolled_back": False,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": [f"git apply --check failed: {(chk.stderr or chk.stdout).strip()}"],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "rolled_back": False,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": [],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    backups: dict[str, bytes | None] = {
+        rel: (repo_root / rel).read_bytes() if (repo_root / rel).is_file() else None
+        for rel in dict.fromkeys(all_touched + all_deleted)
+    }
+
+    def _rollback() -> None:
+        for rel, orig in backups.items():
+            fp = repo_root / rel
+            if orig is None:
+                if fp.exists():
+                    fp.unlink()
+                parent = fp.parent
+                while parent != repo_root and parent.is_dir():
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
+                    parent = parent.parent
+            else:
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(orig)
+
+    app = subprocess.run(
+        ["git", "apply", "--whitespace=nowarn", *[str(p) for p in resolved_patches]],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if app.returncode != 0:
+        _rollback()
+        return {
+            "ok": False,
+            "dry_run": False,
+            "rolled_back": True,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": [f"git apply failed: {(app.stderr or app.stdout).strip()}"],
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    if validate_syntax:
+        for rel in all_touched:
+            fp = repo_root / rel
+            if not fp.is_file():
+                continue
+            try:
+                _validate_file_syntax(rel, fp.read_text("utf-8"))
+            except Exception as exc:
+                errors.append(f"{type(exc).__name__} in `{rel}`: {exc}")
+
+    if errors:
+        _rollback()
+        return {
+            "ok": False,
+            "dry_run": False,
+            "rolled_back": True,
+            "touched_files": all_touched,
+            "created_files": all_created,
+            "deleted_files": all_deleted,
+            "errors": errors,
+            "elapsed_sec": round(time.monotonic() - t0, 3),
+        }
+
+    return {
+        "ok": True,
+        "dry_run": False,
+        "rolled_back": False,
+        "touched_files": all_touched,
+        "created_files": all_created,
+        "deleted_files": all_deleted,
+        "errors": [],
+        "elapsed_sec": round(time.monotonic() - t0, 3),
     }

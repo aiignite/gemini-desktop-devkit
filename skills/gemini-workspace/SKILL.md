@@ -1,16 +1,17 @@
 ---
 name: gemini-workspace
-description: 'Core Mac-local vs Cloud-VM router, zero-popup MCP file/git ops, domain-pack, local skills, HTML preview & seam gates. On Turn 1 or after compaction, batch-expand dev-turbo/dev_turbo MCP (dev_*) via retriever:expand_tools before file/shell ops. Load alongside coding/plan/review or alone for quick file/git/HTML tasks (文件操作/代码检索/导出HTML/验证门禁). Skip for pure web/chat with no repo.'
+description: 'Core Mac-local vs Cloud-VM router, zero-popup MCP ops, domain-pack, local skills, HTML preview & seam gates. On Turn 1/post-compaction, expand dev-turbo/dev_turbo Core 6 via retriever:expand_tools; add ops-bridge ONLY for DB/HTTP/Docker/SSH/script tasks (文件操作/代码检索/数据库查询/接口探测/脚本执行/导出HTML/验证门禁). Skip for pure web/chat with no repo.'
 ---
 # gemini-workspace
 
 Core dual-plane execution layer for Gemini Desktop Task Mode (1M+ context & Prefix KV-Cache).
 
 ## 1. Turn-1 MCP Expansion, Devkit Root & Dual-Plane Contract
-- **Turn-1 / Post-Compaction MCP Expansion**: `dev-turbo`/`dev_turbo` tools are deferred (`custom_local_mcp__dev[-_]turbo*:dev_*`). Expand ONCE on Turn 1 (or post-compaction) via `retriever:expand_tools`:
-  - **Core 6**: `dev_batch_search`, `dev_domain_pack`, `dev_pack_slices`, `dev_ast_patch`, `dev_run_checks`, `dev_fast_verify`
-  - **Add-Ons**: `dev_plan_pack` (`/plan`), `dev_audit_pack`, `dev_debt_scan`, `dev_inline_shards` (`review` & Wave-1 `mode="worker"`), `dev_swarm_board`, `dev_snapshot_pack`, `dev_apply_patch`, `dev_task_tick` (`swarm`).
-  - Never trickle-expand mid-session (breaks KV-Cache) or bypass `dev_*` with raw `client:run_command` loops. If missing, alert once to reconnect `dev-turbo` and use batched CLI fallbacks.
+- **Turn-1 / Post-Compaction Two-Tier MCP Expansion**: Tools are deferred (`custom_local_mcp__dev[-_]turbo*:dev_*`, `custom_local_mcp__ops[-_]bridge*:ops_*`). Expand ONLY what the task needs ONCE on Turn 1 (never bloat KV-Cache with unused schemas):
+  - **Tier 1 — Core 6 (Default code/refactor/debug)**: `dev_batch_search`, `dev_domain_pack`, `dev_pack_slices` (`outline_only=True` replaces `quick_outline`), `dev_ast_patch`, `dev_run_checks`, `dev_fast_verify`
+  - **Tier 2 — Task Add-Ons (Same Turn-1 call only if needed)**: `dev_plan_pack` (`/plan`), `dev_audit_pack`, `dev_debt_scan`, `dev_inline_shards` (`review` & Wave-1 `mode="worker"`/`focus_symbols`), `dev_swarm_board`, `dev_snapshot_pack`, `dev_apply_patch`, `dev_task_tick` (`swarm`).
+  - **Ops-Bridge (`ops_*`, ONLY when DB/HTTP/Docker/SSH/script is needed)**: batch-expand `ops_policy_status`, `ops_db_query`/`ops_http_request` (pass `save_to` to spill large payloads to workspace -> `AsUri` for Cloud subagents), `ops_db_schema`, `ops_http_download`, `ops_service_probe`, `ops_docker_inspect`, `ops_net_exec`, `ops_python_run` (+ `ops_db_write_local`/`ops_ssh_readonly`). Use `ops_python_run` instead of Cloud `execute_bash` or `client:run_command(RequiresNetworkAccess=True)`.
+  - Never trickle-expand mid-session or bypass expanded `dev_*`/`ops_*` with raw shell loops. If missing, alert once to reconnect and use batched CLI fallbacks.
 - **Devkit Root** (3-tier portable lookup, SSOT for paired repo skills): `DEVKIT="${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}"` (fallback `<repo_root>/packages/gemini-desktop-devkit`). Resident scripts: `$DEVKIT/skills/gemini-workspace/scripts/{verify_seams_and_gates.py,_ast_probes.py,_cache_store.py,md_to_canvas_html.py}` and `$DEVKIT/engine/dev_turbo.py`.
 - **Mac Parent Plane**: NEVER call Cloud `execute_bash` (popups). Prefer `dev_*` MCP first; fallback to `client:run_command` (`RequiresNetworkAccess: false`, stay in repo). Send snapshots via `client:view_file(AsUri=true)` -> `contrib://`; pull `.patch` via `client:write_to_file(ContribUri=...)` -> `dev_apply_patch`. Update Mac `<abs_workspace_dir>/artifacts/planner/task.md` via `dev_task_tick` or **`client:write_to_file`** (NEVER Cloud `write_to_file`, freezes Overview UI).
 - **Cloud Subagent Plane (`invoke_subagent`)**: May run `execute_bash` freely inside its Linux VM `/working_dir/` (unpack, `git`, `pytest`, `_ast_probes.py`, `stage_for_device`).

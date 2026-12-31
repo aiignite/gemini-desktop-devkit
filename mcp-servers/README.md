@@ -1,6 +1,6 @@
 # 内置 MCP 服务器套件 (`mcp-servers/`)
 
-本目录将 `gemini-desktop-devkit` 配套使用的本地零弹窗 MCP 服务器统一收口在包内，新用户克隆仓库并运行一次 `bootstrap` 后，即可开箱即用全部 3 套核心本地 MCP，无需再到处单独克隆外部仓库。
+本目录将 `gemini-desktop-devkit` 配套使用的本地零弹窗 MCP 服务器统一收口在包内，新用户克隆仓库并运行一次 `bootstrap` 后，即可开箱即用全部 4 套核心本地 MCP，无需再到处单独克隆外部仓库。
 
 ---
 
@@ -9,6 +9,7 @@
 | MCP 名称 | 目录 / 来源 | 状态 | 运行依赖 | 核心能力 |
 | :--- | :--- | :---: | :--- | :--- |
 | **`dev-turbo`**（主引擎，18 工具） | `engine/dev_turbo_mcp.py` + `engine/run_dev_turbo_mcp.sh`（统一转发入口：`mcp-servers/dev-turbo/run_dev_turbo_mcp.sh`） | **已内置（必选）** | Python 3.10+ (`mcp`, `httpx`) | `dev_inline_shards`（Review/Audit/Wave-1 Worker 三模 `<= 26 KB` 内联分片）、`dev_batch_search`、`dev_run_checks`、`dev_plan_pack`、`dev_snapshot_pack`、`dev_domain_pack`、`dev_audit_pack`、`dev_ast_patch`、`dev_apply_patch`、`dev_task_tick`、`dev_swarm_board`、`dev_fast_verify` 等 18 个全免弹窗工具 |
+| **`ops-bridge`**（运维/网络桥，11 工具） | `mcp-servers/ops-bridge/`（`ops_bridge_mcp.py` + `run_ops_bridge_mcp.sh`） | **已内置（必选）** | Python 3.10+ (`mcp`, `httpx`) + `.gemini-ops-policy.json` | `ops_policy_status`、`ops_db_query`、`ops_db_schema`、`ops_db_write_local`、`ops_http_request`、`ops_http_download`、`ops_ssh_readonly`、`ops_docker_inspect`、`ops_service_probe`、`ops_net_exec`、`ops_python_run` |
 | **`agy-fast`**（MIT，v0.3.4） | `mcp-servers/agy-fast/`（单文件零依赖 ESM `dist/mcp-server.mjs` + `run_agy_fast_mcp.sh`） | **已内置（可选加速）** | Node.js `>= 20`（推荐 `brew install node@22`） | `batch_search`、`quick_outline`、`read_slices`、`apply_edits`、`run_checks` |
 | **`ast-grep-mcp`**（MIT） | `mcp-servers/ast-grep-mcp/`（`main.py` + `run_ast_grep_mcp.sh`） | **已内置（可选加速）** | `ast-grep` 二进制（`brew install ast-grep`）+ Python (`mcp`, `pyyaml`) | `find_code`、`find_code_by_rule`、`dump_syntax_tree`、`test_match_code_rule` |
 | **`cua-driver`** | 外部原生 macOS 二进制 | 按需安装 | `curl -fsSL https://cua.ai/install.sh \| sh` | macOS 无障碍树 GUI 自动化（用于外部一键装配 MCP / Skill） |

@@ -5,11 +5,25 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEVKIT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 PARENT_REPO="$(cd "${DEVKIT_DIR}/../.." 2>/dev/null && pwd || true)"
 
-export PATH="/opt/homebrew/opt/node@22/bin:/opt/homebrew/opt/node@20/bin:/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:/usr/bin:/bin:${PATH:-}"
+SAFE_HOME="${HOME:-}"
+if [[ -z "${SAFE_HOME}" && -n "${USER:-}" && -d "/Users/${USER}" ]]; then
+  SAFE_HOME="/Users/${USER}"
+fi
+export HOME="${SAFE_HOME}"
+LOCAL_BIN="${HOME:+${HOME}/.local/bin:}"
+export PATH="/opt/homebrew/opt/node@22/bin:/opt/homebrew/opt/node@20/bin:/opt/homebrew/bin:/usr/local/bin:${LOCAL_BIN}/usr/bin:/bin:${PATH:-}"
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=8192}"
 export PYTHONUNBUFFERED="1"
 export PYTHONDONTWRITEBYTECODE="1"
 export OBJC_DISABLE_INITIALIZE_FORK_SAFETY="YES"
+
+if [[ "${DEVKIT_BOOT_DEBUG:-0}" == "1" && -n "${HOME}" ]]; then
+  umask 077
+  mkdir -p "${HOME}/.local/state/gemini-devkit"
+  printf '[%s] dev-turbo pid=%s pwd=%s repo=%s py=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "${PWD}" "${DEVKIT_REPO_DIR:-}" "${DEVKIT_PYTHON:-}" \
+    >> "${HOME}/.local/state/gemini-devkit/mcp-boot.log" 2>/dev/null || true
+fi
 
 # Auto-infer DEVKIT_REPO_DIR when GUI host launches without env vars from / or $HOME
 if [[ -z "${DEVKIT_REPO_DIR:-}" ]]; then

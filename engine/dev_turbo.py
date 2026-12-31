@@ -504,11 +504,17 @@ def pack_slices(
     slices: list[str] | None = None,
     grep: str = "",
     max_chars: int = 32000,
+    outline_only: bool = False,
 ) -> str:
     out: list[str] = []
     for rel in files or []:
         p = _safe_in_repo(repo, rel)
         out.append(outline_file(p, repo) if p and p.is_file() else f"### {rel} (outside repo or not found)")
+    if outline_only:
+        text = "\n\n".join(out) if out else "(empty outline)"
+        if len(text) > max_chars:
+            return text[:max_chars] + f"\n\n... [TRUNCATED at {max_chars}/{len(text)} chars]"
+        return text
     for spec in slices or []:
         if ":" not in spec:
             p = _safe_in_repo(repo, spec)

@@ -12,12 +12,10 @@ from __future__ import annotations
 
 import argparse
 import ast
-import codecs
 import json
 import os
 import pathlib
 import re
-import subprocess
 import time
 from typing import Any
 
@@ -286,56 +284,21 @@ def build_domain_pack(
 
 
 def _unquote_git_path(raw: str) -> str:
-    """Decode Git C-escaped quoted paths (e.g. `"b/\\344\\270\\255.py"`) and strip `a/`/`b/` prefix."""
-    s = raw.strip()
-    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
-        inner = s[1:-1]
-        try:
-            decoded_bytes, _ = codecs.escape_decode(inner.encode("ascii"))  # type: ignore[arg-type]
-            s = decoded_bytes.decode("utf-8", errors="replace")
-        except Exception:
-            s = inner
-    if s.startswith(("a/", "b/")):
-        s = s[2:]
-    return s
+    import patch_engine as _pe
+
+    return _pe.unquote_git_path(raw)
 
 
 def _extract_patch_paths(patch_text: str) -> tuple[list[str], list[str], list[str]]:
-    """Extract (touched, created, deleted) file paths from a unified diff (including quoted UTF-8 paths)."""
-    touched: list[str] = []
-    created: list[str] = []
-    deleted: list[str] = []
-    seen_touched: set[str] = set()
-    prev_minus_raw = ""
-    for line in patch_text.splitlines():
-        if line.startswith("--- "):
-            prev_minus_raw = line[4:].split("\t", 1)[0].strip()
-        elif line.startswith("+++ "):
-            plus_raw = line[4:].split("\t", 1)[0].strip()
-            if plus_raw == "/dev/null":
-                if prev_minus_raw and prev_minus_raw != "/dev/null":
-                    del_clean = _unquote_git_path(prev_minus_raw)
-                    if del_clean not in deleted:
-                        deleted.append(del_clean)
-                continue
-            clean = _unquote_git_path(plus_raw)
-            if clean not in seen_touched:
-                seen_touched.add(clean)
-                touched.append(clean)
-            if prev_minus_raw == "/dev/null" and clean not in created:
-                created.append(clean)
-            elif prev_minus_raw and prev_minus_raw != "/dev/null":
-                minus_clean = _unquote_git_path(prev_minus_raw)
-                if minus_clean != clean and minus_clean not in deleted:
-                    deleted.append(minus_clean)
-    return touched, created, deleted
+    import patch_engine as _pe
+
+    return _pe.extract_patch_paths(patch_text)
 
 
 def _path_in_allowed(rel: str, allowed_norm: list[str]) -> bool:
-    for entry in allowed_norm:
-        if rel == entry or rel.startswith(entry.rstrip("/") + "/"):
-            return True
-    return False
+    import patch_engine as _pe
+
+    return _pe.path_in_allowed(rel, allowed_norm)
 
 
 def apply_unified_patch(
@@ -344,165 +307,20 @@ def apply_unified_patch(
     dry_run: bool = False,
     validate_syntax: bool = True,
     allowed_files: list[str] | None = None,
+    partial_ok: bool = False,
 ) -> dict[str, Any]:
-    """Atomically apply one or more unified `.patch` files with Owned-Files enforcement, `git apply --check`, and rollback."""
-    t0 = time.monotonic()
-    repo_root = repo.resolve()
-    resolved_patches: list[pathlib.Path] = []
-    all_touched: list[str] = []
-    all_created: list[str] = []
-    all_deleted: list[str] = []
-    errors: list[str] = []
-    allowed_norm = [a.strip().lstrip("/") for a in (allowed_files or []) if a.strip()]
+    """Atomically apply unified `.patch` files with Owned-Files gate, optional Partial Quorum & rollback."""
+    import patch_engine as _pe
 
-    for raw_p in patch_paths:
-        expanded_p, p_err = resolve_mcp_path(raw_p, "patch_path")
-        if p_err:
-            errors.append(p_err)
-            continue
-        p = pathlib.Path(os.path.expandvars(raw_p)).expanduser()
-        if not p.is_absolute():
-            p = (repo_root / p).resolve()
-        else:
-            p = expanded_p or p.resolve()
-        if not p.is_file():
-            errors.append(f"Patch file not found: {raw_p}")
-            continue
-        txt = p.read_text("utf-8", errors="replace")
-        touched, created, deleted = _extract_patch_paths(txt)
-        for rel in touched + deleted:
-            if rel.startswith("/") or ".." in pathlib.PurePosixPath(rel).parts:
-                errors.append(f"Unsafe path in patch `{p.name}`: {rel}")
-            elif allowed_norm and not _path_in_allowed(rel, allowed_norm):
-                errors.append(f"[OUT_OF_OWNED_SCOPE] Patch `{p.name}` touches `{rel}` outside allowed_files {allowed_norm}")
-        all_touched.extend(t for t in touched if t not in all_touched)
-        all_created.extend(c for c in created if c not in all_created)
-        all_deleted.extend(d for d in deleted if d not in all_deleted)
-        resolved_patches.append(p)
-
-    if errors or not resolved_patches:
-        return {
-            "ok": False,
-            "dry_run": dry_run,
-            "rolled_back": False,
-            "touched_files": all_touched,
-            "created_files": all_created,
-            "deleted_files": all_deleted,
-            "errors": errors or ["No patch files provided"],
-            "elapsed_sec": round(time.monotonic() - t0, 3),
-        }
-
-    # Phase 1: preflight `git apply --check` on every patch (zero mutation)
-    check_cmd = ["git", "apply", "--check", "--whitespace=nowarn", *[str(p) for p in resolved_patches]]
-    chk = subprocess.run(check_cmd, cwd=str(repo_root), capture_output=True, text=True, check=False)
-    if chk.returncode != 0:
-        return {
-            "ok": False,
-            "dry_run": dry_run,
-            "rolled_back": False,
-            "touched_files": all_touched,
-            "created_files": all_created,
-            "deleted_files": all_deleted,
-            "errors": [f"git apply --check failed: {(chk.stderr or chk.stdout).strip()}"],
-            "elapsed_sec": round(time.monotonic() - t0, 3),
-        }
-
-    if dry_run:
-        return {
-            "ok": True,
-            "dry_run": True,
-            "rolled_back": False,
-            "touched_files": all_touched,
-            "created_files": all_created,
-            "deleted_files": all_deleted,
-            "errors": [],
-            "elapsed_sec": round(time.monotonic() - t0, 3),
-        }
-
-    # Phase 2: snapshot originals for ALL touched AND deleted files for atomic rollback
-    backups: dict[str, bytes | None] = {}
-    for rel in list(dict.fromkeys(all_touched + all_deleted)):
-        fp = repo_root / rel
-        backups[rel] = fp.read_bytes() if fp.is_file() else None
-
-    def _rollback() -> None:
-        for rel, orig in backups.items():
-            fp = repo_root / rel
-            if orig is None:
-                if fp.exists():
-                    fp.unlink()
-                parent = fp.parent
-                while parent != repo_root and parent.is_dir():
-                    try:
-                        parent.rmdir()
-                    except OSError:
-                        break
-                    parent = parent.parent
-            else:
-                fp.parent.mkdir(parents=True, exist_ok=True)
-                fp.write_bytes(orig)
-
-    # Phase 3: apply patches
-    app = subprocess.run(
-        ["git", "apply", "--whitespace=nowarn", *[str(p) for p in resolved_patches]],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
+    return _pe.apply_unified_patch_batch(
+        repo,
+        patch_paths,
+        resolve_path_fn=resolve_mcp_path,
+        dry_run=dry_run,
+        validate_syntax=validate_syntax,
+        allowed_files=allowed_files,
+        partial_ok=partial_ok,
     )
-    if app.returncode != 0:
-        _rollback()
-        return {
-            "ok": False,
-            "dry_run": False,
-            "rolled_back": True,
-            "touched_files": all_touched,
-            "created_files": all_created,
-            "deleted_files": all_deleted,
-            "errors": [f"git apply failed: {(app.stderr or app.stdout).strip()}"],
-            "elapsed_sec": round(time.monotonic() - t0, 3),
-        }
-
-    # Phase 4: validate Python AST & JSON syntax on all touched files
-    if validate_syntax:
-        for rel in all_touched:
-            fp = repo_root / rel
-            if not fp.is_file():
-                continue
-            if fp.suffix == ".py":
-                try:
-                    ast.parse(fp.read_text("utf-8"), filename=rel)
-                except SyntaxError as exc:
-                    errors.append(f"Python SyntaxError in `{rel}` L{exc.lineno}: {exc.msg}")
-            elif fp.suffix == ".json":
-                try:
-                    json.loads(fp.read_text("utf-8"))
-                except Exception as exc:
-                    errors.append(f"JSON parse error in `{rel}`: {exc}")
-
-    if errors:
-        _rollback()
-        return {
-            "ok": False,
-            "dry_run": False,
-            "rolled_back": True,
-            "touched_files": all_touched,
-            "created_files": all_created,
-            "deleted_files": all_deleted,
-            "errors": errors,
-            "elapsed_sec": round(time.monotonic() - t0, 3),
-        }
-
-    return {
-        "ok": True,
-        "dry_run": False,
-        "rolled_back": False,
-        "touched_files": all_touched,
-        "created_files": all_created,
-        "deleted_files": all_deleted,
-        "errors": [],
-        "elapsed_sec": round(time.monotonic() - t0, 3),
-    }
 
 
 def tick_task_file(

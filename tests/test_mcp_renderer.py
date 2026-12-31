@@ -56,9 +56,11 @@ def test_render_masks_secrets_and_computes_idempotent_diff(tmp_path: pathlib.Pat
         },
     )
     names = [s["name"] for s in rendered["servers"]]
-    assert names == ["dev-turbo", "agy-fast", "ast-grep", "cua-driver", "aidrivenote"]
+    assert names == ["dev-turbo", "ops-bridge", "agy-fast", "ast-grep", "cua-driver", "aidrivenote"]
     dt_srv = next(s for s in rendered["servers"] if s["name"] == "dev-turbo")
     assert "DEVKIT_PYTHON=/usr/bin/python3" in dt_srv["command"]
+    ob_srv = next(s for s in rendered["servers"] if s["name"] == "ops-bridge")
+    assert "run_ops_bridge_mcp.sh" in ob_srv["command"]
 
     rendered_pw = mcp_renderer.render_mcp_catalog(
         DEVKIT_DIR / "config" / "mcp-catalog.template.json",

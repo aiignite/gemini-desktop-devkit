@@ -374,7 +374,7 @@ def _evaluate_config_contracts(
     return matched_cards, matched_companions
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Generate deterministic design preflight fact table.")
     ap.add_argument("--repo", default=".", help="Repository root")
     ap.add_argument("--files", nargs="*", default=[], help="Explicit repo-relative file paths")
@@ -382,7 +382,7 @@ def main() -> int:
     ap.add_argument("--keywords", nargs="*", default=[], help="Optional domain keywords to auto-match local skills and spec-design-index lines")
     ap.add_argument("--no-cache", action="store_true", help="Disable out-of-repo L2 preflight cache")
     ap.add_argument("--out", default="", help="Optional output markdown file")
-    ns = ap.parse_args()
+    ns = ap.parse_args(argv)
 
     repo = pathlib.Path(ns.repo).resolve()
     targets: list[str] = []

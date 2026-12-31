@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.1",
+  "db_profiles": {
+    "local": {
+      "tier": "local",
+      "engine": "postgresql",
+      "env_file": ".env",
+      "env_key": "DATABASE_URL",
+      "allow_write": true,
+      "statement_timeout_ms": 15000
+    },
+    "dev_remote": {
+      "tier": "dev_remote",
+      "engine": "postgresql",
+      "env_file": ".env",
+      "env_keys": {
+        "host": "REMOTE_DB_HOST",
+        "port": "REMOTE_DB_PORT",
+        "user": "REMOTE_DB_USER",
+        "password": "REMOTE_DB_PASSWORD",
+        "database": "REMOTE_DB_NAME"
+      },
+      "allow_write": true,
+      "statement_timeout_ms": 15000
+    },
+    "prod_ro": {
+      "tier": "prod_ro",
+      "engine": "postgresql",
+      "env_file": ".env.prod",
+      "env_key": "PROD_READONLY_DATABASE_URL",
+      "allow_write": false,
+      "statement_timeout_ms": 10000
+    }
+  },
+  "http_allowlist": {
+    "local_hosts": ["127.0.0.1", "localhost", "::1"],
+    "internal_hosts": [],
+    "readonly_domains": ["pypi.org", "registry.npmjs.org", "api.github.com", "docs.python.org"],
+    "allow_post_domains": [],
+    "auth_profiles": {},
+    "allowed_download_dirs": ["~/.gemini/tasks", "/tmp"]
+  },
+  "ssh_profiles": {},
+  "net_exec_profiles": {
+    "local_dev": {
+      "allowed_executables": ["pytest", "python", "python3", "alembic", "npm", "npx", "node", "pip", "pip3", "uv", "pg_isready"],
+      "denied_patterns": ["rm -rf", "DROP DATABASE", "git push --force", "curl ", "wget ", "nc "],
+      "allowed_extra_roots": ["~/.gemini/tasks", "/tmp"],
+      "default_env": {}
+    }
+  },
+  "service_probe": {
+    "default_ports": [5432, 6379, 8000, 3000, 5173],
+    "allowed_log_dirs": [".runtime-logs", "logs", "backend/logs", "~/.gemini-devkit/logs"]
+  },
+  "audit_log": "~/.gemini-devkit/logs/ops-bridge-audit.jsonl"
+}

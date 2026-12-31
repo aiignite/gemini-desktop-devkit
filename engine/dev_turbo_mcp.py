@@ -241,19 +241,27 @@ def dev_audit_pack(
 
 
 @mcp.tool(
-    description="Pack multi-file outlines, line slices ('a.ts:10-90'), and ripgrep matches (<=32KB).",
+    description="Pack multi-file outlines (set outline_only=True for fast quick_outline), line slices ('a.ts:10-90'), and ripgrep matches (<=32KB).",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_pack_slices(
     files: list[str] | None = None,
     slices: list[str] | None = None,
     grep: str = "",
+    outline_only: bool = False,
     repo_dir: str = "",
     max_chars: int = 32000,
 ) -> str:
     dev_turbo, _ = _engines()
     repo = _resolve_repo(repo_dir)
-    return dev_turbo.pack_slices(repo, files=files or [], slices=slices or [], grep=grep, max_chars=max_chars)
+    return dev_turbo.pack_slices(
+        repo,
+        files=files or [],
+        slices=slices or [],
+        grep=grep,
+        max_chars=max_chars,
+        outline_only=outline_only,
+    )
 
 
 @mcp.tool(
@@ -301,6 +309,7 @@ def dev_ast_patch(
     dry_run: bool = False,
     best_effort: bool = False,
     allowed_files: list[str] | None = None,
+    expected_sha256: dict[str, str] | None = None,
     run_verify: bool = False,
     verify_pytest: str = "",
     verify_vitest: str = "",
@@ -309,7 +318,14 @@ def dev_ast_patch(
 ) -> dict[str, Any]:
     dev_turbo, patch_engine = _engines()
     repo = _resolve_repo(repo_dir)
-    res = patch_engine.apply_ast_or_hunk_specs(repo, edits, dry_run=dry_run, best_effort=best_effort, allowed_files=allowed_files)
+    res = patch_engine.apply_ast_or_hunk_specs(
+        repo,
+        edits,
+        dry_run=dry_run,
+        best_effort=best_effort,
+        allowed_files=allowed_files,
+        expected_sha256=expected_sha256,
+    )
     should_verify = (
         not dry_run
         and (res.get("ok") or res.get("partial_ok"))
@@ -568,6 +584,7 @@ def dev_apply_patch(
     dry_run: bool = False,
     validate_syntax: bool = True,
     allowed_files: list[str] | None = None,
+    partial_ok: bool = False,
     repo_dir: str = "",
 ) -> dict[str, Any]:
     v2 = _v2()
@@ -577,6 +594,7 @@ def dev_apply_patch(
         dry_run=dry_run,
         validate_syntax=validate_syntax,
         allowed_files=allowed_files,
+        partial_ok=partial_ok,
     )
 
 
@@ -737,9 +755,9 @@ def dev_snapshot_pack(
 
 @mcp.tool(
     description=(
-        "1-second <=26KB deterministic inline shard packer for Cloud Review/Audit "
+        "Fast <=26KB deterministic inline shard packer for Cloud Review/Audit "
         "(mode='auto'|'diff'|'audit', auto HEAD~1..HEAD fallback + fail-closed empty guard) "
-        "and Wave-1 Parallel Workers (mode='worker', disjoint Owned Files + JSON dev_ast_patch return protocol)."
+        "and Wave-1 Parallel Workers (mode='worker', optional focus_symbols slicing for oversized files + JSON dev_ast_patch protocol)."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
@@ -752,6 +770,7 @@ def dev_inline_shards(
     workspace_dir: str = "",
     mode: str = "auto",
     task_summary: str = "",
+    focus_symbols: list[str] | None = None,
     repo_dir: str = "",
 ) -> dict[str, Any]:
     return _batch().run_inline_review_shards(
@@ -764,6 +783,7 @@ def dev_inline_shards(
         workspace_dir=workspace_dir,
         mode=mode,
         task_summary=task_summary,
+        focus_symbols=focus_symbols,
     )
 
 

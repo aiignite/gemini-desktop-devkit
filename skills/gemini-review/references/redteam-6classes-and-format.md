@@ -1,4 +1,4 @@
-# 6 Adversarial Red-Team Failure Classes & Report Format
+# 6 Adversarial Red-Team Failure Classes, 5-Rung Evidence Ladder & Report Format
 
 Shared authoritative reference for `gemini-review` (diff, spec, and audit modes). Priority order: **correct -> safe -> holds under load -> tested -> fast -> lean**.
 
@@ -40,22 +40,35 @@ Shared authoritative reference for `gemini-review` (diff, spec, and audit modes)
    - **Doc-vs-Code Parity**: Verify on-disk counts (migrations, matrices, file LOC, CI wiring, seeded defaults) against any doc/spec claiming `implemented`;
    - Un-migrated copy-paste packages that should delegate to a shared SDK, dead classes (`0` callers), duplicate agent/backend algorithms, or fragile `sys.path.insert` cross-container imports.
 
-## 2. Four-Part Finding & Verdict Output Template
+## 2. Blast-Radius 5-Rung Evidence Ladder & Falsification Gate
+
+Listing direct `git grep` callers is not enough—a convincing prose writeup sounds plausible even when wrong. Identify the 1–2 load-bearing facts the change's safety depends on beyond the diff (implicit shared transactions, serializer/DTO coercion, ORM cascades/soft-delete FKs, route evaluation order, RBAC middleware scoping) and push each claim as far down this ladder as is cheap:
+
+1. **Rung 1 — Unbacked Assertion (`Worthless -> DROP`)**: Pure suspicion, style nit, or "could fail if future code changes" with no `file:line` or execution. Never report.
+2. **Rung 2 — Exact `file:line` & Contract Sighting (`[Rung 2 — Static]`)**: Concrete AST/signature/schema mismatch verified directly against source (`UNDEFINED_NAME`, missing decorator, wrong kwarg vs. frozen callee).
+3. **Rung 3 — Traced Reachability Path (`[Rung 3 — Traced]`)**: Full caller -> entrypoint -> state walkthrough proving no upstream validation or guard intercepts the bad state.
+4. **Rung 4 — Executed Minimal Probe (`[Rung 4 — Proven]`, Preferred for `Must fix` & Blast Radius)**: A fast read-only one-liner (`python3 -c` importing the real library/service/router) or targeted test run via `dev_run_checks` that calls the exact function/route and fails loud (leaving the working tree untouched).
+5. **Rung 5 — Live App / Full-Stack Reproduction (`[Rung 5 — App Repro]`)**: Reproduced end-to-end against mounted `app.main:app`, real DB transaction, or UI harness.
+
+- **Interrogate Falsification Rule**: Whenever local runtime access is available (`@lead` on Mac or `--cloud-testable` snapshot), run a Rung 4/5 probe on contested or high-severity hypotheses before locking `Verdict: Hold`. If the run proves the failure cannot occur, **drop the finding** and count it in `Dropped / Falsified`—zero speculative padding.
+
+## 3. Four-Part Finding & Verdict Output Template
 
 Write in plain, direct language matching the user's query language:
 1. **Opening (2-3 sentences)**: What the change/module does + the target production load ($N_{\text{target}}$) assumed (plus a compact subsystem readiness table when reviewing multi-module suites).
 2. **Ranked Findings (`1..20`, grouped into `Must fix` / `Should fix` / `Nice to have`, skip empty groups)**:
-   Each finding MUST include exact `file:line` coordinates and 4 crisp parts:
+   Each finding MUST include exact `file:line` coordinates, `[Rung 2..5]` evidence tag, and 4 crisp parts:
    - **这是什么 / What this is**
-   - **问题 / Problem** (concrete input/state -> exact crash, breach, or wrong output)
+   - **问题 / Problem** (concrete input/state -> exact crash, breach, or wrong output; include exact probe command + observed output when Rung 4/5)
    - **修复 / Fix** (minimal code change; prefer deleting code)
    - **不修后果 / If we skip it**
 3. **Closing Footer**:
    - **Verdict**: Ship or hold + ordered remediation sequence (and whether spec status must stay `ready`/`in-progress`).
+   - **Dropped / Falsified**: Count of candidate hypotheses ruled out by Rung 3–5 checks (or `"0"`), and why.
    - **Lean**: Estimated lines / duplicate files removable without new dependencies.
-   - **Not checked**: Hardware, OS, or live-DB gates that could not be executed locally.
+   - **Not checked**: Hardware, OS, or live-DB gates that could not be executed locally (state highest rung reached).
 
-## 3. Concurrent Audit/Review Subagent KV-Cache Shared-Prefix Template
+## 4. Concurrent Audit/Review Subagent KV-Cache Shared-Prefix Template
 
 When dispatching `>= 2` concurrent Cloud read-only audit/review tracks, keep the leading block **byte-identical** across all sibling prompts and place Track/Scope differences at the **bottom** so sibling subagents share Prompt Prefix KV-Cache:
 
@@ -63,8 +76,8 @@ When dispatching `>= 2` concurrent Cloud read-only audit/review tracks, keep the
 [SHARED PREFIX — KEEP BYTE-IDENTICAL ACROSS CONCURRENT TRACKS]
 Shared Snapshot URI (uploaded once by Mac-connected parent via `client:view_file(AsUri=true)`): `<contrib://...>`
 Step 1: Unpack or read `<contrib://...>` inside your own Cloud VM `/working_dir/<your_conv_id>/` (pure-Cloud subagents have no Mac mount and may run `execute_bash` freely).
-Step 2: Hunt all 6 failure classes (Broken Seams/F821, Security/RBAC/Fail-Open, Production Fakery/Stubs, DB Schema/Multi-Worker, Scale/Event-Loop, Fake-Green Tests) within `<= 15` steps (run bundled `.snapshot_meta/_ast_probes.py` if present).
-Output Cap: Return ONLY ranked findings (`file:line` + 4-part summary) strictly `<= 4 KB` (`<= 1,500` words).
+Step 2: Hunt all 6 failure classes (Broken Seams/F821, Security/RBAC/Fail-Open, Production Fakery/Stubs, DB Schema/Multi-Worker, Scale/Event-Loop, Fake-Green Tests) within `<= 15` steps (run bundled `.snapshot_meta/_ast_probes.py` and Rung-4 Python probes if present; drop Rung-1 speculation).
+Output Cap: Return ONLY ranked findings (`file:line` + `[Rung 2..5]` + 4-part summary + Dropped count) strictly `<= 4 KB` (`<= 1,500` words).
 
 [TRACK-SPECIFIC ASSIGNMENT]
 Track / Scope: <Track A Backend/Security | Track B Frontend/Tests | Domain X>

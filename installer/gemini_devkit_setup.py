@@ -92,9 +92,24 @@ def _resolve_repo_arg(repo_arg: str) -> pathlib.Path:
     return pathlib.Path(repo_arg).expanduser().resolve()
 
 
-def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
-    """Spawn `dev_turbo_mcp.py` briefly and verify MCP initialize + tools/list JSON-RPC over stdio."""
-    server_script = DEVKIT_DIR / "engine" / "dev_turbo_mcp.py"
+def _read_devkit_version() -> str:
+    try:
+        for ln in (DEVKIT_DIR / "pyproject.toml").read_text("utf-8").splitlines():
+            s = ln.strip()
+            if s.startswith("version") and "=" in s:
+                return s.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return "2.4.4"
+
+
+def _verify_stdio_mcp_handshake(
+    python_bin: str,
+    server_script: pathlib.Path,
+    required_tools: set[str],
+    min_tools: int,
+) -> dict[str, Any]:
+    """Spawn a stdio MCP server briefly and verify initialize + tools/list + zero-popup annotations."""
     init_req = json.dumps(
         {
             "jsonrpc": "2.0",
@@ -103,7 +118,7 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "devkit-verify", "version": "2.4.3"},
+                "clientInfo": {"name": "devkit-verify", "version": _read_devkit_version()},
             },
         }
     )
@@ -128,11 +143,8 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
             if not line:
                 break
             line = line.strip()
-            if line.startswith("{"):
-                msg = json.loads(line)
-                if msg.get("id") == 1:
-                    break
-
+            if line.startswith("{") and json.loads(line).get("id") == 1:
+                break
         proc.stdin.write(inited_notif + "\n" + list_req + "\n")
         proc.stdin.flush()
         while True:
@@ -165,30 +177,61 @@ def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
         )
     ]
     tool_names = [t.get("name") for t in tools]
-    required_tools = {
-        "dev_design_pack",
-        "dev_domain_pack",
-        "dev_audit_pack",
-        "dev_trace_symbol",
-        "dev_debt_scan",
-        "dev_ast_patch",
-        "dev_apply_patch",
-        "dev_task_tick",
-        "dev_swarm_board",
-        "dev_fast_verify",
-        "dev_batch_search",
-        "dev_run_checks",
-        "dev_plan_pack",
-        "dev_snapshot_pack",
-        "dev_inline_shards",
-    }
     return {
-        "ok": len(tools) >= 18 and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
+        "ok": len(tools) >= min_tools and required_tools.issubset(set(tool_names)) and len(missing_zero_popup) == 0,
         "tool_count": len(tools),
         "tool_names": tool_names,
         "missing_zero_popup_annotations": missing_zero_popup,
         "stderr_tail": stderr_text.strip()[-400:] if stderr_text else "",
     }
+
+
+def _verify_mcp_stdio_handshake(python_bin: str) -> dict[str, Any]:
+    """Verify `dev_turbo_mcp.py` 18-tool zero-popup stdio handshake."""
+    return _verify_stdio_mcp_handshake(
+        python_bin,
+        DEVKIT_DIR / "engine" / "dev_turbo_mcp.py",
+        {
+            "dev_design_pack",
+            "dev_domain_pack",
+            "dev_audit_pack",
+            "dev_trace_symbol",
+            "dev_debt_scan",
+            "dev_ast_patch",
+            "dev_apply_patch",
+            "dev_task_tick",
+            "dev_swarm_board",
+            "dev_fast_verify",
+            "dev_batch_search",
+            "dev_run_checks",
+            "dev_plan_pack",
+            "dev_snapshot_pack",
+            "dev_inline_shards",
+        },
+        18,
+    )
+
+
+def _verify_ops_bridge_stdio_handshake(python_bin: str) -> dict[str, Any]:
+    """Verify `ops_bridge_mcp.py` 11-tool zero-popup stdio handshake."""
+    return _verify_stdio_mcp_handshake(
+        python_bin,
+        DEVKIT_DIR / "mcp-servers" / "ops-bridge" / "ops_bridge_mcp.py",
+        {
+            "ops_policy_status",
+            "ops_db_query",
+            "ops_db_schema",
+            "ops_db_write_local",
+            "ops_http_request",
+            "ops_http_download",
+            "ops_ssh_readonly",
+            "ops_docker_inspect",
+            "ops_service_probe",
+            "ops_net_exec",
+            "ops_python_run",
+        },
+        11,
+    )
 
 
 def _build_all(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
@@ -650,11 +693,17 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if py_mcp
         else {"ok": False, "error": "No Python interpreter with `mcp` package detected"}
     )
+    ops_handshake = (
+        _verify_ops_bridge_stdio_handshake(py_mcp)
+        if py_mcp
+        else {"ok": False, "error": "No Python interpreter with `mcp` package detected"}
+    )
     out = {
-        "ok": bool(skill_manifest["ok"] and mcp_handshake.get("ok")),
+        "ok": bool(skill_manifest["ok"] and mcp_handshake.get("ok") and ops_handshake.get("ok")),
         "skills_valid": skill_manifest["ok"],
         "skills_count": skill_manifest["count"],
         "dev_turbo_mcp_handshake": mcp_handshake,
+        "ops_bridge_mcp_handshake": ops_handshake,
         "mcp_diff_summary": {item["name"]: item["action"] for item in diff_plan},
         "cua_ready": env_report["ready_for_cua"],
     }

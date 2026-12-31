@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import json
 import pathlib
@@ -10,6 +11,62 @@ import types
 from typing import Any
 
 _CACHED_MOD: types.ModuleType | None = None
+
+
+def extract_sliced_worker_source(src: str, rel: str, focus_symbols: list[str] | None, max_bytes: int) -> str | None:
+    """Compress oversized files into imports + AST outline + verbatim target symbol windows for Mode B workers."""
+    if not focus_symbols:
+        return None
+    wanted = {s.strip() for s in focus_symbols if s.strip()}
+    if not wanted:
+        return None
+    lines = src.splitlines()
+    ranges: list[tuple[int, int]] = []
+    outline_lines: list[str] = []
+
+    if rel.endswith(".py"):
+        try:
+            tree = ast.parse(src)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+                    outline_lines.append(f"# L{node.lineno}-L{end_ln}: {node.name}")
+                    if node.name in wanted:
+                        ranges.append((max(1, node.lineno - 3), min(len(lines), end_ln + 3)))
+                    elif isinstance(node, ast.ClassDef):
+                        for item in node.body:
+                            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in wanted:
+                                iend = getattr(item, "end_lineno", item.lineno) or item.lineno
+                                ranges.append((max(1, item.lineno - 3), min(len(lines), iend + 3)))
+        except SyntaxError:
+            pass
+
+    if not ranges:
+        for idx, ln in enumerate(lines, 1):
+            if any(sym in ln for sym in wanted):
+                ranges.append((max(1, idx - 30), min(len(lines), idx + 50)))
+                if len(ranges) >= 4:
+                    break
+    if not ranges:
+        return None
+
+    merged: list[tuple[int, int]] = []
+    for s, e in sorted(ranges):
+        if merged and s <= merged[-1][1] + 5:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+
+    parts: list[str] = []
+    head_end = min(35, len(lines))
+    if merged[0][0] > head_end:
+        parts.append("\n".join(lines[:head_end]))
+    if outline_lines:
+        parts.append("# --- AST OUTLINE ---\n" + "\n".join(outline_lines[:40]))
+    for s, e in merged:
+        parts.append(f"# --- VERBATIM LINES {s}-{e} ---\n" + "\n".join(lines[s - 1 : e]))
+    sliced = "\n\n".join(parts).rstrip()
+    return sliced if len(sliced.encode("utf-8")) <= max_bytes else None
 
 
 def _load_packer_module() -> tuple[types.ModuleType | None, str]:
@@ -42,6 +99,7 @@ def run_inline_shards(
     workspace_dir: str = "",
     mode: str = "auto",
     task_summary: str = "",
+    focus_symbols: list[str] | None = None,
 ) -> dict[str, Any]:
     """Pack 1..3 strictly <=max_kb UTF-8 inline shards (review/audit/worker) without sys.path mutation."""
     eng_dir = str(pathlib.Path(__file__).resolve().parent)
@@ -74,6 +132,7 @@ def run_inline_shards(
         workspace_dir=workspace_dir,
         mode=mode,
         task_summary=task_summary,
+        focus_symbols=focus_symbols,
     )
 
 
@@ -86,6 +145,7 @@ def register_subcommand(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--files", nargs="*", default=None)
     p.add_argument("--contracts", default="")
     p.add_argument("--task-summary", default="")
+    p.add_argument("--focus-symbols", nargs="*", default=None)
     p.add_argument("--max-kb", type=int, default=26)
     p.add_argument("--shards", type=int, default=3)
     p.add_argument("--workspace-dir", default="")
@@ -107,6 +167,7 @@ def dispatch_subcommand(args: argparse.Namespace, repo: pathlib.Path) -> int | N
         workspace_dir=args.workspace_dir,
         mode=args.mode,
         task_summary=args.task_summary,
+        focus_symbols=args.focus_symbols,
     )
     if args.json or not res.get("ok"):
         print(json.dumps(res, ensure_ascii=False, indent=2))

@@ -15,7 +15,7 @@ Bespoke frontend engineering skill pairing disciplined UI craftsmanship with Gem
 When building or significantly redesigning UI in a runnable frontend project:
 1. **Build & Incremental Type-Check First**: Run incremental `npx tsc --noEmit --incremental --tsBuildInfoFile /tmp/devkit-tsc.tsbuildinfo` and targeted `vitest run` via `dev_run_checks` MCP (CLI fallback if MCP unavailable).
 2. **Capture Real Rendered Screenshots**:
-   - If a dev/preview server and Playwright/Chromium are available locally (or headless browser in Cloud VM for standalone HTML), capture desktop (`1440x900`) and mobile/narrow (`390x844`) PNG screenshots into `$GEMINI_WORKSPACE_DIR/ui_check/`.
+   - Probe local dev/preview servers fast via `ops_service_probe(action="ports")` / `ops_http_request` before capturing desktop (`1440x900`) and mobile/narrow (`390x844`) PNG screenshots into `$GEMINI_WORKSPACE_DIR/ui_check/` (using local Playwright/Chromium or headless Cloud VM browser for standalone HTML).
 3. **Multimodal Visual Critique (Gemini Native Strength + KV-Cache Hygiene)**:
    - In short sessions (`< 100k` tokens), inspect `<= 2` key PNGs directly via `client:view_file(AbsolutePath=..., AsUri=true)`. In long coding sessions (`> 100k` tokens) or bulk multi-page screenshot QA, delegate visual inspection to a read-only Cloud subagent returning text-only findings to avoid multimodal KV-cache invalidation and 3–7× TTFT spikes. Explicitly check:
      - Layout alignment, clipping, horizontal overflow, z-index/modal stacking

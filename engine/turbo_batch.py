@@ -9,7 +9,10 @@ snapshots, and seam verification in-process without cold Python forks or `Checki
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import fnmatch
+import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -18,8 +21,23 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import types
 from typing import Any
+
+_SCRIPT_MOD_CACHE: dict[str, types.ModuleType] = {}
+_INPROC_IO_LOCK = threading.Lock()
+
+
+def _smart_truncate_output(text: str, cap: int = 3200) -> str:
+    """Keep 35% head (first failure/traceback) + 65% tail (summary) on long failed outputs."""
+    if len(text) <= cap:
+        return text
+    head_len = max(256, int(cap * 0.35))
+    tail_len = max(256, cap - head_len - 48)
+    omitted = len(text) - head_len - tail_len
+    return f"{text[:head_len]}\n... [TRUNCATED {omitted} chars] ...\n{text[-tail_len:]}"
 
 READONLY_GIT_SUBCMDS = frozenset({
     "status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "grep", "tag", "describe",
@@ -78,6 +96,25 @@ def _run_one_query(repo: pathlib.Path, idx: int, q: dict[str, Any], rg_bin: str 
     if qtype == "glob":
         matched: list[str] = []
         base_dir = search_root if search_root.is_dir() else repo
+        if rg_bin:
+            cmd = [rg_bin, "--files", "--color=never", "--glob", pattern]
+            for ig in sorted(DEFAULT_SKIP_DIRS):
+                cmd.extend(["--glob", f"!{ig}/**"])
+            r = subprocess.run(cmd, cwd=str(base_dir), capture_output=True, text=True, timeout=15)
+            repo_res = repo.resolve()
+            for raw_ln in sorted(r.stdout.splitlines()):
+                rel_s = raw_ln.strip()
+                if not rel_s:
+                    continue
+                fp = (base_dir / rel_s).resolve()
+                try:
+                    matched.append(str(fp.relative_to(repo_res)).replace("\\", "/"))
+                except ValueError:
+                    continue
+                if len(matched) >= max_results:
+                    break
+            body = "\n".join(matched) if matched else "(no matches)"
+            return idx, f"## Query {idx} [glob] {pattern}\n{body}"
         for root, dirs, files in os.walk(base_dir):
             dirs[:] = sorted(d for d in dirs if d not in DEFAULT_SKIP_DIRS)
             for fname in sorted(files):
@@ -218,7 +255,7 @@ def run_parallel_checks(
                 last_ln = raw_out.splitlines()[-1][:140] if raw_out else "OK"
                 shown = last_ln
             else:
-                shown = raw_out[-2400:] if len(raw_out) > 2400 else raw_out
+                shown = _smart_truncate_output(raw_out, 3200)
             return idx, {
                 "name": name,
                 "ok": ok,
@@ -257,10 +294,38 @@ def run_parallel_checks(
 
 
 def _run_skill_script(script_rel: str, argv: list[str], cwd: pathlib.Path, timeout_sec: int = 60) -> tuple[int, str]:
+    """Run a devkit Python script in-process via cached importlib module (zero cold Python fork)."""
     devkit_root = pathlib.Path(__file__).resolve().parent.parent
     script_fp = devkit_root / script_rel
     if not script_fp.is_file():
         return 2, f"Script not found: {script_fp}"
+    try:
+        mod = _SCRIPT_MOD_CACHE.get(script_rel)
+        if mod is None:
+            with _INPROC_IO_LOCK:
+                mod = _SCRIPT_MOD_CACHE.get(script_rel)
+                if mod is None:
+                    mod_name = "_devkit_script_" + re.sub(r"[^a-zA-Z0-9_]+", "_", script_rel)
+                    spec = importlib.util.spec_from_file_location(mod_name, script_fp)
+                    if spec is not None and spec.loader is not None:
+                        loaded = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(loaded)
+                        _SCRIPT_MOD_CACHE[script_rel] = loaded
+                        mod = loaded
+        main_fn = getattr(mod, "main", None) if mod is not None else None
+        if callable(main_fn):
+            buf_out = io.StringIO()
+            buf_err = io.StringIO()
+            with _INPROC_IO_LOCK, contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+                rc_raw = main_fn(argv)
+            rc = 0 if rc_raw is None else int(rc_raw)
+            out = buf_out.getvalue().strip()
+            err = buf_err.getvalue().strip()
+            return rc, (out + ("\n" + err if err else "")).strip()
+    except SystemExit as exc:
+        return (exc.code if isinstance(exc.code, int) else 1), ""
+    except Exception:
+        pass
     r = subprocess.run([sys.executable, str(script_fp), *argv], cwd=str(cwd), capture_output=True, text=True, timeout=timeout_sec)
     out = (r.stdout or "").strip()
     err = (r.stderr or "").strip()
@@ -387,6 +452,7 @@ def run_inline_review_shards(
     workspace_dir: str = "",
     mode: str = "auto",
     task_summary: str = "",
+    focus_symbols: list[str] | None = None,
 ) -> dict[str, Any]:
     """Pack 1..3 strictly <=max_kb UTF-8 inline shards (review/audit/worker) in-process via persistent MCP (<1s)."""
     import inline_shards
@@ -401,6 +467,7 @@ def run_inline_review_shards(
         workspace_dir=workspace_dir,
         mode=mode,
         task_summary=task_summary,
+        focus_symbols=focus_symbols,
     )
 
 
@@ -423,4 +490,4 @@ def run_seam_verify(
     if stable_output:
         argv.append("--stable-output")
     rc, output = _run_skill_script("skills/gemini-workspace/scripts/verify_seams_and_gates.py", argv, repo, timeout_sec=60)
-    return {"ok": rc == 0, "returncode": rc, "output": output[-3000:]}
+    return {"ok": rc == 0, "returncode": rc, "output": _smart_truncate_output(output, 3200)}

@@ -2,20 +2,22 @@
 
 Keep standard blueprints `<= 350` lines (`<= 450` lines for two-wave `> 15`-file volumes). Use delta tables and AST-frozen signatures from `scripts/freeze_signatures.py` rather than pasting full source files:
 
-1. **Header, Target Load ($N_{\text{target}}$) & Decisions (`D1..Dn`)**:
+1. **Header, Target Load ($N_{\text{target}}$), Dual-Shape Comparison & Decisions (`D1..Dn`)**:
    - `> 版本: 1.0 | 日期: YYYY-MM-DD | 状态: ready | 适用范围: ...`
    - Explicit $N_{\text{target}}$ (concurrent users, Gunicorn workers, file sizes, data cardinalities).
+   - **Dual Data-Shape Gate (`Shape A vs Shape B`)**: For stateful, schema, or cross-module changes (`>= 4` files), compare 2 candidate shapes in a compact 2-row table (`Shape | State & Table Owner | Call Boundary & Caller Coupling | Legacy Subtraction / Migration Cost | Verdict`) and lock the single-owner shape where callers know least and dead paths/wrappers are deleted rather than layered over.
 
 2. **Current State Audit & 3-Hop Seam Matrix (`F01..Fn`)**:
    - Exact `file:line` evidence, all upstream callers & default arguments, occupied routes on shared prefixes, active hub/compliance-gate targets, and priority.
 
-3. **Data Model, Index Leading-Column & Stateless Storage Contract**:
+3. **Data Model, Domain State Encoding, Index Leading-Column & Stateless Storage Contract**:
+   - **Domain & Type Discipline**: Encode branching workflows and invariants in explicit structures (typed state machine / transition table / discriminated union / DB check or partial unique index) so illegal states are unrepresentable—never scatter implicit boolean flags across services.
    - Target table prefix check + 1:1 ORM-to-Alembic single-head column delta (`upgrade()` & `downgrade()`; zero edits to unrelated sibling tables).
    - Existing B-tree/GIN index leading-column check + `.limit(...)` bounds + non-deferrable PostgreSQL FK write order.
    - Multi-worker state stored in PostgreSQL/Redis with TTL reaper (ban module-level Python `dict` stores); `64 KB` / `4 MB` streaming to `doc_documents` + `.part` atomic rename (never store large blobs/Base64 in JSONB).
 
 4. **Frozen Call-Signature, RBAC & Trust-Boundary Contract**:
-   - **Verbatim Signature Table**: Exact Python/TS signatures from `freeze_signatures.py` for shared SDKs, `<Domain>ModuleAPI + DTO`, and existing `*ImportService` / compliance callees.
+   - **Verbatim Signature Table**: Exact Python/TS signatures from `freeze_signatures.py` for shared SDKs, `<Domain>ModuleAPI + DTO`, and existing `*ImportService` / compliance callees (migrating internal callers and deleting superseded internal APIs in one wave when feasible).
    - **RBAC & Security Table**: `require_permission(...)` + ownership/IDOR check + DB-queried baseline status (`draft` vs. `released`) per route; accurate `writes_db` + `required_permission` per AI tool; Header-only long-lived tokens; single-purpose HMAC tokens with expiry; strict Pydantic models (`Path.resolve().is_relative_to(root)`, URL/identifier allowlists, zero raw `Body()` dicts).
 
 5. **Frontend `camelCase` DTO Delta**:

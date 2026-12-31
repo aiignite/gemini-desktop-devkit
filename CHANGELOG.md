@@ -2,6 +2,29 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.4.4] - 2026-12-31
+
+### Added — `ops-bridge` 11-Tool Zero-Popup Ops & Network MCP (`mcp-servers/ops-bridge/`)
+- **Policy-Gated Ops & Network MCP Server (`mcp-servers/ops-bridge/`)**:
+  - Added 11-tool `ops-bridge` MCP (`ops_policy_status`, `ops_db_query`, `ops_db_schema`, `ops_db_write_local`, `ops_http_request`, `ops_http_download`, `ops_ssh_readonly`, `ops_docker_inspect`, `ops_service_probe`, `ops_net_exec`, `ops_python_run`) with declarative `.gemini-ops-policy.json` allowlists, secret vault/redaction, and JSONL audit logging.
+  - Added fail-closed `POLICY_ERROR` gating across all 10 execution tools whenever policy JSON fails to parse or validate.
+  - Added PG read-only connection pooling with 1× stale-socket auto-reconnect, `SAVEPOINT sp_alembic` privilege isolation in `ops_db_schema`, `force_refresh` + automatic schema cache invalidation on local DB writes and `alembic` migrations, and optional `save_to` spill-to-workspace for large `ops_db_query` / `ops_http_request` payloads.
+  - Added `examples/ops-policy.example.json`, `docs/ops-bridge-mcp-blueprint.{md,html}`, and `tests/test_ops_bridge_mcp.py`.
+- **Launcher Hardening & Skill Budget Alignment**:
+  - Added `SAFE_HOME` fallback and boot diagnostics to `engine/run_dev_turbo_mcp.sh` and `mcp-servers/ops-bridge/run_ops_bridge_mcp.sh` for GUI hosts launching with empty `HOME`.
+  - Integrated `ops-bridge` Turn-1 expansion and `save_to` spill guidance into `skills/gemini-workspace/SKILL.md` while maintaining `< 6,500 B` size budget and `dev-turbo/dev_turbo` compatibility.
+
+### Improved — Dual-Plane (Cloud VM ↔ Mac) Execution Speed, Patch Safety & Snapshot Parity
+- **True In-Process Skill Execution (`engine/turbo_batch.py` + 4 skill scripts)**:
+  - Unified `main(argv: list[str] | None = None)` across `design_preflight.py`, `freeze_signatures.py`, `pack_repo_snapshot.py`, and `verify_seams_and_gates.py`, removing the dead `inspect.signature` subprocess fallback (warm in-process calls drop to `< 1 ms`).
+- **9× Faster Explicit Sharding & Robust Diff Parsing (`pack_inline_review_shards.py`, `engine/inline_shards.py`)**:
+  - Scoped `git diff` with `-- <pathspec>` for `<= 40` explicit files (1-file latency drops from ~231 ms to ~25 ms), fixed quoted/space and ` b/` filename diff splitting, and emitted per-file 12-char `file_hashes` in `mode="worker"`.
+- **Resilient Patch & AST Merge Engine (`engine/patch_engine.py`, `dev_turbo_v2.py`, `dev_turbo_mcp.py`)**:
+  - Added `partial_ok: bool = False` Partial Quorum conflict isolation to `dev_apply_patch`, shared `normalize_rel_path()` (`./` parity across `dev_apply_patch` & `dev_ast_patch`), optional `expected_sha256` optimistic lock (enforced strictly on whole-file `content` overwrites), native byte-level CRLF preservation, `.json`/`.toml` pre-write syntax checks, and `allowed_files`-gated `"delete": true`.
+- **Cloud-Testable Snapshot & Frontend Closure (`pack_repo_snapshot.py`, `worker-prompt-template.md`)**:
+  - Added 1-hop TypeScript/React (`./`, `../`, `@/`) import closure, embedded `.snapshot_meta/callee_bodies_2hop.md` into `tar.gz`, added `diff_truncated` + 512 KB truncation marker, and auto-bundled executable `.snapshot_meta/bootstrap.sh` (auto `git init` + 0.2s `pytest`/`node` probe) for dual-plane verification split.
+- **Verification**: 109/109 tests passing, 0 `ruff` `F401/F821/F841` errors, 0 debt findings, all 9 `SKILL.md < 6,500 B` & all `.py <= 1,000 L`, 18-tool `dev-turbo` + 11-tool `ops-bridge` zero-popup handshakes green.
+
 ## [2.4.3] - 2026-12-28
 
 ### Security & Architecture Hardening — 12-Item Red-Team Remediation

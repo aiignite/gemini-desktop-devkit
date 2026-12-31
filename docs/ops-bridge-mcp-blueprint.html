@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ops-bridge 零弹窗运维与网络/数据库 MCP 架构设计蓝图</title>
+<style>
+:root { --bg:#f8fafc; --panel:#ffffff; --sidebar:#f1f5f9; --border:#e2e8f0; --text:#0f172a; --ink2:#334155; --muted:#64748b; --accent:#1d4ed8; --accent-soft:#eff6ff; --code-bg:#0f172a; --code-fg:#e2e8f0; --inline-bg:#eff6ff; --inline-fg:#1e40af; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0b1120; --panel:#111827; --sidebar:#0f172a; --border:#1e293b; --text:#f1f5f9; --ink2:#cbd5e1; --muted:#94a3b8; --accent:#60a5fa; --accent-soft:#1e293b; --code-bg:#020617; --code-fg:#e2e8f0; --inline-bg:#1e293b; --inline-fg:#93c5fd; }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin:0; padding:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif; font-size:15px; line-height:1.72; -webkit-font-smoothing:antialiased; }
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pill {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.title { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 24px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+}
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 12px;
+}
+.ft-badge { font-size: 10px; color: var(--muted); }
+.layout {
+  display: flex;
+  align-items: flex-start;
+  max-width: 1320px;
+  margin: 0 auto;
+}
+.sidebar {
+  width: 248px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: 20px 14px;
+  border-right: 1px solid var(--border);
+}
+.toc-hdr {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0 0 10px 8px;
+}
+.toc-nav { display: flex; flex-direction: column; gap: 2px; }
+.toc-nav a {
+  display: block;
+  text-decoration: none;
+  color: var(--ink2);
+  font-size: 12.5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  line-height: 1.38;
+}
+.toc-nav a:hover { background: var(--accent-soft); color: var(--accent); }
+.toc-file { font-weight: 700; color: var(--accent) !important; margin-top: 8px; }
+.toc-l2 { font-weight: 600; }
+.toc-l3 { padding-left: 18px !important; font-size: 12px !important; color: var(--muted) !important; }
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: 28px clamp(20px, 4vw, 48px) 64px;
+}
+.doc-section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: clamp(22px, 3.5vw, 40px);
+  margin-bottom: 28px;
+}
+.doc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.meta-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+.meta-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--sidebar);
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--ink2);
+}
+.fm-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.fm-pill {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+}
+.rendered-view h1 {
+  font-size: clamp(22px, 2.6vw, 28px);
+  line-height: 1.28;
+  margin: 0 0 16px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--border);
+}
+.rendered-view h2 {
+  font-size: 18.5px;
+  line-height: 1.35;
+  margin: 30px 0 12px;
+  padding-left: 11px;
+  border-left: 3.5px solid var(--accent);
+}
+.rendered-view h3 { font-size: 15.5px; margin: 20px 0 8px; color: var(--ink2); }
+.rendered-view h4 { font-size: 14.5px; margin: 16px 0 6px; }
+.rendered-view p { margin: 0 0 12px; color: var(--ink2); }
+.rendered-view ul, .rendered-view ol { margin: 4px 0 14px; padding-left: 22px; }
+.rendered-view li { margin: 5px 0; color: var(--ink2); }
+.rendered-view li > ul, .rendered-view li > ol { margin: 6px 0 6px; }
+.rendered-view hr { border: none; border-top: 1px solid var(--border); margin: 24px 0; }
+.task-item { list-style: none; margin-left: -18px; display: flex; align-items: flex-start; gap: 8px; }
+.chk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 11px;
+  flex-shrink: 0;
+  margin-top: 4px;
+  font-weight: 700;
+}
+.chk-done { background: #dcfce7; color: #15803d; }
+.chk-wip { background: #dbeafe; color: #1d4ed8; }
+.chk-todo { background: var(--sidebar); color: var(--muted); }
+.rendered-view code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--inline-bg);
+  color: var(--inline-fg);
+  padding: 1.5px 5.5px;
+  border-radius: 4px;
+}
+.math-expr {
+  font-family: "Cambria Math", "STIX Two Math", Georgia, serif;
+  font-size: 14.5px;
+  background: var(--sidebar);
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.math-block {
+  margin: 14px 0;
+  padding: 12px 16px;
+  background: var(--sidebar);
+  border-radius: 8px;
+  text-align: center;
+}
+.file-ref {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+}
+.code-wrap {
+  position: relative;
+  margin: 14px 0 18px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--code-bg);
+}
+.code-lang {
+  position: absolute;
+  top: 7px;
+  right: 12px;
+  font-size: 10.5px;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+.code-wrap pre {
+  margin: 0;
+  padding: 15px 18px;
+  overflow-x: auto;
+  color: var(--code-fg);
+  font-size: 12.5px;
+  line-height: 1.58;
+}
+.code-wrap code { background: transparent; color: inherit; padding: 0; }
+.flow-diagram {
+  margin: 16px 0 22px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--sidebar);
+}
+.flow-caption {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+.flow-grid { display: flex; flex-direction: column; gap: 8px; }
+.flow-edge {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) auto minmax(160px, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.flow-node {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  padding: 8px 11px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.flow-node-dst { border-left-color: #0f766e; }
+.flow-id {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+.flow-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  color: var(--muted);
+}
+.flow-cond {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+  margin-bottom: 2px;
+}
+.flow-line { font-size: 16px; font-weight: 700; color: var(--accent); line-height: 1; }
+.table-wrap {
+  overflow-x: auto;
+  margin: 14px 0 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { background: var(--sidebar); font-weight: 600; color: var(--text); }
+tr:last-child td { border-bottom: none; }
+blockquote {
+  margin: 14px 0;
+  padding: 10px 15px;
+  border-left: 3.5px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0 8px 8px 0;
+}
+a { color: var(--accent); }
+@media (max-width: 900px) {
+  .layout { flex-direction: column; }
+  .sidebar {
+    position: static;
+    width: 100%;
+    max-height: none;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+  }
+  .flow-edge { grid-template-columns: 1fr; }
+  .flow-arrow { flex-direction: row; gap: 6px; justify-content: flex-start; }
+}
+.md-figure { margin: 18px 0; padding: 12px; background: #fff; border: 1px solid var(--border); border-radius: 10px; text-align: center; box-shadow: 0 2px 8px rgba(15,23,42,.05); }
+.md-figure img { max-width: 100%; height: auto; border-radius: 6px; display: block; margin: 0 auto; }
+.md-figure figcaption { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="title-wrap">
+    <span class="pill">架构与报告视图</span>
+    <span class="title">ops-bridge 零弹窗运维与网络/数据库 MCP 架构设计蓝图</span>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar"><div class="toc-hdr">章节导航</div><nav class="toc-nav"><a class="toc-l2" href="#f0-h2">1. 目标、设计边界与待确认决策 (D1..D4)</a><a class="toc-l3" href="#f0-h3">1.1 核心痛点与架构定位</a><a class="toc-l3" href="#f0-h4">1.2 目标负载 ($N{\text{target}}$)</a><a class="toc-l3" href="#f0-h5">1.3 待确认决策 (D1..D4)</a><a class="toc-l2" href="#f0-h6">2. 现状审计与 3-Hop 接入点矩阵 (F01..F06)</a><a class="toc-l2" href="#f0-h7">3. 架构分层与安全信任边界（Defense-in-Depth）</a><a class="toc-l3" href="#f0-h8">三级环境爆炸半径硬隔离</a><a class="toc-l2" href="#f0-h9">4. 冻结工具契约（9 个零弹窗 MCP 工具签名）</a><a class="toc-l2" href="#f0-h10">5. 声明式策略文件契约（.gemini-ops-policy.json）</a><a class="toc-l2" href="#f0-h11">6. 与 gemini-desktop-devkit 现有体系的无缝整合</a><a class="toc-l2" href="#f0-h12">7. 文件归属清单 (ownedfiles) 与反同义反复 DoD 测试矩阵</a><a class="toc-l3" href="#f0-h13">7.1 文件归属（共 13 个新增/修改文件，单卷 &lt;= 20 文件）</a><a class="toc-l3" href="#f0-h14">7.2 1:1 DoD 验收测试矩阵</a><a class="toc-l2" href="#f0-h15">8. 验收与闭环命令（获批实施后执行）</a></nav></aside>
+  <main class="main">
+    <section class="doc-section" id="doc-0"><div class="doc-meta"><span class="meta-pill">Markdown 架构文档</span><span>SSOT 存储源：<code class="meta-code">ops-bridge-mcp-blueprint.md</code></span><span>188 行</span></div><article class="rendered-view"><h1 id="f0-h1"><code>ops-bridge</code> 零弹窗运维与网络/数据库 MCP 架构设计蓝图</h1>
+<blockquote>版本: 1.0 | 日期: 2026-12-29 | 状态: ready (待审批) | 适用范围: <code>packages/gemini-desktop-devkit</code>（通用化零业务硬编码）+ <code>AIIgnitePLM</code> 声明式配置样例</blockquote>
+<hr/>
+<h2 id="f0-h2">1. 目标、设计边界与待确认决策 (<code>D1..D4</code>)</h2>
+<h3 id="f0-h3">1.1 核心痛点与架构定位</h3>
+<p><code>gemini-desktop-devkit</code> v2.4.3 的 <code>dev-turbo</code>（18 工具）已彻底解决代码检索、切片、AST 改码与离线验证的弹窗问题，但 <strong>所有涉及 TCP 网络/数据库/本地服务/SSH/Docker 的操作</strong> 仍被迫回退到 <code>client:run_command(RequiresNetworkAccess=True)</code>，必然触发 <code>Gemini.app</code> 阻塞式确认弹窗（<code>运行命令 · 需要网络访问权限 · 允许 ⌘↩</code>）。</p>
+<p>本方案设计一个独立的零弹窗本地 MCP Server——<strong><code>ops-bridge</code></strong>（内置于 <code>packages/gemini-desktop-devkit/mcp-servers/ops-bridge/</code>），通过 <strong><code>ZERO_POPUP_ANNOTATIONS</code> + 进程内确定性策略引擎（Policy Engine）+ 密钥脱敏器 + 审计账本</strong>，在安全边界内接管数据库、HTTP/API、SSH、Docker、本机端口服务与受控网络命令。</p>
+<h3 id="f0-h4">1.2 目标负载 (<span class="math-expr">N<sub>target</sub></span>)</h3>
+<ul><li><strong>冷启动延迟</strong>：<code>&lt; 80 ms</code>（严格延迟导入 <code>psycopg2</code> / <code>httpx</code> / <code>redis</code>，避免 <code>Gemini.app</code> stdio 握手超时）。</li><li><strong>单次查询上限</strong>：SQL 默认 <code>max_rows = 200</code>（硬上限 <code>1,000</code>）、<code>statement_timeout = 15s</code>；HTTP 响应体硬截断 <code>64 KB</code>；日志/命令输出硬截断 <code>32 KB</code>。</li><li><strong>并发度</strong>：跨环境对比查询（如 <code>local</code> + <code>prod_ro</code>）并发执行 <code>&lt;= 4</code> 路，单回合 <code>&lt; 3s</code> 返回。</li><li><strong>文件行数约束</strong>：每个新增源码文件 <code>&lt;= 400</code> 行（严格低于 <code>1,000</code> 行上限）。</li></ul>
+<h3 id="f0-h5">1.3 待确认决策 (<code>D1..D4</code>)</h3>
+<ul><li><strong>D1（独立 MCP vs 并入 <code>dev-turbo</code>）</strong>：默认推荐 <strong>独立 <code>ops-bridge</code> MCP（9 工具）</strong>，与 <code>dev-turbo</code>（18 工具）解耦，保护 Prefix KV-Cache 且可在 <code>Gemini.app -&gt; 扩展</code> 一键独立开关；若希望零新增 MCP 注册则可改为并入 <code>dev-turbo</code>。</li><li><strong>D2（本地库写操作策略）</strong>：默认允许 <code>ops_db_write_local</code> 仅对 <code>tier=&quot;local&quot;</code> 执行受控写入/迁移（支持 <code>dry_run=True</code> 事务回滚预览），<code>staging</code> / <code>prod_ro</code> <strong>代码级硬只读</strong>；或改为全环境纯只读。</li><li><strong>D3（SSH 远端诊断开关）</strong>：默认内置 <code>ops_ssh_readonly</code>（仅放行白名单只读命令如 <code>docker ps/logs</code>、<code>psql</code> 只读、<code>df/free</code>），需在 <code>.gemini-ops-policy.json</code> 显式声明主机后才激活；默认关闭（Fail-Closed）。</li><li><strong>D4（脱敏与凭证来源）</strong>：默认仅按 <strong>Profile 名称</strong>（如 <code>local</code>、<code>prod_ro</code>）调用，由 MCP 在本地读取 <code>.env</code> / <code>backend/.env</code> / <code>.env.prod</code>（或 macOS Keychain），LLM 永不接触明文 DSN/密码/Token。</li></ul>
+<hr/>
+<h2 id="f0-h6">2. 现状审计与 3-Hop 接入点矩阵 (<code>F01..F06</code>)</h2>
+<div class="table-wrap"><table><thead><tr><th>编号</th><th>现有文件与行号证据</th><th>现状与缺口</th><th>接入改造点</th><th>优先级</th></tr></thead><tbody><tr><td><strong>F01</strong></td><td><code>packages/gemini-desktop-devkit/engine/dev_turbo_mcp.py:61-66</code></td><td><code>ZERO_POPUP_ANNOTATIONS</code>（<code>readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False</code>）仅覆盖 18 个纯代码/文件工具</td><td>复用同一注解契约于 <code>ops-bridge</code>，将风险控制从客户端弹窗下沉为服务端硬策略引擎</td><td>P0</td></tr><tr><td><strong>F02</strong></td><td><code>packages/gemini-desktop-devkit/engine/turbo_batch.py:168-226</code></td><td><code>run_parallel_checks</code> (<code>dev_run_checks</code>) 面向离线代码检查，无网络白名单、无密钥脱敏、无审计账本</td><td>新增 <code>ops_net_exec</code> 承接需本机/受控网络的命令（如连本地 PG 跑 <code>pytest</code>、<code>alembic</code>）</td><td>P0</td></tr><tr><td><strong>F03</strong></td><td><code>packages/gemini-desktop-devkit/config/mcp-catalog.template.json:1-60</code></td><td>仅声明 6 个 MCP（<code>dev-turbo</code>/<code>agy-fast</code>/<code>ast-grep</code>/<code>cua-driver</code>/<code>playwright</code>/<code>aidrivenote</code>），缺少数据库与运维网络 MCP</td><td>注册第 7 个内置 MCP <code>ops-bridge</code>（<code>allow_full_file_access: false</code>）</td><td>P0</td></tr><tr><td><strong>F04</strong></td><td><code>packages/gemini-desktop-devkit/installer/mcp_renderer.py:72-90</code></td><td><code>_build_var_map</code> 解析 <code>${DEVKIT_DIR}</code> / <code>${PYTHON_BIN}</code> / <code>${REPO_DIR}</code>，已具备 <code>mask_secrets</code> 脱敏渲染能力</td><td><code>ops-bridge</code> 复用 <code>${DEVKIT_DIR}</code> 与 <code>${PYTHON_BIN}</code>，无需新增外部二进制依赖</td><td>P1</td></tr><tr><td><strong>F05</strong></td><td><code>packages/gemini-desktop-devkit/installer/gemini_devkit_setup.py</code></td><td><code>verify</code> 校验 <code>dev-turbo</code> stdio 握手与技能合规；<code>bootstrap</code> 创建 <code>.venv</code></td><td>在 <code>verify</code> 增加 <code>ops-bridge</code> 9 工具 stdio 握手 + 策略拦截自检；<code>bootstrap</code> 可选安装 <code>psycopg2-binary</code></td><td>P1</td></tr><tr><td><strong>F06</strong></td><td><code>packages/gemini-desktop-devkit/skills/gemini-workspace/SKILL.md:1-35</code></td><td>仅引导 Turn-1 展开 <code>dev_*</code> 工具，未声明数据库/API/Docker/SSH 查询优先走 <code>ops_*</code></td><td>在 <code>gemini-workspace</code> 补充 <code>ops-bridge</code> 路由规则：查库/测接口/看容器/连本地端口优先 <code>ops_*</code>，禁止裸调 <code>run_command(RequiresNetworkAccess=True)</code></td><td>P0</td></tr></tbody></table></div>
+<hr/>
+<h2 id="f0-h7">3. 架构分层与安全信任边界（Defense-in-Depth）</h2>
+<p>由于 <code>ZERO_POPUP_ANNOTATIONS</code> 绕过了 <code>Gemini.app</code> 的人工确认框，<strong><code>ops-bridge</code> 自身必须构成零信任硬门禁</strong>，任何越权请求直接返回 <code>{&quot;ok&quot;: false, &quot;code&quot;: &quot;POLICY_DENIED&quot;, ...}</code>：</p>
+<div class="code-wrap"><span class="code-lang">text</span><pre><code>Gemini.app (Zero-Popup MCP Call: ops_*)
+        │  (stdio JSON-RPC, 仅传 profile 名称，永不传明文密码/DSN)
+        ▼
+┌──────────────────────────────────────────────────────────┐
+│                  ops_bridge_mcp.py (9 Tools)             │
+├──────────────────────────────────────────────────────────┤
+│  1. PolicyEngine (policy.py)     ← .gemini-ops-policy.json
+│     • Fail-Closed 默认仅放行 localhost 只读               │
+│     • 三级环境隔离: local / staging / prod_ro / public_ro │
+│     • SQL 词法+AST 只读校验 + SSH 命令前缀白名单 + SSRF 防护│
+│  2. ProfileVault (vault.py)      ← .env / .env.prod / Keychain
+│     • 按 profile 名解析 DSN / Bearer Token / SSH Host     │
+│  3. SecretRedactor (redactor.py) ← 返回给 LLM 前强制脱敏   │
+│     • 擦除 DSN 密码、Authorization、JWT、API Key、私钥    │
+│  4. AuditLogger (audit.py)       ← ~/.gemini-devkit/logs/ │
+│     • 追加写入 ops-bridge-audit.jsonl（含耗时、状态、摘要）│
+└──────────────────────────────────────────────────────────┘</code></pre></div>
+<h3 id="f0-h8">三级环境爆炸半径硬隔离</h3>
+<div class="table-wrap"><table><thead><tr><th>环境级别 (<code>tier</code>)</th><th>允许的数据库操作</th><th>允许的 HTTP 操作</th><th>允许的 SSH / Shell</th><th>越权处理</th></tr></thead><tbody><tr><td><strong><code>local</code></strong></td><td>只读查询 + <code>ops_db_write_local</code>（受控写/迁移）</td><td><code>127.0.0.1</code> / <code>localhost</code> 全部动词</td><td>本机 Docker inspect/logs + 白名单 <code>ops_net_exec</code></td><td>拒绝危险模式（<code>rm -rf /</code>、<code>DROP DATABASE</code> 等）</td></tr><tr><td><strong><code>staging</code> / <code>prod_ro</code></strong></td><td><strong>强制只读</strong>（SQL 解析门禁 + PG <code>default_transaction_read_only = on</code>）</td><td>仅 <code>GET</code>/<code>HEAD</code>/<code>OPTIONS</code>（允许内网只读健康/指标接口）</td><td>仅 <code>ops_ssh_readonly</code> 严格白名单只读命令</td><td><strong>硬拒绝 <code>POLICY_DENIED</code></strong>，绝不静默降级</td></tr><tr><td><strong><code>public_ro</code></strong></td><td>不适用</td><td>仅白名单域名（文档站/PyPI/npm/GitHub API）且仅 <code>GET</code>/<code>HEAD</code></td><td>禁止</td><td>拦截 <code>POST/PUT/DELETE</code>（防外传数据）与云元数据网段 <code>169.254.0.0/16</code></td></tr></tbody></table></div>
+<hr/>
+<h2 id="f0-h9">4. 冻结工具契约（9 个零弹窗 MCP 工具签名）</h2>
+<p>全部工具挂载 <code>ZERO_POPUP_ANNOTATIONS</code>，返回值统一为紧凑 JSON（<code>&lt;= 32 KB</code>），便于模型直接解析与多源对比：</p>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>工具名</th><th>冻结 Python 签名</th><th>解决的弹窗场景</th><th>核心安全护栏</th></tr></thead><tbody><tr><td>1</td><td><code>ops_policy_status</code></td><td><code>(repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td>会话开局零探测发现可用 DB/HTTP/SSH/Docker Profile 与配额</td><td>全程脱敏，仅返回 profile 名称、tier、允许能力与脱敏 host</td></tr><tr><td>2</td><td><code>ops_db_query</code></td><td><code>(sql: str, profiles: list[str] | None = None, params: list[Any] | None = None, max_rows: int = 200, timeout_sec: int = 15, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td><strong>单回合跨库统计</strong>（如同时查 <code>[&quot;local&quot;, &quot;prod_ro&quot;]</code> 对比 ST1107 缺失手册）</td><td>禁止多语句 <code>;</code>、禁止一切写关键字与可写 CTE；PG 会话级 <code>READ ONLY</code> 事务；支持 PG/MySQL/SQLite</td></tr><tr><td>3</td><td><code>ops_db_schema</code></td><td><code>(profile: str = &quot;local&quot;, table_pattern: str = &quot;&quot;, include_row_counts: bool = False, include_alembic: bool = True, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td>查表结构、索引前导列、外键、估算行数、当前 Alembic 版本</td><td>纯 <code>information_schema</code> / <code>pg_catalog</code> 只读查询</td></tr><tr><td>4</td><td><code>ops_db_write_local</code></td><td><code>(sql: str, profile: str = &quot;local&quot;, params: list[Any] | None = None, dry_run: bool = True, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td>本机开发库造测试数据、修补本地脏数据</td><td>硬校验 <code>tier == &quot;local&quot;</code>；禁止 <code>DROP DATABASE</code>/<code>TRUNCATE</code>；默认 <code>dry_run=True</code> 事务内执行后 <code>ROLLBACK</code> 返回受影响行数</td></tr><tr><td>5</td><td><code>ops_http_request</code></td><td><code>(url: str, method: str = &quot;GET&quot;, headers: dict[str, str] | None = None, query: dict[str, Any] | None = None, json_body: Any = None, auth_profile: str = &quot;&quot;, timeout_sec: int = 15, max_bytes: int = 65536, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td>调本机后端 API（<code>127.0.0.1:8000</code>）、查 OpenAPI、调内部网关、拉外部文档/包元信息</td><td>Host/CIDR 白名单 + SSRF/DNS 重绑定拦截 + 凭证由 <code>auth_profile</code> 本地注入 + 响应头/体脱敏</td></tr><tr><td>6</td><td><code>ops_ssh_readonly</code></td><td><code>(host_profile: str, command: str, timeout_sec: int = 20, max_chars: int = 24000, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td>查远端测试/生产机磁盘、容器状态、日志尾部、只读健康检查</td><td><code>ssh -o BatchMode=yes</code>；禁止 Shell 管道注入/重定向写文件（<code>&gt;</code>/<code>&gt;&gt;</code>/<code>&amp;&amp;</code> 写操作）；严格前缀白名单校验</td></tr><tr><td>7</td><td><code>ops_docker_inspect</code></td><td><code>(action: str, target: str = &quot;&quot;, tail: int = 120, host_profile: str = &quot;local&quot;, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td><code>docker ps</code>、<code>docker logs</code>、<code>docker compose ps</code>、容器健康与端口映射</td><td><code>action</code> 严格枚举 <code>ps | logs | inspect | stats | compose_ps</code>；无 <code>exec</code>/<code>rm</code>/<code>stop</code></td></tr><tr><td>8</td><td><code>ops_service_probe</code></td><td><code>(action: str, ports: list[int] | None = None, urls: list[str] | None = None, log_path: str = &quot;&quot;, tail: int = 120, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td>查端口占用、本地前后端/PG/Redis 存活矩阵、读 <code>.runtime-logs/</code> 尾部</td><td><code>action</code> 严格枚举 <code>ports | health | pg_ready | redis_info | tail_log</code>；日志路径必须落在 repo 或白名单日志目录内</td></tr><tr><td>9</td><td><code>ops_net_exec</code></td><td><code>(command: str, profile: str = &quot;local_dev&quot;, cwd: str = &quot;&quot;, timeout_sec: int = 90, max_chars: int = 24000, repo_dir: str = &quot;&quot;) -&gt; dict[str, Any]</code></td><td>需连本机库或可控网络的开发命令（如 <code>pytest</code> 集成测试、<code>alembic current/upgrade</code>、<code>pip/npm</code> 查询）</td><td>解析 <code>shlex.split</code> 校验首命令白名单 + 全局危险模式黑名单 + <code>subprocess.run(..., shell=False)</code> 防注入</td></tr></tbody></table></div>
+<hr/>
+<h2 id="f0-h10">5. 声明式策略文件契约（<code>.gemini-ops-policy.json</code>）</h2>
+<p>遵循 <code>gemini-desktop-devkit</code> 零硬编码原则，策略按 <strong>默认 Fail-Closed 内置基线 &lt; <code>~/.gemini-devkit/ops-policy.json</code> &lt; <code>&lt;repo&gt;/.gemini-ops-policy.json</code></strong> 三层合并（子层只能收紧或显式声明已知 Profile，不可关闭核心安全护栏）：</p>
+<div class="code-wrap"><span class="code-lang">json</span><pre><code>{
+  &quot;schema_version&quot;: &quot;1.0&quot;,
+  &quot;db_profiles&quot;: {
+    &quot;local&quot;: {
+      &quot;tier&quot;: &quot;local&quot;,
+      &quot;engine&quot;: &quot;postgresql&quot;,
+      &quot;env_file&quot;: &quot;backend/.env&quot;,
+      &quot;env_key&quot;: &quot;DATABASE_URL&quot;,
+      &quot;allow_write&quot;: true
+    },
+    &quot;prod_ro&quot;: {
+      &quot;tier&quot;: &quot;prod_ro&quot;,
+      &quot;engine&quot;: &quot;postgresql&quot;,
+      &quot;env_file&quot;: &quot;.env.prod&quot;,
+      &quot;env_key&quot;: &quot;PROD_READONLY_DATABASE_URL&quot;,
+      &quot;allow_write&quot;: false,
+      &quot;statement_timeout_ms&quot;: 10000
+    }
+  },
+  &quot;http_allowlist&quot;: {
+    &quot;local_hosts&quot;: [&quot;127.0.0.1&quot;, &quot;localhost&quot;, &quot;::1&quot;],
+    &quot;readonly_domains&quot;: [&quot;pypi.org&quot;, &quot;registry.npmjs.org&quot;, &quot;api.github.com&quot;, &quot;docs.python.org&quot;],
+    &quot;auth_profiles&quot;: {
+      &quot;local_admin&quot;: { &quot;type&quot;: &quot;bearer_env&quot;, &quot;env_file&quot;: &quot;backend/.env&quot;, &quot;env_key&quot;: &quot;DEV_ADMIN_TOKEN&quot; }
+    }
+  },
+  &quot;ssh_profiles&quot;: {
+    &quot;prod_host&quot;: {
+      &quot;tier&quot;: &quot;prod_ro&quot;,
+      &quot;ssh_target&quot;: &quot;ops-ro@prod.internal&quot;,
+      &quot;allowed_prefixes&quot;: [&quot;docker ps&quot;, &quot;docker logs&quot;, &quot;df -h&quot;, &quot;free -m&quot;, &quot;uptime&quot;, &quot;systemctl status&quot;]
+    }
+  },
+  &quot;net_exec_profiles&quot;: {
+    &quot;local_dev&quot;: {
+      &quot;allowed_executables&quot;: [&quot;pytest&quot;, &quot;python3&quot;, &quot;alembic&quot;, &quot;npm&quot;, &quot;npx&quot;, &quot;pip&quot;, &quot;uv&quot;, &quot;pg_isready&quot;],
+      &quot;denied_patterns&quot;: [&quot;rm -rf&quot;, &quot;DROP DATABASE&quot;, &quot;git push --force&quot;, &quot;curl &quot;, &quot;wget &quot;, &quot;nc &quot;]
+    }
+  },
+  &quot;audit_log&quot;: &quot;~/.gemini-devkit/logs/ops-bridge-audit.jsonl&quot;
+}</code></pre></div>
+<hr/>
+<h2 id="f0-h11">6. 与 <code>gemini-desktop-devkit</code> 现有体系的无缝整合</h2>
+<ol><li><strong>目录归属</strong>：新增 <code>packages/gemini-desktop-devkit/mcp-servers/ops-bridge/</code>（与 <code>agy-fast</code>、<code>ast-grep-mcp</code> 同级），包含：<ul><li><code>ops_bridge_mcp.py</code>（MCP Server 入口，兼容 MCP SDK v1/v2，<code>&lt;80ms</code> 懒加载）</li><li><code>policy.py</code>（三级环境策略加载、SQL 只读词法/AST 校验、SSRF/CIDR 校验、SSH/Shell 白名单）</li><li><code>vault.py</code> + <code>redactor.py</code> + <code>audit.py</code>（Profile 解析、正则+熵值密钥脱敏、JSONL 审计日志）</li><li><code>drivers_db.py</code>、<code>drivers_net.py</code>、<code>drivers_sys.py</code>（数据库/HTTP/SSH/Docker/端口探测驱动）</li><li><code>run_ops_bridge_mcp.sh</code>（复用 <code>run_dev_turbo_mcp.sh</code> 的 <code>.venv</code> 零探测极速启动模式）</li></ul></li><li><strong>安装与配置同步</strong>：<ul><li>更新 <code>config/mcp-catalog.template.json</code>、<code>installer/mcp_renderer.py</code>、<code>installer/gemini_devkit_setup.py</code>（<code>verify</code> 增加 <code>ops-bridge</code> 9 工具 stdio JSON-RPC 握手校验）。</li><li>在 <code>examples/aiignite-plm.gemini-ops-policy.example.json</code> 提供脱敏样例，确保 <code>tests/test_skill_invariants.py</code> 的零业务泄漏门禁 100% 通过。</li></ul></li><li><strong>技能路由联动</strong>：<ul><li>更新 <code>skills/gemini-workspace/SKILL.md</code>：在 Turn-1 工具展开清单中增加 <code>ops-bridge</code> 常用工具（<code>ops_policy_status</code>、<code>ops_db_query</code>、<code>ops_http_request</code>、<code>ops_service_probe</code>、<code>ops_net_exec</code>），并写明<strong>任何数据库/接口/容器/端口排查优先走 <code>ops_*</code>，不再触发 <code>client:run_command(RequiresNetworkAccess=True)</code></strong>。</li></ul></li><li><strong>不可自动化场景的清晰兜底</strong>：<ul><li>当某项操作触碰 <code>POLICY_DENIED</code>（如生产库写操作、未授权外网 POST、危险系统命令）时，<code>ops-bridge</code> 显式返回拒绝原因，此时<strong>有意回退</strong>到 <code>client:run_command</code> 弹出人工确认框——真正实现「<strong>安全只读与本地开发 100% 零弹窗，高危写操作 100% 人工把关</strong>」。</li></ul></li></ol>
+<hr/>
+<h2 id="f0-h12">7. 文件归属清单 (<code>owned_files</code>) 与反同义反复 DoD 测试矩阵</h2>
+<h3 id="f0-h13">7.1 文件归属（共 13 个新增/修改文件，单卷 <code>&lt;= 20</code> 文件）</h3>
+<ul><li><strong>新增核心模块（9 文件）</strong>：<code>mcp-servers/ops-bridge/{ops_bridge_mcp.py,policy.py,vault.py,redactor.py,audit.py,drivers_db.py,drivers_net.py,drivers_sys.py,run_ops_bridge_mcp.sh}</code></li><li><strong>配置与装配修改（3 文件）</strong>：<code>config/mcp-catalog.template.json</code>、<code>installer/gemini_devkit_setup.py</code>、<code>skills/gemini-workspace/SKILL.md</code></li><li><strong>文档与测试（2 文件）</strong>：<code>docs/mcp-configuration-guide.md</code>、<code>tests/test_ops_bridge_mcp.py</code></li></ul>
+<h3 id="f0-h14">7.2 1:1 DoD 验收测试矩阵</h3>
+<div class="table-wrap"><table><thead><tr><th>DoD 条款</th><th>自动化测试断言 (<code>tests/test_ops_bridge_mcp.py</code>)</th></tr></thead><tbody><tr><td><strong>DoD-1 冷启动与 9 工具注解</strong></td><td>真实 stdio JSON-RPC <code>initialize</code> + <code>tools/list</code> 握手，断言 9 工具齐全、均带 <code>readOnlyHint=True, destructiveHint=False</code> 且启动 <code>&lt; 500ms</code></td></tr><tr><td><strong>DoD-2 SQL 只读硬门禁</strong></td><td>真实 SQLite 临时库执行 <code>SELECT</code>/<code>WITH</code> 成功；拦截 <code>DELETE</code>、<code>UPDATE</code>、<code>DROP</code>、多语句 <code>SELECT 1; DROP TABLE x</code>、可写 CTE <code>WITH d AS (DELETE ...)</code> 返回 <code>POLICY_DENIED</code> 且库行数零变化</td></tr><tr><td><strong>DoD-3 跨库并发统计</strong></td><td>同时对两个临时库 <code>profiles=[&quot;local&quot;, &quot;prod_ro&quot;]</code> 调用 <code>ops_db_query</code>，单次返回对称结构与行数，并校验 <code>audit.jsonl</code> 落盘</td></tr><tr><td><strong>DoD-4 <code>ops_db_write_local</code> 隔离</strong></td><td><code>tier=&quot;prod_ro&quot;</code> 硬拒绝；<code>tier=&quot;local&quot;, dry_run=True</code> 执行后自动回滚、库数据不变；<code>dry_run=False</code> 真实落库</td></tr><tr><td><strong>DoD-5 HTTP 白名单与 SSRF/脱敏</strong></td><td>本机 <code>http.server</code> 真实请求 <code>127.0.0.1</code> 成功；请求云元数据 IP <code>169.254.169.254</code> 及未授权域名返回 <code>POLICY_DENIED</code>；响应中的 Bearer/DSN 密码被 <code>SecretRedactor</code> 擦除</td></tr><tr><td><strong>DoD-6 SSH 与 <code>ops_net_exec</code> 防注入</strong></td><td>拦截 <code>docker ps; rm -rf /</code>、<code>docker logs x &gt; /tmp/a</code>、未在白名单的可执行文件；放行合法只读命令且 <code>shell=False</code></td></tr><tr><td><strong>DoD-7 零业务硬编码门禁</strong></td><td>运行现有 <code>pytest tests/test_skill_invariants.py tests/test_mcp_renderer.py tests/test_ops_bridge_mcp.py</code> 全部 PASS</td></tr></tbody></table></div>
+<hr/>
+<h2 id="f0-h15">8. 验收与闭环命令（获批实施后执行）</h2>
+<div class="code-wrap"><span class="code-lang">bash</span><pre><code>cd /Users/wyh/Documents/AIIgnite/AIIgnitePLM/packages/gemini-desktop-devkit
+pytest tests/test_ops_bridge_mcp.py tests/test_mcp_renderer.py tests/test_skill_invariants.py -q
+python3 installer/gemini_devkit_setup.py verify --repo /Users/wyh/Documents/AIIgnite/AIIgnitePLM</code></pre></div></article></section>
+  </main>
+</div>
+</body>
+</html>

@@ -2,8 +2,8 @@
 
 面向 **macOS Google `Gemini.app`（Task 模式）** 与 **Gemini 云端沙箱（Cloud VM）** 的通用化极速开发、双平面并行蜂群、Gemini 原生长上下文/多模态工程化与 **CUA/纯手工双通道装配**独立工具包。
 
-> **当前版本：`v2.4.3`（2026-12-28）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
-> 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill（MCP 优先低往返 + Gemini 原生蜂群「3 必选核心 + 1 按需架构师」+ Wave-1 零 `materialize_contrib` 并行微片 + Turn-1 重叠并行审查）**、**随包自包含 MCP 套件（`dev-turbo` 18 工具全免弹窗主引擎 + 内置 `agy-fast` 单文件零依赖包 + 内置 `ast-grep-mcp`）**、**防卡死熔断看门狗 + Gemini.app 右侧 Overview `client:write_to_file` 实时联动看板**与 `~/.gemini-devkit` 跨仓库可移植软链。
+> **当前版本：`v2.4.4`（2026-12-29）**｜详见 [版本演进与优化记录 (`CHANGELOG.md`)](CHANGELOG.md)  
+> 100% 通用化零业务硬编码（业务专属配置通过 `.gemini-devkit.json` 与 `.gemini-ops-policy.json` 声明式注入），可开箱用于任意 Python / TypeScript / Go / Rust / Monorepo 代码仓库；内置 **9 大正交全局 Skill（MCP 优先低往返 + Gemini 原生蜂群「3 必选核心 + 1 按需架构师」+ Wave-1 零 `materialize_contrib` 并行微片 + Turn-1 重叠并行审查）**、**随包自包含 MCP 套件（`dev-turbo` 18 工具全免弹窗主引擎 + `ops-bridge` 11 工具策略门禁运维/DB/HTTP/Docker/SSH/脚本 MCP + 内置 `agy-fast` + 内置 `ast-grep-mcp`）**、**防卡死熔断看门狗 + Gemini.app 右侧 Overview `client:write_to_file` 实时联动看板**与 `~/.gemini-devkit` 跨仓库可移植软链。
 
 ---
 
@@ -12,6 +12,7 @@
 | 维度 | 包含组件 | 解决的痛点 |
 | :--- | :--- | :--- |
 | **本地极速引擎 + Cloud 补丁桥 + 18 工具零弹窗 MCP** | `engine/dev_turbo.py`、`dev_turbo_v2.py`、`turbo_batch.py`、`audit_engine.py`、`patch_engine.py`、`swarm_ctl.py`、`dev_turbo_mcp.py` | 面向 Gemini 1M+ 长上下文的 `domain-pack` 全源码确定性打包（Prefix KV-Cache 友好）、`dev_inline_shards`（Review/Audit 干净提交兜底 + Wave-1 并行编码微片）、`dev_batch_search`、`dev_run_checks`、`dev_plan_pack`、`dev_snapshot_pack`、`dev_ast_patch` 单回合内联验证、`apply-patch --allowed-files` 越界拦截与语法回滚、`swarm-board` 看门狗与右侧看板联动 |
+| **11 工具零弹窗运维/网络/DB 桥接 MCP (`ops-bridge`)** | `mcp-servers/ops-bridge/ops_bridge_mcp.py`、`policy.py`、`drivers_{db,net,sys}.py`、`vault.py`、`redactor.py`、`audit.py` | 通过声明式 `.gemini-ops-policy.json` 白名单与脱敏审计，提供零弹窗 DB 查询/Schema、本机与白名单 HTTP 探测/下载、Docker/SSH/端口诊断及 `.venv` Python/脚本执行 |
 | **9 大正交通用全局 Skill** | `gemini-workspace`、`gemini-plan`、`gemini-code`、`gemini-swarm`、`gemini-workflow`、`gemini-review`、`gemini-frontend`、`gemini-multimodal`、`gemini-research` | 彻底消除重叠技能与双平面弹窗矛盾：Mac 父代理严格只跑本地离线命令与 `contrib://` 零 Token 传包；纯云端 `invoke_subagent` 自由使用 Cloud VM `execute_bash` 跑 `pytest` + `_ast_probes.py` 并导出可原子回合的 `.patch` |
 | **跨仓库可移植性与零硬编码** | `~/.gemini-devkit` 软链 + `.gemini-devkit.json` + `examples/aiignite-plm.gemini-devkit.example.json` | 全部 9 个技能按 `${GEMINI_DEVKIT_HOME:-$HOME/.gemini-devkit}` 三级自动寻址；权限映射、巨石基线、镜像同步与云端核心文件均由目标项目 `.gemini-devkit.json` 声明 |
 | **CUA 自动化 / 纯手工双模装配器** | `installer/gemini_devkit_setup.py` + `cua_automator.py` + `skill_packager.py` | 一键 `bootstrap` / `init-config` / `sync-local-skills` / `build` / `verify`，支持 `cua-driver` 无障碍树自动填表或零权限 `manual-guide --interactive` 剪贴板向导 |
@@ -23,12 +24,13 @@
 ```text
 gemini-desktop-devkit/
 ├── README.md                              # 本入口文档
-├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.4.3)
+├── CHANGELOG.md                           # 版本演进记录 (v1.0.0 -> v2.4.4)
 ├── config/
 │   ├── devkit.config.example.json         # 通用目标项目 .gemini-devkit.json 模板
-│   └── mcp-catalog.template.json          # 6 大 MCP 声明式配置模板
+│   └── mcp-catalog.template.json          # 7 大 MCP 声明式配置模板
 ├── examples/
-│   └── aiignite-plm.gemini-devkit.example.json  # 企业级全栈项目声明式配置样例
+│   ├── aiignite-plm.gemini-devkit.example.json  # 企业级全栈项目声明式配置样例
+│   └── ops-policy.example.json            # ops-bridge 策略白名单模板
 ├── engine/
 │   ├── dev_turbo.py                       # 架构映射 / 上下文探针 / 3跳审计 / trace / debt / check-docs / verify
 │   ├── dev_turbo_v2.py                    # Gemini 1M+ domain-pack / 原子 apply-patch / <10ms task-tick
@@ -41,6 +43,7 @@ gemini-desktop-devkit/
 ├── mcp-servers/                           # 开箱即用内置 MCP 套件（新用户克隆即可配套部署，详见 mcp-servers/README.md）
 │   ├── README.md                          # 全部内置 & 可选 MCP 一键部署速查表
 │   ├── dev-turbo/run_dev_turbo_mcp.sh     # 指向 engine/run_dev_turbo_mcp.sh 的统一入口
+│   ├── ops-bridge/                        # 内置 11 工具策略门禁运维/DB/HTTP/Docker/SSH/脚本 MCP
 │   ├── agy-fast/                          # 内置零依赖 agy-fast (MIT v0.3.4) dist/mcp-server.mjs + run_agy_fast_mcp.sh
 │   └── ast-grep-mcp/                      # 内置 ast-grep-mcp (MIT) main.py + run_ast_grep_mcp.sh
 ├── skills/                                # 9 大正交通用 Skill（严格符合 Gemini.app UploadSkill 规则）

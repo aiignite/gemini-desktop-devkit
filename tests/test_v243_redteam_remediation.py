@@ -227,3 +227,169 @@ def test_item07_to_11_truncation_isolated_cli_debt_and_skill_sizes(tmp_path: pat
     assert len(skill_files) == 9
     for sk in skill_files:
         assert len(sk.read_bytes()) < 6500, f"{sk.parent.name}/SKILL.md exceeds 6500 bytes"
+
+
+def test_v244_speed_and_capability_optimizations(tmp_path: pathlib.Path) -> None:
+    """Verify batch git-diff sharding, rg glob, focus_symbols slicing, head+tail truncation, outline_only & skill docs."""
+    import turbo_batch
+
+    # 1. Single-pass _split_git_diff_by_file handles multiple files cleanly
+    sample_diff = (
+        "diff --git a/a.py b/a.py\nindex 1..2 100644\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x=1\n+x=2\n"
+        "diff --git a/sub/b.ts b/sub/b.ts\nindex 3..4 100644\n--- a/sub/b.ts\n+++ b/sub/b.ts\n@@ -1 +1 @@\n-a\n+b\n"
+    )
+    split = pirs._split_git_diff_by_file(sample_diff)
+    assert sorted(split.keys()) == ["a.py", "sub/b.ts"]
+    assert "+x=2" in split["a.py"] and "+b" in split["sub/b.ts"]
+
+    # 2. run_batch_search glob uses fast rg --files & finds target cleanly
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/alpha.tsx").write_text("export const A = 1;\n", encoding="utf-8")
+    (tmp_path / "src/beta.py").write_text("def target_fn():\n    return 42\n", encoding="utf-8")
+    out_glob = turbo_batch.run_batch_search(tmp_path, [{"type": "glob", "pattern": "*.tsx"}])
+    assert "src/alpha.tsx" in out_glob and "src/beta.py" not in out_glob
+
+    # 3. Wave-1 mode="worker" with focus_symbols slices an otherwise oversized (>18KB) Python file
+    big_py = tmp_path / "src/big_service.py"
+    chunks = [f"def helper_{i}(x: int) -> int:\n    return x + {i}  # {'padding_' * 18}\n\n" for i in range(180)]
+    chunks.append("def target_fn(val: int) -> int:\n    return val * 2\n")
+    big_py.write_text("".join(chunks), encoding="utf-8")
+    assert big_py.stat().st_size > 20_000
+
+    res_no_focus = pirs.pack_inline_review_shards(tmp_path, mode="worker", files=["src/big_service.py"], max_kb=16, shards=1)
+    assert res_no_focus["ok"] is False and any(o["path"] == "src/big_service.py" for o in res_no_focus["oversized_files"])
+
+    res_focus = pirs.pack_inline_review_shards(
+        tmp_path, mode="worker", files=["src/big_service.py"], focus_symbols=["target_fn"], max_kb=16, shards=1
+    )
+    assert res_focus["ok"] is True
+    assert "OWNED FILE (SLICED): src/big_service.py" in res_focus["shards"][0]["prompt_bundle"]
+    assert "def target_fn" in res_focus["shards"][0]["prompt_bundle"]
+    assert res_focus["shards"][0]["bytes"] <= 16 * 1024
+
+    # 4. _smart_truncate_output preserves both first traceback (head) and summary (tail)
+    long_fail = "FIRST_ERROR: Boom at line 12\n" + ("noise_line\n" * 500) + "SUMMARY: 1 failed, 99 passed"
+    trunc = turbo_batch._smart_truncate_output(long_fail, 1200)
+    assert "FIRST_ERROR: Boom at line 12" in trunc
+    assert "SUMMARY: 1 failed, 99 passed" in trunc
+    assert "TRUNCATED" in trunc
+
+    # 5. dev_turbo.pack_slices(outline_only=True) returns outline and omits slices/grep
+    outline_txt = dev_turbo.pack_slices(tmp_path, files=["src/beta.py"], slices=["src/beta.py:1-2"], outline_only=True)
+    assert "beta.py" in outline_txt and "target_fn" in outline_txt
+    assert "### src/beta.py:1-2" not in outline_txt
+
+    # 6. Skill docs align two-tier MCP expansion, Lite Blueprint, ops probes & git grep
+    ws_md = (DEVKIT_DIR / "skills/gemini-workspace/SKILL.md").read_text("utf-8")
+    plan_md = (DEVKIT_DIR / "skills/gemini-plan/SKILL.md").read_text("utf-8")
+    fe_md = (DEVKIT_DIR / "skills/gemini-frontend/SKILL.md").read_text("utf-8")
+    mm_md = (DEVKIT_DIR / "skills/gemini-multimodal/SKILL.md").read_text("utf-8")
+    assert "Tier 1 — Core 6" in ws_md and "outline_only=True" in ws_md and "ONLY when DB/HTTP/Docker/SSH/script" in ws_md
+    assert "Lite (`3–5` files" in plan_md and "Full (`>= 6` files" in plan_md
+    assert "ops_service_probe" in fe_md
+    assert "ops_http_download" in mm_md and "git grep -n" in mm_md and "dev_turbo.py ctx" not in mm_md
+
+
+def test_v244_reaudit_and_dual_plane_upgrades(tmp_path: pathlib.Path) -> None:
+    """Verify all 12 re-audit & dual-plane fixes: main(argv), diff quotes, partial_ok, SHA guard, TS 3-hop, bootstrap, CRLF/delete."""
+    import hashlib
+    import inspect
+    import tarfile
+    import dev_turbo_v2
+    import patch_engine
+    import turbo_batch
+
+    # A1. All 4 skill scripts accept explicit argv so turbo_batch runs them in-process
+    for rel in (
+        "skills/gemini-plan/scripts/design_preflight.py",
+        "skills/gemini-plan/scripts/freeze_signatures.py",
+        "skills/gemini-workflow/scripts/pack_repo_snapshot.py",
+        "skills/gemini-workspace/scripts/verify_seams_and_gates.py",
+    ):
+        rc, _ = turbo_batch._run_skill_script(rel, ["--help"], DEVKIT_DIR)
+        assert rc == 0
+        mod = turbo_batch._SCRIPT_MOD_CACHE.get(rel)
+        assert mod is not None and len(inspect.signature(mod.main).parameters) >= 1
+
+    # A4. _split_git_diff_by_file handles quoted spaces and ` b/` paths cleanly
+    tricky = (
+        'diff --git "a/dir/my file.py" "b/dir/my file.py"\n'
+        '--- "a/dir/my file.py"\n+++ "b/dir/my file.py"\n@@ -1 +1 @@\n-a\n+b\n'
+        "diff --git a/dir b/foo.py b/dir b/foo.py\n"
+        "--- a/dir b/foo.py\n+++ b/dir b/foo.py\n@@ -1 +1 @@\n-1\n+2\n"
+    )
+    split = pirs._split_git_diff_by_file(tricky)
+    assert "dir/my file.py" in split and "dir b/foo.py" in split
+
+    # B2 & B7. patch_engine: CRLF preservation, JSON validation, delete op, content-only expected_sha256
+    repo = tmp_path / "dp_repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True, capture_output=True)
+
+    (repo / "crlf.py").write_bytes(b"a = 1\r\nb = 2\r\n")
+    (repo / "cfg.json").write_text('{"k": 1}\n', encoding="utf-8")
+    (repo / "dead.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "base.py").write_text("v = 1\n", encoding="utf-8")
+    base_sha = hashlib.sha256(b"v = 1\n").hexdigest()[:12]
+
+    # CRLF hunk matches LF snippet and preserves CRLF
+    r_crlf = patch_engine.apply_ast_or_hunk_specs(repo, [{"path": "crlf.py", "hunks": [{"old": "a = 1\nb = 2", "new": "a = 10\nb = 2"}]}])
+    assert r_crlf["ok"] is True and (repo / "crlf.py").read_bytes() == b"a = 10\r\nb = 2\r\n"
+
+    # Invalid JSON rejected before write
+    r_bad_json = patch_engine.apply_ast_or_hunk_specs(repo, [{"path": "cfg.json", "content": "{bad json"}])
+    assert r_bad_json["ok"] is False and (repo / "cfg.json").read_text("utf-8") == '{"k": 1}\n'
+
+    # Stale base_sha256 blocks `content` overwrite, but NEVER blocks surgical `hunks`
+    (repo / "base.py").write_text("v = 1\nlocal_edit = True\n", encoding="utf-8")
+    r_stale = patch_engine.apply_ast_or_hunk_specs(
+        repo, [{"path": "base.py", "content": "v = 2\n"}], expected_sha256={"base.py": base_sha}
+    )
+    assert r_stale["ok"] is False and "STALE_BASE_CONFLICT" in r_stale["errors"][0]["error"]
+    r_hunk_ok = patch_engine.apply_ast_or_hunk_specs(
+        repo, [{"path": "base.py", "hunks": [{"old": "v = 1", "new": "v = 2"}]}], expected_sha256={"base.py": base_sha}
+    )
+    assert r_hunk_ok["ok"] is True and "local_edit = True" in (repo / "base.py").read_text("utf-8")
+
+    # Delete op respects allowed_files
+    r_del_blk = patch_engine.apply_ast_or_hunk_specs(repo, [{"path": "dead.py", "delete": True}], allowed_files=["base.py"])
+    assert r_del_blk["ok"] is False and (repo / "dead.py").is_file()
+    r_del_ok = patch_engine.apply_ast_or_hunk_specs(repo, [{"path": "dead.py", "delete": True}], allowed_files=["./dead.py"])
+    assert r_del_ok["ok"] is True and not (repo / "dead.py").exists()
+
+    # B1 & B4. dev_apply_patch: `./` allowed_files normalization + partial_ok Partial Quorum
+    (repo / "a.py").write_text("a = 1\n", encoding="utf-8")
+    (repo / "b.py").write_text("b = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    assert dev_turbo_v2._path_in_allowed("a.py", ["./a.py"]) is True
+
+    p_good = tmp_path / "good.patch"
+    p_good.write_text("--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-a = 1\n+a = 99\n", encoding="utf-8")
+    p_bad = tmp_path / "bad.patch"
+    p_bad.write_text("--- a/b.py\n+++ b/b.py\n@@ -1 +1 @@\n-b = 999\n+b = 2\n", encoding="utf-8")
+    r_partial = dev_turbo_v2.apply_unified_patch(
+        repo, [str(p_good), str(p_bad)], allowed_files=["./a.py", "./b.py"], partial_ok=True
+    )
+    assert r_partial["ok"] is False and r_partial["partial_ok"] is True
+    assert r_partial["applied_patches"] == [str(p_good)]
+    assert len(r_partial["failed_patches"]) == 1
+    assert (repo / "a.py").read_text("utf-8") == "a = 99\n"
+
+    # B3 & B5. pack_repo_snapshot: TS/React 1-hop imports + tar.gz 2-hop callees + .snapshot_meta/bootstrap.sh
+    (repo / "frontend/src/types").mkdir(parents=True)
+    (repo / "frontend/src/pages").mkdir(parents=True)
+    (repo / "frontend/src/types/user.ts").write_text("export interface User { id: string }\n", encoding="utf-8")
+    (repo / "frontend/src/pages/Home.tsx").write_text("import { User } from '@/types/user';\nexport const H = 1;\n", encoding="utf-8")
+    (repo / "helper.py").write_text("def compute():\n    return 7\n", encoding="utf-8")
+    (repo / "caller.py").write_text("from helper import compute\nprint(compute())\n", encoding="utf-8")
+    snap_out = tmp_path / "snap.tar.gz"
+    r_snap = turbo_batch.run_snapshot_pack(repo, str(snap_out), auto_3hop=True, cloud_testable=True)
+    assert r_snap["ok"] is True and r_snap["diff_truncated"] is False
+    with tarfile.open(snap_out, "r:gz") as tf:
+        names = set(tf.getnames())
+    assert "frontend/src/types/user.ts" in names
+    assert ".snapshot_meta/callee_bodies_2hop.md" in names
+    assert ".snapshot_meta/bootstrap.sh" in names

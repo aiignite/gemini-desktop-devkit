@@ -755,7 +755,7 @@ def check_workstation_agent_mirror_sync(repo: pathlib.Path, touched: list[str]) 
     return issues
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Verify touched-file seams, security boundaries, and delta repo gates.")
     ap.add_argument("--repo", default=".", help="Path to repository root")
     ap.add_argument("--base", default="", help="Optional git diff range (e.g. HEAD~1..HEAD)")
@@ -768,7 +768,7 @@ def main() -> int:
     ap.add_argument("--top", type=int, default=20, help="Max violations printed to stdout (default: 20, 0 = all)")
     ap.add_argument("--full-report", default="", help="Path to write full JSON report when stdout is truncated")
     ap.add_argument("--json", action="store_true", help="Output full JSON report")
-    ns = ap.parse_args()
+    ns = ap.parse_args(argv)
 
     from _cache_store import DevkitCache, compute_worktree_fingerprint
 

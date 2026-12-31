@@ -53,7 +53,7 @@ Anti-Hang & Fast-Fail Rules (HARD STEP CAP `<= 18` steps):
 Hard Invariants:
 - STRICT OWNED-FILES BOUNDARY: Edit ONLY `Owned Files` (enforced by `apply-patch --allowed-files`). For unowned files/contracts, emit `CONTRACT_GAP: <file:symbol> — <change>` instead of editing.
 - Keep files `<= 1,000` lines; zero `: any`, zero `transition-all`, zero `create_mock_*`, zero `except Exception: pass`; verify every `async def` is awaited.
-- Workflow: (1) Materialize `<contrib://...>` to local file -> `tar -xzf` into `/working_dir/<your_conv_id>/repo/` -> `git init && git add -A && git commit -m base`; (2) Read `.snapshot_meta/_wave05_contracts.md` and implement shard; (3) Run `timeout 45 python3 -m py_compile`, `timeout 45 python3 .snapshot_meta/_ast_probes.py ...` (if present), and `timeout 45 pytest -q --tb=short` on matching bundled tests; (4) `git add -N` new files -> `git -c core.quotepath=false diff > /working_dir/<your_conv_id>/worker_<id>.patch` -> `stage_for_device`.
+- Workflow: (1) Materialize `<contrib://...>` to local file -> `tar -xzf` into `/working_dir/<your_conv_id>/repo/` -> run **1 command** `bash .snapshot_meta/bootstrap.sh` (auto `git init` baseline + prints `CLOUD_ENV: python=... pytest=... node=...`); (2) Read `.snapshot_meta/_wave05_contracts.md` (& `callee_bodies_2hop.md` if present) and implement shard; (3) **Dual-Plane Verification Split**: run `timeout 45 python3 -m py_compile`, `timeout 45 python3 .snapshot_meta/_ast_probes.py ...` (if present), and `timeout 45 pytest -q --tb=short` ONLY when `CLOUD_ENV` reports `pytest=yes` and pure-stdlib/installed deps (leave `tsc`/`vitest`/PG DB tests to Mac `@lead`—never waste steps hitting `ModuleNotFoundError`); (4) `git add -N` new files -> `git -c core.quotepath=false diff > /working_dir/<your_conv_id>/worker_<id>.patch` -> `stage_for_device`.
 - Output Cap (<= 4 KB): `STATUS: DONE | BLOCKED`, staged `contrib://` patch URI, touched files + line counts, test/probe summary, and `CONTRACT_GAP:` items. Never paste raw diffs.
 
 [WORKER-SPECIFIC ASSIGNMENT]
@@ -87,7 +87,7 @@ Mission (1:1 DoD & 4 Anti-Tautological Rules):
 1. Mount real app/router/CLI entrypoint (catching route shadowing, auth middleware, missing wiring, non-admin 403 / fail-closed negative cases).
 2. Exercise real persistence/state transitions and assert real DB/store rows > 0 and non-null FKs (no `SimpleNamespace` ORM fakes).
 3. Use frozen external fixtures & adversarial edge cases (empty/null/boundary/UTF-8/path-traversal)—never `parse(serialize(x))` self-checks.
-4. Commit baseline (`git init && git add -A && git commit -m base`), run `timeout 45 pytest -q --tb=short` (report `passed/failed/skipped` + first traceback), export `git -c core.quotepath=false diff > /working_dir/<your_conv_id>/redteam_tests.patch`, and call `stage_for_device`.
+4. Run `bash .snapshot_meta/bootstrap.sh` (baseline commit + `CLOUD_ENV` probe), run `timeout 45 pytest -q --tb=short` when `pytest=yes` (or `py_compile` + `_ast_probes.py` if heavy Mac-only deps are absent, leaving live DB/FE runs to Mac `@lead`), export `git -c core.quotepath=false diff > /working_dir/<your_conv_id>/redteam_tests.patch`, and call `stage_for_device`.
 Output Cap (<= 4 KB): `STATUS: DONE | BLOCKED`, staged `contrib://` test patch URI, DoD coverage matrix, and any `[BUG_FOUND] file:line`.
 ```
 

@@ -359,7 +359,11 @@ def test_v238_all_mcp_path_guards_role_verdict_queued_close_and_installer_gates(
     # 3. Dead helper removed + installer verify requires >= 17 tools + init-config writes incremental tsc
     assert not hasattr(dev_turbo_v2, "_wave_order_index")
     setup_src = (DEVKIT_DIR / "installer/gemini_devkit_setup.py").read_text("utf-8")
-    assert "len(tools) >= 18" in setup_src and "dev_inline_shards" in setup_src and "13-tool" not in setup_src
+    assert (
+        ("len(tools) >= 18" in setup_src or ("len(tools) >= min_tools" in setup_src and ",\n        18," in setup_src))
+        and "dev_inline_shards" in setup_src
+        and "13-tool" not in setup_src
+    )
 
     fe_repo = tmp_path / "fe_repo"
     (fe_repo / "frontend").mkdir(parents=True)
