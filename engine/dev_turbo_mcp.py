@@ -212,7 +212,7 @@ async def _call_worker_llm(
 
 
 @mcp.tool(
-    description="Fast <0.5s design pack: matched local skills, symbol outlines & contracts.",
+    description="Fast <500ms design pack: matched local skills, symbol outlines & contracts.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_design_pack(
@@ -241,7 +241,7 @@ def dev_audit_pack(
 
 
 @mcp.tool(
-    description="Pack multi-file outlines (set outline_only=True for fast quick_outline), line slices ('a.ts:10-90'), and ripgrep matches (<=32KB).",
+    description="Pack multi-file outlines (outline_only=True), symbol or line slices ('path:10-90' or 'path:func_name'), and ripgrep matches (<=32KB).",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_pack_slices(
@@ -333,16 +333,30 @@ def dev_ast_patch(
     )
     if should_verify:
         touched = [str(f["path"]) for f in res.get("files") or [] if f.get("path")]
-        v_res = dev_turbo.run_verify(
-            repo,
-            files=touched,
-            pytest_args=verify_pytest,
-            vitest_args=verify_vitest,
-            run_tsc=verify_tsc,
-        )
         if verify_seams:
-            v_res["seams"] = _batch().run_seam_verify(repo, files=touched)
+            import concurrent.futures
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                v_fut = pool.submit(
+                    dev_turbo.run_verify,
+                    repo,
+                    files=touched,
+                    pytest_args=verify_pytest,
+                    vitest_args=verify_vitest,
+                    run_tsc=verify_tsc,
+                )
+                s_fut = pool.submit(_batch().run_seam_verify, repo, files=touched)
+                v_res = v_fut.result()
+                v_res["seams"] = s_fut.result()
             v_res["ok"] = bool(v_res.get("ok")) and bool(v_res["seams"].get("ok"))
+        else:
+            v_res = dev_turbo.run_verify(
+                repo,
+                files=touched,
+                pytest_args=verify_pytest,
+                vitest_args=verify_vitest,
+                run_tsc=verify_tsc,
+            )
         res["verify"] = v_res
         res["ok"] = bool(res.get("ok")) and bool(v_res.get("ok"))
     return res
@@ -362,17 +376,30 @@ def dev_fast_verify(
 ) -> dict[str, Any]:
     dev_turbo, _ = _engines()
     repo = _resolve_repo(repo_dir)
-    res = dev_turbo.run_verify(
+    if include_seams:
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            v_fut = pool.submit(
+                dev_turbo.run_verify,
+                repo,
+                files=files or [],
+                pytest_args=pytest_args,
+                vitest_args=vitest_args,
+                run_tsc=tsc,
+            )
+            s_fut = pool.submit(_batch().run_seam_verify, repo, files=files or [])
+            res = v_fut.result()
+            res["seams"] = s_fut.result()
+        res["ok"] = bool(res.get("ok")) and bool(res["seams"].get("ok"))
+        return res
+    return dev_turbo.run_verify(
         repo,
         files=files or [],
         pytest_args=pytest_args,
         vitest_args=vitest_args,
         run_tsc=tsc,
     )
-    if include_seams:
-        res["seams"] = _batch().run_seam_verify(repo, files=files or [])
-        res["ok"] = bool(res.get("ok")) and bool(res["seams"].get("ok"))
-    return res
 
 
 async def dispatch_swarm_workers(
@@ -576,7 +603,7 @@ def dev_domain_pack(
 
 
 @mcp.tool(
-    description="Atomic unified .patch apply with Owned-Files whitelist, git apply --check & AST rollback.",
+    description="Atomic unified patch apply with Owned-Files whitelist, git apply --check & AST rollback.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_apply_patch(
@@ -599,7 +626,7 @@ def dev_apply_patch(
 
 
 @mcp.tool(
-    description="<10ms task.md checklist ticker ([x]/[/]/[ ]).",
+    description="<10ms planner task checklist ticker ([x]/[/]/[ ]) with optional GeminiShell board sync.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_task_tick(
@@ -607,6 +634,9 @@ def dev_task_tick(
     done_match: str = "",
     active_match: str = "",
     reset_match: str = "",
+    wave: str = "",
+    repo_dir: str = "",
+    sync_board: bool = True,
 ) -> dict[str, Any]:
     v2 = _v2()
     fp, err = v2.resolve_mcp_path(task_file, "task_file")
@@ -617,11 +647,14 @@ def dev_task_tick(
         done_match=done_match,
         active_match=active_match,
         reset_match=reset_match,
+        wave=wave,
+        repo_dir=repo_dir,
+        sync_board=sync_board,
     )
 
 
 @mcp.tool(
-    description="Swarm live Overview -> Progress (flat per-agent task.md) sync, BOARD.md, Watchdog & Verifier Ship gate.",
+    description="Swarm live Overview Progress (per-agent checklist + GeminiShell board) sync, Watchdog & Verifier Ship gate.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_swarm_board(
@@ -645,6 +678,7 @@ def dev_swarm_board(
     verdict: str = "",
     must_fix_count: int = -1,
     force_close: bool = False,
+    repo_dir: str = "",
 ) -> dict[str, Any]:
     v2 = _v2()
     return v2.update_swarm_board(
@@ -668,6 +702,7 @@ def dev_swarm_board(
         verdict=verdict,
         must_fix_count=must_fix_count,
         force_close=force_close,
+        repo_dir=repo_dir,
     )
 
 
@@ -728,7 +763,7 @@ def dev_plan_pack(
 
 
 @mcp.tool(
-    description="Pack deterministic Cloud VM snapshot (.tar.gz or bundle-md) via persistent MCP.",
+    description="Pack deterministic Cloud VM snapshot (tar-gz or bundle-md) via persistent MCP.",
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
 def dev_snapshot_pack(
@@ -756,8 +791,8 @@ def dev_snapshot_pack(
 @mcp.tool(
     description=(
         "Fast <=26KB deterministic inline shard packer for Cloud Review/Audit "
-        "(mode='auto'|'diff'|'audit', auto HEAD~1..HEAD fallback + fail-closed empty guard) "
-        "and Wave-1 Parallel Workers (mode='worker', optional focus_symbols slicing for oversized files + JSON dev_ast_patch protocol)."
+        "(mode='auto'|'diff'|'audit', auto HEAD~1-to-HEAD fallback + fail-closed empty guard) "
+        "and Wave-1 Parallel Workers (mode='worker', focus_symbols slicing + JSON dev_ast_patch protocol)."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )

@@ -2,6 +2,23 @@
 
 All notable changes to `gemini-desktop-devkit` are documented in this file.
 
+## [2.4.5] - 2027-01-02
+
+### Added & Improved — 1-Turn Symbol Slicing, GeminiShell Board Sync, Concurrent Verify & Anti-Truncation MCP Descriptions
+- **1-Turn AST/Brace Symbol Slicing (`engine/patch_engine.py`, `engine/dev_turbo.py`, `engine/dev_turbo_mcp.py`)**:
+  - Upgraded `dev_pack_slices` (`format_file_slice_specs` + `resolve_symbol_line_range`) so `slices=["path/file.py:SymbolName", "path/file.ts:applySettings"]` resolves complete Python (`ast`) and TS/JS/Swift/Rust/Go/C brace-delimited symbol bodies in 1 turn without prior outline turns or mid-function cutoffs.
+- **GeminiShell Progress Board Contract (`engine/dev_turbo_v2.py`, `engine/dev_turbo_mcp.py`, `gemini-workspace`, `gemini-swarm`)**:
+  - `dev_swarm_board` and single-agent `dev_task_tick` now automatically emit GeminiShell-compliant `<repo>/.agent/swarm/board.json` (`wave`, `checklist: todo|doing|done`, `agents: running|done|blocked|queued`) alongside `## Wave X — ...` `artifacts/planner/task.md` updates.
+- **Concurrent Verify & Smart Failure Truncation (`engine/dev_turbo_mcp.py`, `engine/dev_turbo.py`)**:
+  - `dev_ast_patch(run_verify=True, verify_seams=True)` and `dev_fast_verify(include_seams=True)` now run `run_verify` and `run_seam_verify` concurrently via a 2-worker `ThreadPoolExecutor`.
+  - `run_verify` compacts passing lanes to `<= 240`-char tail summaries while preserving head+tail (`1120 + 2000` chars) on failing lanes.
+- **Anti-Truncation MCP Descriptions & Regression Gate (`dev_turbo_mcp.py`, `ops_bridge_mcp.py`, `tests/test_skill_invariants.py`)**:
+  - Removed mid-sentence periods from all 29 `@mcp.tool(description=...)` strings so `Gemini.app`'s deferred-tool catalog never truncates descriptions early, enforced by `test_mcp_tool_descriptions_never_contain_mid_sentence_period_truncation`.
+- **Anti-Pagination Fast Fallback & Full-Width Static HTML (`skills/gemini-{workspace,code,plan,review,swarm}/SKILL.md`, `md_to_canvas_html.py`)**:
+  - Added hard `<= 2` read-turn budget, 1-command local CLI batch slicing fallback when `@dev-turbo` is unmounted, `<= 5`-file stay-in-Self fast loop, and `gemini-plan` 1-call `dev_run_checks` preflight + HTML preview.
+  - Defaulted `md_to_canvas_html.py` to clean full-width single-column output (`show_toc=False`) with opt-in `--with-toc` / `--no-toc`.
+- **Docs & README Refresh**: Refreshed `README.md` with the full v2.4.5 capability matrix, 9-skill routing table, and 4-MCP quick-start (including `ops-bridge` 11 tools + `.gemini-ops-policy.json`).
+
 ## [2.4.4] - 2026-12-31
 
 ### Added — `ops-bridge` 11-Tool Zero-Popup Ops & Network MCP (`mcp-servers/ops-bridge/`)

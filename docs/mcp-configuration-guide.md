@@ -1,7 +1,7 @@
 # MCP 服务器配置方法与 18 工具免弹窗注解指南
 
-> 版本: 2.4.4 | 更新日期: 2026-12-29  
-> 内置 MCP 套件目录：`mcp-servers/`（含 `dev-turbo`、`agy-fast`、`ast-grep-mcp`，详见 [`mcp-servers/README.md`](../mcp-servers/README.md)）  
+> 版本: 2.4.5 | 更新日期: 2027-01-02  
+> 内置 MCP 套件目录：`mcp-servers/`（含 `dev-turbo`、`ops-bridge`、`agy-fast`、`ast-grep-mcp`，详见 [`mcp-servers/README.md`](../mcp-servers/README.md)）  
 > 声明式模板：`config/mcp-catalog.template.json`  
 > 渲染与只读 Diff：`installer/mcp_renderer.py`
 
@@ -9,12 +9,12 @@
 
 ## 1. 配套 MCP 服务器矩阵（内置开箱即用 vs 按需外部）
 
-`gemini-desktop-devkit` 已将最核心的 **3 套本地 MCP 源码/单文件包与自适应启动脚本**直接随仓打包，新用户只需克隆本仓库并运行一次 `bootstrap`，即可在任意 macOS 机器上配套使用：
+`gemini-desktop-devkit` 已将最核心的 **4 套本地 MCP 源码/单文件包与自适应启动脚本**直接随仓打包，新用户只需克隆本仓库并运行一次 `bootstrap`，即可在任意 macOS 机器上配套使用：
 
 | MCP 名称 | 来源 / 包内路径 | 角色 | 建议文件权限 | 核心能力 | 运行前置依赖 |
 | :--- | :--- | :---: | :---: | :--- | :--- |
-| **`dev-turbo`** | **已内置**：`engine/dev_turbo_mcp.py` + `engine/run_dev_turbo_mcp.sh`（镜像入口：`mcp-servers/dev-turbo/run_dev_turbo_mcp.sh`） | **必选主引擎（18 工具）** | **完整文件访问** | 覆盖检索、切片、改码、验证、快照、审查分片、蜂群看板全链路（完整 18 工具见第 2 节） | Python 3.10+（`bootstrap` 自动安装 `mcp`、`httpx`、`pyyaml`） |
-| **`ops-bridge`** | **已内置**：`mcp-servers/ops-bridge/ops_bridge_mcp.py` + `run_ops_bridge_mcp.sh` | **必选运维/网络桥（9 工具）** | 标准 | 零弹窗数据库只读/跨库对比、本地受控写入、白名单 HTTP/API、只读 SSH/Docker、端口探活、受控网络命令，内置 Fail-Closed 策略引擎与脱敏审计 | Python 3.10+（PostgreSQL 需 `psycopg2-binary` 或指向项目 `backend/.venv`） |
+| **`dev-turbo`** | **已内置**：`engine/dev_turbo_mcp.py` + `engine/run_dev_turbo_mcp.sh`（镜像入口：`mcp-servers/dev-turbo/run_dev_turbo_mcp.sh`） | **必选主引擎（18 工具）** | **完整文件访问** | 覆盖检索、符号切片、改码、并发验证、快照、审查分片、蜂群/GeminiShell 看板全链路（完整 18 工具见第 2 节） | Python 3.10+（`bootstrap` 自动安装 `mcp`、`httpx`、`pyyaml`） |
+| **`ops-bridge`** | **已内置**：`mcp-servers/ops-bridge/ops_bridge_mcp.py` + `run_ops_bridge_mcp.sh` | **推荐运维/网络桥（11 工具）** | 标准 | 零弹窗数据库只读/跨库对比、Schema 探测与缓存自动失效、本地受控写入、白名单 HTTP/API 及 `save_to` 落盘、只读 SSH/Docker、端口探活、受控网络命令与 `.venv` Python 执行，内置 Fail-Closed 策略引擎与脱敏审计 | Python 3.10+（PostgreSQL 需 `psycopg2-binary` 或指向项目 `backend/.venv`） |
 | **`agy-fast`** | **已内置**：`mcp-servers/agy-fast/`（零依赖单文件 `dist/mcp-server.mjs` + `run_agy_fast_mcp.sh`，MIT） | 可选加速（5 工具） | 完整文件访问 | `batch_search`、`quick_outline`、`read_slices`、`apply_edits`、`run_checks` | Node.js `>= 20`（`brew install node@22`） |
 | **`ast-grep`** | **已内置**：`mcp-servers/ast-grep-mcp/`（`main.py` + `run_ast_grep_mcp.sh`，MIT） | 可选加速（4 工具） | 完整文件访问 | `find_code`、`find_code_by_rule`、`dump_syntax_tree`、`test_match_code_rule` | `ast-grep` CLI（`brew install ast-grep`）+ `bootstrap` `.venv` |
 | **`cua-driver`** | 外部原生二进制（`~/.local/bin/cua-driver`） | 可选（GUI 自动化） | 标准 | macOS 无障碍树观测与 GUI 自动化装配 | `curl -fsSL https://cua.ai/install.sh \| sh` + 辅助功能/录屏权限 |

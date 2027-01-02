@@ -323,13 +323,153 @@ def apply_unified_patch(
     )
 
 
+_TASK_WAVE_HEADING_RE = re.compile(
+    r"^(?:#{1,4}\s*)?((?:Wave|Phase|阶段|波次)\s*[0-9A-Za-z._-]+[^\n]{0,60})$",
+    re.IGNORECASE,
+)
+_TASK_SWARM_LINE_RE = re.compile(
+    r"(?:^|(?<![A-Za-z0-9_]))(@(?:lead|planner|tester|reviewer|worker(?:-[a-zA-Z0-9_]+)?|rev-[a-zA-Z0-9_]+))\b[:\s\-—·]*(.*)$",
+    re.IGNORECASE,
+)
+
+
+def _norm_board_agent_status(raw: str) -> str:
+    low = (raw or "").strip().lower()
+    if low == "done":
+        return "done"
+    if low in ("running", "rework", "fallback_local"):
+        return "running"
+    if low in ("blocked", "stalled", "failed", "abandoned"):
+        return "blocked"
+    if low == "queued":
+        return "queued"
+    if any(k in low for k in ("block", "fail", "error", "stall", "阻塞", "失败")):
+        return "blocked"
+    if any(k in low for k in ("done", "complete", "pass", "ship", "已完成", "通过")) or "✓" in raw or "✅" in raw:
+        return "done"
+    if any(k in low for k in ("queue", "pending", "wait", "排队", "待命")):
+        return "queued"
+    return "running"
+
+
+def _format_wave_heading(wave: str) -> str:
+    raw = (wave or "Wave 0.5").strip()
+    if re.match(r"^(?:Wave|Phase|阶段|波次)\b", raw, re.IGNORECASE):
+        return raw
+    return f"Wave {raw}"
+
+
+def build_geminishell_board_payload(
+    data: dict[str, Any],
+    stalled_map: dict[str, dict[str, Any]],
+    overview_steps: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Build GeminiShell-compliant `.agent/swarm/board.json` payload."""
+    state_map = {"done": "done", "in_progress": "doing", "pending": "todo"}
+    checklist = [
+        {"state": state_map.get(str(s.get("status", "pending")), "todo"), "text": str(s.get("label", "")).strip()}
+        for s in overview_steps
+        if str(s.get("label", "")).strip()
+    ]
+    agents_out: list[dict[str, str]] = []
+    raw_agents: dict[str, dict[str, Any]] = data.get("agents", {}) or {}
+    has_lead = any(str(k).lower() == "@lead" for k in raw_agents)
+    if not has_lead:
+        closed = str(data.get("status", "active")).lower() == "closed"
+        w_str = str(data.get("wave", "Wave 0.5"))
+        w_m = re.search(r"(\d+(?:\.\d+)?)", w_str)
+        w_num = float(w_m.group(1)) if w_m else 0.5
+        lead_status = "done" if (closed or w_num >= 3.0) else "running"
+        lead_detail = "Swarm 已完成关闭" if closed else (
+            "Merge & Local Gates 已完成" if w_num >= 3.0 else f"{w_str} 协调推进中"
+        )
+        agents_out.append({"role": "@lead", "status": lead_status, "detail": lead_detail})
+    for ag_name, ag in sorted(
+        raw_agents.items(),
+        key=lambda kv: (VALID_SWARM_ROLES.index(kv[1]["role"]) if kv[1].get("role") in VALID_SWARM_ROLES else 99, kv[0]),
+    ):
+        st_raw = "stalled" if ag_name in stalled_map else str(ag.get("state", "queued"))
+        role_key = ag_name if ag_name.startswith("@") else f"@{ag_name}"
+        detail = str(ag.get("note", "")).strip() or st_raw
+        agents_out.append({
+            "role": role_key,
+            "status": _norm_board_agent_status(st_raw),
+            "detail": detail[:160],
+        })
+    return {
+        "wave": _format_wave_heading(str(data.get("wave") or "Wave 0.5")),
+        "checklist": checklist,
+        "agents": agents_out,
+    }
+
+
+def _build_board_payload_from_task_md(md_text: str, wave_override: str = "") -> dict[str, Any]:
+    wave_label = wave_override.strip()
+    checklist: list[dict[str, str]] = []
+    agents_map: dict[str, dict[str, str]] = {}
+    agents_order: list[str] = []
+    for raw_ln in md_text.splitlines():
+        stripped = raw_ln.strip()
+        if not stripped:
+            continue
+        wm = _TASK_WAVE_HEADING_RE.match(stripped)
+        if wm and not wave_label:
+            wave_label = wm.group(1).strip()[:80]
+        cm = CHECKLIST_LINE_RE.match(raw_ln)
+        if cm:
+            tok = cm.group(2).lower()
+            txt = cm.group(3).strip()
+            st = "done" if tok == "x" else ("doing" if tok == "/" else "todo")
+            checklist.append({"state": st, "text": txt[:240]})
+        sm = _TASK_SWARM_LINE_RE.search(stripped)
+        if sm:
+            role = sm.group(1).lower()
+            detail = sm.group(2).strip()[:160]
+            st = _norm_board_agent_status(detail or stripped)
+            if role not in agents_map:
+                agents_order.append(role)
+            agents_map[role] = {"role": role, "status": st, "detail": detail or st}
+    if not agents_order:
+        any_doing = any(c["state"] == "doing" for c in checklist)
+        all_done = bool(checklist) and all(c["state"] == "done" for c in checklist)
+        active_txt = next((c["text"] for c in checklist if c["state"] == "doing"), "")
+        agents_order.append("@lead")
+        agents_map["@lead"] = {
+            "role": "@lead",
+            "status": "done" if all_done else ("running" if any_doing else "queued"),
+            "detail": active_txt[:160] if active_txt else ("全部步骤已完成" if all_done else "待执行"),
+        }
+    return {
+        "wave": _format_wave_heading(wave_label or "Phase 1"),
+        "checklist": checklist,
+        "agents": [agents_map[r] for r in agents_order],
+    }
+
+
+def _infer_repo_root_for_task(task_path: pathlib.Path, repo_dir: str = "") -> pathlib.Path | None:
+    if repo_dir.strip():
+        rp, err = resolve_mcp_path(repo_dir, "repo_dir")
+        if not err and rp is not None and rp.is_dir():
+            return rp
+        return None
+    if task_path.parent.name == "planner" and task_path.parent.parent.name == "artifacts":
+        cand = task_path.parent.parent.parent
+        if (cand / ".git").exists() or (cand / ".agent").is_dir():
+            return cand
+    return None
+
+
 def tick_task_file(
     task_path: pathlib.Path,
     done_match: str = "",
     active_match: str = "",
     reset_match: str = "",
+    *,
+    wave: str = "",
+    repo_dir: str = "",
+    sync_board: bool = True,
 ) -> dict[str, Any]:
-    """Update Markdown checklist checkboxes (`[x]`, `[/]`, `[ ]`) in <10ms."""
+    """Update Markdown checklist checkboxes (`[x]`, `[/]`, `[ ]`) in <10ms and optionally sync `.agent/swarm/board.json`."""
     if not task_path.is_file():
         return {"ok": False, "path": str(task_path), "error": f"Task file not found: {task_path}", "updated": []}
     lines = task_path.read_text("utf-8").splitlines()
@@ -357,14 +497,28 @@ def tick_task_file(
             lines[idx] = f"{prefix}[{new_state}]{rest}"
             updated.append({"line": idx + 1, "from": cur_state, "to": new_state, "text": rest.strip()})
 
+    rendered = "\n".join(lines) + "\n"
     if updated:
-        task_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        task_path.write_text(rendered, encoding="utf-8")
+
+    board_json_path = ""
+    board_payload: dict[str, Any] | None = None
+    if sync_board:
+        board_payload = _build_board_payload_from_task_md(rendered, wave_override=wave)
+        repo_root = _infer_repo_root_for_task(task_path, repo_dir=repo_dir)
+        if repo_root is not None:
+            bfp = repo_root / ".agent" / "swarm" / "board.json"
+            bfp.parent.mkdir(parents=True, exist_ok=True)
+            bfp.write_text(json.dumps(board_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            board_json_path = str(bfp)
 
     return {
         "ok": True,
         "path": str(task_path),
         "updated_count": len(updated),
         "updated": updated,
+        "board_json": board_json_path,
+        "board_payload": board_payload,
     }
 
 
@@ -410,14 +564,15 @@ def _render_swarm_task_block(
     data: dict[str, Any],
     stalled_map: dict[str, dict[str, Any]],
 ) -> str:
-    """Render flat 1-level per-agent checklist so Gemini.app Overview -> Progress shows every @agent live."""
+    """Render flat 1-level per-agent checklist so Gemini.app Overview -> Progress & GeminiShell show every @agent live."""
     import swarm_board_html as _sbh
 
     steps = _sbh.build_overview_steps(data, stalled_map)
     cb_map = {"done": "x", "in_progress": "/", "pending": " "}
+    wave_hdr = _format_wave_heading(str(data.get("wave") or "Wave 0.5"))
     lines = [
         SWARM_TASK_START,
-        f"## Swarm — {data.get('goal', 'Gemini-Native Swarm')}",
+        f"## {wave_hdr} — {data.get('goal', 'Gemini-Native Swarm')}",
     ]
     for step in steps:
         cb = cb_map.get(step.get("status", "pending"), " ")
@@ -496,9 +651,10 @@ def update_swarm_board(
     verdict: str = "",
     must_fix_count: int = -1,
     force_close: bool = False,
+    repo_dir: str = "",
     now_epoch: float | None = None,
 ) -> dict[str, Any]:
-    """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json`), Watchdog & Verifier Ship gate."""
+    """Maintain multi-role Swarm Overview Pane (`BOARD.md` + `board_state.json` + GeminiShell `board.json`), Watchdog & Verifier Ship gate."""
     if isinstance(board_dir, str):
         bdir_parsed, b_err = resolve_mcp_path(board_dir, "board_dir")
         if b_err:
@@ -508,6 +664,9 @@ def update_swarm_board(
     ws_parsed, ws_err = resolve_mcp_path(workspace_dir, "workspace_dir")
     if ws_err:
         return {"ok": False, "error": ws_err}
+    repo_parsed, repo_err = resolve_mcp_path(repo_dir, "repo_dir")
+    if repo_err:
+        return {"ok": False, "error": repo_err}
 
     if bdir_parsed is not None:
         bdir = bdir_parsed
@@ -726,6 +885,16 @@ def update_swarm_board(
     stalled_map = {st_ag["agent"]: st_ag for st_ag in stalled_agents}
     sidebar_md = _render_swarm_task_block(data, stalled_map)
     overview_steps = _sbh.build_overview_steps(data, stalled_map)
+    board_payload = build_geminishell_board_payload(data, stalled_map, overview_steps)
+    board_json_fp = bdir / "board.json"
+    board_json_text = json.dumps(board_payload, ensure_ascii=False, indent=2) + "\n"
+    board_json_fp.write_text(board_json_text, encoding="utf-8")
+    repo_board_fp: pathlib.Path | None = None
+    if repo_parsed is not None and repo_parsed.is_dir():
+        repo_board_fp = repo_parsed / ".agent" / "swarm" / "board.json"
+        if repo_board_fp.resolve() != board_json_fp.resolve():
+            repo_board_fp.parent.mkdir(parents=True, exist_ok=True)
+            repo_board_fp.write_text(board_json_text, encoding="utf-8")
     if task_fp is not None:
         _sync_swarm_progress_to_task_md(task_fp, str(data.get("goal", "Multi-Role Swarm")), sidebar_md)
 
@@ -736,6 +905,9 @@ def update_swarm_board(
     v_next = "ready_to_close" if cur_v == "ship" else (("escalate_to_user" if cur_r >= 2 else "rework_then_delta_reverify") if cur_v == "hold" else "")
     return {
         "ok": True, "action": action, "board_md": str(board_md_fp),
+        "board_json": str(board_json_fp),
+        "repo_board_json": str(repo_board_fp) if repo_board_fp else "",
+        "board_payload": board_payload,
         "board_html": str(board_html_fp) if board_html_fp else "",
         "state_json": str(state_fp), "task_md": str(task_fp) if task_fp else "",
         "progress_synced": task_fp is not None,

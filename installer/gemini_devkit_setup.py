@@ -100,7 +100,7 @@ def _read_devkit_version() -> str:
                 return s.split("=", 1)[1].strip().strip('"').strip("'")
     except OSError:
         pass
-    return "2.4.4"
+    return "2.4.5"
 
 
 def _verify_stdio_mcp_handshake(

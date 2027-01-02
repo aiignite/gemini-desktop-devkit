@@ -342,3 +342,47 @@ def test_workflow_runner_save_list_plan_auto_swarm_and_run_stage(tmp_path: pathl
     assert run_res["ok"] is True
     assert "CUSTOM_HELPER_OK" in run_res["steps"][0]["stdout"]
     assert "GATE_OK" in run_res["steps"][1]["stdout"]
+
+
+def test_pack_slices_resolves_python_and_ts_symbols_in_one_turn(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "svc.py").write_text(
+        "class SyncEngine:\n"
+        "    async def sync_turn(self, turn_id: str) -> bool:\n"
+        "        val = turn_id.strip()\n"
+        "        return bool(val)\n\n"
+        "def standalone_helper(x: int) -> int:\n"
+        "    return x + 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "ui.ts").write_text(
+        "export function applySettings(flag: boolean): string {\n"
+        "  const label = flag ? 'on' : 'off';\n"
+        "  return label;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    packed = dev_turbo.pack_slices(
+        tmp_path,
+        slices=["svc.py:sync_turn,standalone_helper", "ui.ts:applySettings"],
+    )
+    assert "symbol `sync_turn`" in packed
+    assert "async def sync_turn(self, turn_id: str) -> bool:" in packed
+    assert "symbol `standalone_helper`" in packed
+    assert "return x + 1" in packed
+    assert "symbol `applySettings`" in packed
+    assert "const label = flag ? 'on' : 'off';" in packed
+
+
+def test_mcp_tool_descriptions_never_contain_mid_sentence_period_truncation() -> None:
+    import re as _re
+
+    for rel in ("engine/dev_turbo_mcp.py", "mcp-servers/ops-bridge/ops_bridge_mcp.py"):
+        txt = (DEVKIT_DIR / rel).read_text("utf-8")
+        descs = _re.findall(r"@mcp\.tool\(\s*description=([\s\S]*?),\s*annotations=", txt)
+        assert descs, f"No @mcp.tool descriptions found in {rel}"
+        for raw in descs:
+            merged = "".join(_re.findall(r'"([^"]*)"', raw))
+            assert "." not in merged[:-1], (
+                f"Mid-sentence period in {rel} tool description causes Gemini.app deferred-tool truncation: {merged!r}"
+            )
+

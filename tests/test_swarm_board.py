@@ -517,3 +517,65 @@ def test_v241_clean_commit_fallback_audit_dir_empty_guard_and_worker_micro_shard
     assert 'mode="worker"' in sw_md and len(sw_md.encode("utf-8")) < 6500
     assert 'mode="worker"' in tpl_md and "dev_ast_patch" in tpl_md
     assert "EMPTY_REVIEW_BUNDLE" in rev_md and "HEAD~1..HEAD" in rev_md
+
+
+def test_v244_geminishell_board_json_and_task_tick_sync(tmp_path: pathlib.Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".agent" / "swarm").mkdir(parents=True)
+    ws = tmp_path / "ws244"
+
+    # 1. update_swarm_board emits GeminiShell-compliant board.json + ## Wave X — ... heading
+    dev_turbo_v2.update_swarm_board(
+        "init", workspace_dir=str(ws), repo_dir=str(repo),
+        goal="GeminiShell Board Contract", wave="Wave 3 · Delta Code Review", now_epoch=100.0,
+    )
+    dev_turbo_v2.update_swarm_board(
+        "upsert", workspace_dir=str(ws), repo_dir=str(repo),
+        wave="Wave 3 · Delta Code Review", agent="@worker-preview", role="worker", state="done",
+        note="bridge/server.py 补丁已合入，18/18 单测通过", now_epoch=110.0,
+    )
+    r_rev = dev_turbo_v2.update_swarm_board(
+        "upsert", workspace_dir=str(ws), repo_dir=str(repo),
+        wave="Wave 3 · Delta Code Review", agent="@reviewer", role="reviewer", state="running",
+        note="Delta Code Reviewer 复核中", now_epoch=120.0,
+    )
+    assert r_rev["ok"] is True
+    assert "## Wave 3 · Delta Code Review — GeminiShell Board Contract" in r_rev["sidebar_markdown"]
+    repo_board_fp = repo / ".agent" / "swarm" / "board.json"
+    assert repo_board_fp.is_file()
+    payload = json.loads(repo_board_fp.read_text("utf-8"))
+    assert payload["wave"] == "Wave 3 · Delta Code Review"
+    assert all(c["state"] in ("todo", "doing", "done") for c in payload["checklist"])
+    assert all(a["status"] in ("running", "done", "blocked", "queued") for a in payload["agents"])
+    roles = {a["role"]: a for a in payload["agents"]}
+    assert roles["@lead"]["status"] == "done"
+    assert roles["@worker-preview"]["status"] == "done"
+    assert roles["@reviewer"]["status"] == "running"
+    assert "Delta Code Reviewer" in roles["@reviewer"]["detail"]
+
+    # 2. Single-agent tick_task_file auto-syncs .agent/swarm/board.json
+    single_repo = tmp_path / "single_repo"
+    (single_repo / ".agent").mkdir(parents=True)
+    task_md = single_repo / "artifacts" / "planner" / "task.md"
+    task_md.parent.mkdir(parents=True)
+    task_md.write_text(
+        "## Phase 1 — Single-Agent Fix\n"
+        "- [/] Step 1 Patch parser\n"
+        "- [ ] Step 2 Run pytest\n",
+        encoding="utf-8",
+    )
+    r_tick = dev_turbo_v2.tick_task_file(task_md, done_match="Step 1", active_match="Step 2")
+    assert r_tick["ok"] is True and r_tick["updated_count"] == 2
+    s_board_fp = single_repo / ".agent" / "swarm" / "board.json"
+    assert s_board_fp.is_file()
+    s_payload = json.loads(s_board_fp.read_text("utf-8"))
+    assert s_payload["wave"] == "Phase 1 — Single-Agent Fix"
+    assert [c["state"] for c in s_payload["checklist"]] == ["done", "doing"]
+    assert s_payload["agents"][0]["role"] == "@lead" and s_payload["agents"][0]["status"] == "running"
+
+    # 3. Both workspace & swarm skills carry the GeminiShell board contract
+    ws_md = (DEVKIT_DIR / "skills/gemini-workspace/SKILL.md").read_text("utf-8")
+    sw_md = (DEVKIT_DIR / "skills/gemini-swarm/SKILL.md").read_text("utf-8")
+    assert ".agent/swarm/board.json" in ws_md and "Delta Code Reviewer" in ws_md
+    assert ".agent/swarm/board.json" in sw_md and len(sw_md.encode("utf-8")) < 6500
+

@@ -563,8 +563,8 @@ def render_file_doc(path: Path, idx: int) -> dict:
     }
 
 
-def build_html(docs: list[dict], title: str) -> str:
-    """Build 100% pure static HTML + CSS (0 <script>, 0 raw-MD duplicate blocks, natural scroll)."""
+def build_html(docs: list[dict], title: str, *, show_toc: bool = False) -> str:
+    """Build 100% pure static HTML + CSS (default full-width single-column without left sidebar)."""
     jump_bar = ""
     if len(docs) > 1:
         jump_bar = (
@@ -602,7 +602,7 @@ def build_html(docs: list[dict], title: str) -> str:
         )
 
     toc_aside = ""
-    if all_toc_links:
+    if show_toc and all_toc_links:
         toc_aside = (
             '<aside class="sidebar">'
             '<div class="toc-hdr">章节导航</div>'
@@ -951,6 +951,8 @@ def main() -> int:
     ap.add_argument("files", nargs="+", help="Input file path(s)")
     ap.add_argument("--out", required=True, help="Output .html file path")
     ap.add_argument("--title", default="", help="Optional reader title")
+    ap.add_argument("--with-toc", action="store_true", help="Opt-in left chapter navigation sidebar (disabled by default)")
+    ap.add_argument("--no-toc", action="store_true", help="Keep left chapter navigation disabled (default)")
     args = ap.parse_args()
 
     paths = [Path(f).expanduser().resolve() for f in args.files]
@@ -965,7 +967,7 @@ def main() -> int:
     )
     out_path = Path(args.out).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    html_text = build_html(docs, title)
+    html_text = build_html(docs, title, show_toc=bool(args.with_toc and not args.no_toc))
     out_path.write_text(html_text, encoding="utf-8")
     kb = out_path.stat().st_size / 1024
     print(f"OK: {out_path} ({len(docs)} file(s), {kb:.1f} KB)")

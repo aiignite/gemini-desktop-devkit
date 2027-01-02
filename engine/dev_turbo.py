@@ -528,14 +528,8 @@ def pack_slices(
         p = _safe_in_repo(repo, rel)
         if not p or not p.is_file():
             out.append(f"### {rel} (outside repo or not found)"); continue
-        lines = p.read_text("utf-8", errors="ignore").splitlines()
-        for part in (x.strip() for x in rng_str.split(",")):
-            if "-" in part:
-                s_s, e_s = part.split("-", 1)
-                s_i, e_i = max(1, int(s_s)), min(len(lines), int(e_s))
-            else:
-                s_i = e_i = max(1, min(len(lines), int(part)))
-            out.append(f"### {rel}:{s_i}-{e_i} (total {len(lines)})\n```\n" + "\n".join(f"{i}: {lines[i - 1]}" for i in range(s_i, e_i + 1)) + "\n```")
+        import patch_engine
+        out.extend(patch_engine.format_file_slice_specs(rel, p.read_text("utf-8", errors="ignore"), p.suffix.lower(), rng_str))
 
     if grep:
         out.append("## Ripgrep Matches\n" + trace_symbol(repo, grep, scopes=files or [], max_results=40))
@@ -850,11 +844,19 @@ def run_verify(
         st = time.monotonic()
         r = subprocess.run(cmd_str, shell=True, cwd=str(repo), capture_output=True, text=True, timeout=120)
         out = (r.stdout + ("\n" + r.stderr if r.stderr else "")).strip()
+        ok = r.returncode == 0
+        if ok:
+            tail_lines = [ln for ln in out.splitlines() if ln.strip()][-3:]
+            shown = " | ".join(tail_lines)[:240] if tail_lines else "OK"
+        elif len(out) > 3200:
+            shown = f"{out[:1120]}\n... [TRUNCATED {len(out) - 3120} chars] ...\n{out[-2000:]}"
+        else:
+            shown = out
         return {
-            "ok": r.returncode == 0,
+            "ok": ok,
             "returncode": r.returncode,
             "elapsed_sec": round(time.monotonic() - st, 2),
-            "output": out[-1600:],
+            "output": shown,
         }
 
     futures: dict[str, concurrent.futures.Future[Any]] = {}

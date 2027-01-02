@@ -203,6 +203,111 @@ def _find_ts_block(text: str, symbol: str) -> tuple[int, int] | None:
     return None
 
 
+def resolve_symbol_line_range(text: str, suffix: str, symbol: str) -> tuple[int, int] | None:
+    """Resolve 1-indexed `(start_line, end_line)` of a function/method/class by name (`fn` or `Cls.method`)."""
+    sym = symbol.strip().lstrip("@")
+    if not sym:
+        return None
+    if suffix == ".py":
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            node = _find_py_node(tree, sym)
+            if node is None and "." not in sym:
+                for cls_node in tree.body:
+                    if isinstance(cls_node, ast.ClassDef):
+                        for item in cls_node.body:
+                            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == sym:
+                                node = item
+                                break
+                    if node is not None:
+                        break
+            if node is None and "." not in sym:
+                for sub in ast.walk(tree):
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and sub.name == sym:
+                        node = sub
+                        break
+            if node is not None:
+                s_ln = _node_start_line(node)
+                e_ln = int(getattr(node, "end_lineno", getattr(node, "lineno", s_ln)))
+                return (max(1, s_ln), max(s_ln, e_ln))
+
+    span = _find_ts_block(text, sym)
+    if span is None:
+        short_sym = sym.rsplit(".", 1)[-1]
+        pats = [
+            rf"^[ \t]*(?:export\s+)?(?:public\s+|private\s+|internal\s+|fileprivate\s+)?(?:static\s+)?(?:async\s+)?(?:function|func|fn|class|struct|enum|interface|type|def)\s+{re.escape(short_sym)}\b",
+            rf"^[ \t]*(?:async\s+)?{re.escape(short_sym)}\s*\([^;\n]*\)\s*(?::[^{{\n]+)?\{{",
+        ]
+        for p_str in pats:
+            m = re.search(p_str, text, re.MULTILINE)
+            if not m:
+                continue
+            b_pos = text.find("{", m.start())
+            if b_pos == -1:
+                s_ln = text.count("\n", 0, m.start()) + 1
+                return (s_ln, min(len(text.splitlines()), s_ln + 40))
+            depth = 0
+            in_s: str | None = None
+            esc = False
+            for idx in range(b_pos, len(text)):
+                ch = text[idx]
+                if in_s:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == in_s:
+                        in_s = None
+                    continue
+                if ch in ("'", '"', "`"):
+                    in_s = ch
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        span = (m.start(), idx + 1)
+                        break
+            if span is not None:
+                break
+    if span is not None:
+        s_ln = text.count("\n", 0, span[0]) + 1
+        e_ln = text.count("\n", 0, span[1]) + 1
+        return (max(1, s_ln), max(s_ln, e_ln))
+    return None
+
+
+def format_file_slice_specs(rel: str, raw_txt: str, suffix: str, rng_str: str) -> list[str]:
+    """Format numeric line ranges ('10-90') or symbol selectors ('func_name' / 'Cls.method') for pack_slices."""
+    lines = raw_txt.splitlines()
+    blocks: list[str] = []
+    for part in (x.strip() for x in rng_str.split(",") if x.strip()):
+        if re.fullmatch(r"\d+(?:-\d+)?", part):
+            if "-" in part:
+                s_s, e_s = part.split("-", 1)
+                s_i, e_i = max(1, int(s_s)), min(len(lines), int(e_s))
+            else:
+                s_i = e_i = max(1, min(len(lines), int(part)))
+            body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s_i, e_i + 1))
+            blocks.append(f"### {rel}:{s_i}-{e_i} (total {len(lines)})\n```\n{body}\n```")
+            continue
+        sym_span = resolve_symbol_line_range(raw_txt, suffix, part)
+        if sym_span is not None:
+            s_i, full_e = max(1, sym_span[0]), min(len(lines), sym_span[1])
+            e_i = min(full_e, s_i + 219)
+            cont = f", symbol `{part}` continues to L{full_e}" if full_e > e_i else f", symbol `{part}`"
+            body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s_i, e_i + 1))
+            blocks.append(f"### {rel}:{s_i}-{e_i} (total {len(lines)}{cont})\n```\n{body}\n```")
+        else:
+            needle = part.lstrip("@")
+            hits = [f"{idx}: {ln}" for idx, ln in enumerate(lines, 1) if needle in ln][:12]
+            blocks.append(f"### {rel}:{part} (symbol fallback, total {len(lines)})\n```\n" + ("\n".join(hits) if hits else "(symbol not found)") + "\n```")
+    return blocks
+
+
 def _apply_ast_op(text: str, op_spec: dict[str, Any], suffix: str) -> str:
     op = str(op_spec.get("op", "")).strip()
     new_code = str(op_spec.get("new", ""))

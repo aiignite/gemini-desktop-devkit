@@ -191,7 +191,7 @@ def ops_policy_status(repo_dir: str = "") -> dict[str, Any]:
 @mcp.tool(
     description=(
         "Strictly read-only SQL query (single `sql` or batch `queries` dict up to 10 queries on 1 reused connection) "
-        "across 1..4 named DB profiles (PG/SQLite/MSSQL/MySQL, e.g. ['local', 'prod_ro'])."
+        "across 1-4 named DB profiles (PG/SQLite/MSSQL/MySQL, such as ['local', 'prod_ro'])."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
 )
@@ -518,7 +518,7 @@ def ops_service_probe(
 
 @mcp.tool(
     description=(
-        "Shell-free (shell=False) allowlisted network dev command runner with automatic project `.venv` resolution, "
+        "Shell-free (shell=False) allowlisted network dev command runner with automatic project venv resolution, "
         "safe `env` overrides, task-workspace `cwd` support, and timeout partial-output capture."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
@@ -562,7 +562,7 @@ def ops_net_exec(
 
 @mcp.tool(
     description=(
-        "Zero-popup project `.venv` Python runner for inline `code` (auto-cleaned temp file, replaces `python3 - << 'EOF'`) "
+        "Zero-popup project venv Python runner for inline `code` (auto-cleaned temp file, replaces heredoc scripts) "
         "or an existing `script_path` in the repo or Gemini task workspace, with safe `env` and secret redaction."
     ),
     annotations=ZERO_POPUP_ANNOTATIONS,
